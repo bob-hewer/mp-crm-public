@@ -384,6 +384,8 @@ type Run struct {
 	Result       any           `json:"result,omitempty"`
 }
 
+const MaxApprovalComment = 4000
+
 type Answer struct {
 	WaitRevision int64          `json:"waitRevision,omitempty"`
 	Node         string         `json:"node"`

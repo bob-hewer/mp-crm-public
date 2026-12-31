@@ -72,7 +72,10 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
   const { t, i18n, primary } = useLabels(dark)
   const [values, setValues] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
-  const issues = error instanceof RecordRequestError ? error.issues : []
+  // The host clears its mutation on any keystroke. Keep addressed reasons
+  // on the untouched inputs until a new submission replaces the rejection.
+  const [remaining, retain] = useState<RecordRequestError['issues']>([])
+  const issues = error instanceof RecordRequestError ? error.issues : remaining
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const fieldIssues = new Map<string, Set<string>>()
   for (const issue of issues) {
@@ -100,7 +103,12 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
             row={{ ...row, ruleStates: { ...row.ruleStates, [key]: { ...row.ruleStates?.[key], required: true } }, values: { ...row.values, ...values } }}
             issue={invalid[key] ?? (reasons && [...reasons].join(' '))}
             field={fieldFor?.(key) ?? schema.fields[key]} disabled={pending} csrfToken={csrfToken} dark={dark}
-            onChange={patch => { clear(); onDraftChange?.(patch); setValues(prev => ({ ...prev, ...patch })) }}
+            onChange={patch => {
+              retain(issues.filter(issue => issue.field !== key))
+              clear()
+              onDraftChange?.(patch)
+              setValues(prev => ({ ...prev, ...patch }))
+            }}
             onInvalid={(k, v) => setInvalid(prev => ({ ...prev, [k]: v }))} />
         })}
       </fieldset>}
@@ -109,7 +117,7 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
       <div className="flex shrink-0 justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
         <ButtonControl label={confirmLabel ?? t('move')} appearance={{ ...primary, size: 'md' }}
-          disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)} onClick={() => submit(values)} />
+          disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)} onClick={() => { retain([]); submit(values) }} />
       </div>
     </div></FieldSet></DraftFields>
   </Modal>

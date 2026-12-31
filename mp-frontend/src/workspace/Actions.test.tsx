@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -417,4 +417,23 @@ it('keeps an uncertain action across receipt denial and starts fresh only after 
   expect(keys.slice(1, 4)).toEqual([keys[1], keys[1], keys[1]])
   expect(attempts.slice(1, 4).map(init => JSON.parse(String(init.body)))).toEqual([{ id }, { id }, { id }])
   expect(keys[4]).not.toBe(keys[1])
+})
+
+it('explains the approval comment limit alongside independent required fields', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const task = runSchema.parse({ ...assignment, form: { ...assignment.form, comment: { kind: 'text' },
+    quantity: { kind: 'integer', required: true } } })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" picked={{ title: 'Review', task }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  const comment = await screen.findByLabelText('Comment')
+  fireEvent.change(comment, { target: { value: 'я'.repeat(4001) } })
+  await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(comment).toHaveAccessibleDescription(/4000/))
+  expect(screen.getByLabelText('Quantity')).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.change(comment, { target: { value: 'я'.repeat(4000) } })
+  expect(comment).not.toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByLabelText('Quantity')).toHaveAttribute('aria-invalid', 'true')
+  expect(fetch).not.toHaveBeenCalled()
 })

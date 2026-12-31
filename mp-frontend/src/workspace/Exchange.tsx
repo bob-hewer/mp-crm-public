@@ -92,9 +92,15 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
   // Exports keep the underlying typed values and separate headers so
   // dates, booleans and durations remain usable on a subsequent import.
-  const exportColumns = columns.flatMap(key => projectionKeys([key], schema).map(field => ({
+  const columnHeaders = (key: string) => projectionKeys([key], schema).map(field => ({
     field, header: key === field || !aliases[key]?.trim() ? heading(field) : heading(key) + ' · ' + heading(field),
-  })))
+  }))
+  const exportColumns = columns.flatMap(columnHeaders)
+  const headerLimit = messages('max_length', { maxLength: 255 })
+  function exportIssue(key: string) {
+    if (aliases[key] !== undefined && !aliases[key].trim()) return messages('required')
+    if (columnHeaders(key).some(({ header }) => Array.from(header).length > 255)) return headerLimit
+  }
   const file = files[0]
   const extension = file?.name.split('.').pop()?.toLowerCase()
   const legacyCSV = extension === 'csv' && legacy
@@ -224,7 +230,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       !item.newField.label.trim() || Array.from(item.newField.label).length > 255 || mapping.some(other => other !== item && other.field === item.field)
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
-  const invalidColumns = !columns.length || exportColumns.length > 512 || exportColumns.some(({ header }) => Array.from(header).length > 255)
+  const headerError = columns.map(exportIssue).find(Boolean)
+  const invalidColumns = !columns.length || exportColumns.length > 512 || !!headerError
   function move(index: number, destination: number) {
     if (busy || index === destination || destination < 0 || destination >= columns.length) return
     change()
@@ -319,6 +326,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                               ? i18n._('builder.duplicate') : undefined}
                           change={value => update(value, undefined, added)} />
                         <TextEntry dark={dark} disabled={busy} label={i18n._('builder.fieldName')} value={added.label}
+                          issue={!added.label.trim() ? messages('required') : Array.from(added.label).length > 255 ? headerLimit : undefined}
                           change={label => update(item.field, undefined, { ...added, label })} />
                         <Choice dark={dark} disabled={busy} label={i18n._('builder.type')} items={newTypes} value={added.type}
                           display={key => i18n._('builder.' + key)} change={type => update(item.field, undefined, { ...added, type })} />
@@ -356,7 +364,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   itemLabels={{ xlsx: 'XLSX', csv: 'CSV' }} onValueChange={value => { change(); setFormat(value ?? 'xlsx') }} />}
               </CrmField>
               <CrmField {...field} fieldType="multi_enum" label={text('columns')}
-                issue={columns.length < 1 || exportColumns.length > 512 ? text('largeSelection') : undefined}>
+                issue={columns.length < 1 || exportColumns.length > 512 ? text('largeSelection') : !ordering ? headerError : undefined}>
                 {control => <MultiChoiceControl {...control} items={['id', ...available]} itemLabels={headers}
                   value={columns} onValueChange={value => { change(); setColumns(value) }}
                   emptyLabel={t('empty')} removeLabel={text('remove')} />}
@@ -369,7 +377,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   onReorder={(row, _, to) => move(row.index, to)}>
                   {({ key, index }) => <div className="flex min-w-0 flex-1 items-end gap-1 whitespace-normal">
                   <div className="min-w-0 flex-1">
-                    <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} required={false}
+                    <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} issue={exportIssue(key)}
                       change={value => { change(); setAliases({ ...aliases, [key]: value }) }} />
                   </div>
                   <ButtonControl iconOnly appearance={controls} label={t('up') + ' · ' + headers[key]} leading={<IconArrowUp />}

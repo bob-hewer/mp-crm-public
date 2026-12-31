@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -77,6 +77,9 @@ it('exports explicit IDs with reordered and renamed columns instead of the crite
   await userEvent.click(await screen.findByRole('button', { name: 'Column order and headings' }))
   await userEvent.click(screen.getByRole('button', { name: 'Move down · Title' }))
   const input = screen.getByRole('textbox', { name: /Title/ })
+  fireEvent.change(input, { target: { value: 'я'.repeat(256) } })
+  expect(input).toHaveAccessibleDescription(/255/)
+  expect(screen.getByRole('button', { name: 'Start export' })).toBeDisabled()
   await userEvent.clear(input)
   await userEvent.type(input, 'Album')
   await userEvent.click(screen.getByRole('button', { name: 'Start export' }))
@@ -99,6 +102,11 @@ it('uses a suggested type only after an administrator chooses to add a new field
   await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
   await userEvent.click(await screen.findByRole('combobox', { name: /score/ }))
   await userEvent.click(await screen.findByRole('option', { name: 'Create a field' }))
+  const caption = screen.getByRole('textbox', { name: 'Field name' })
+  fireEvent.change(caption, { target: { value: 'я'.repeat(256) } })
+  expect(caption).toHaveAccessibleDescription(/255/)
+  expect(screen.getByRole('button', { name: 'Validate rows' })).toBeDisabled()
+  fireEvent.change(caption, { target: { value: 'score' } })
   const key = screen.getByRole('textbox', { name: 'Field key' })
   await userEvent.clear(key)
   await userEvent.type(key, 'groupIds')

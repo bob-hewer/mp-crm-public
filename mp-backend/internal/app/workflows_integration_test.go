@@ -21,7 +21,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		Label: "Review ticket", Object: "Ticket", Scope: "object",
 		Placements: []string{"button", "api"},
 		Trigger:    workflows.Trigger{WebhookKey: keyID},
-		Parameters: workflows.Parameters{"amount": {Kind: "integer", Required: true}},
+		Parameters: workflows.Parameters{"amount": {Kind: "integer", Label: "Internal caption", Required: true}},
 		Start:      "done", Nodes: map[string]workflows.Node{"done": {Kind: "end"}},
 	}
 	save := object{"revision": 0, "definition": definition}
@@ -146,16 +146,28 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		}
 		path := prefix + "/actions/" + key
 		if client.key == "" {
-			var problem struct{ Issue workflows.Issue }
+			var problem struct {
+				Issue      workflows.Issue
+				Diagnostic json.RawMessage
+			}
 			client.call("POST", path+"/preview", object{}, 400, &problem)
+			if !bytes.Contains(problem.Diagnostic, []byte("Internal caption")) {
+				t.Fatal("browser lost input caption", string(problem.Diagnostic))
+			}
 			if problem.Issue.Input != "amount" {
 				t.Fatal(prefix, problem)
 			}
 		} else {
 			var problem struct {
-				Error struct{ Issue workflows.Issue }
+				Error struct {
+					Issue      workflows.Issue
+					Diagnostic json.RawMessage
+				}
 			}
 			client.call("POST", path+"/preview", object{}, 400, &problem)
+			if bytes.Contains(problem.Error.Diagnostic, []byte("Internal caption")) {
+				t.Fatal("integration received internal caption")
+			}
 			if problem.Error.Issue.Input != "amount" {
 				t.Fatal(prefix, problem)
 			}

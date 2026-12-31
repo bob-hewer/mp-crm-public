@@ -514,6 +514,10 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
           if (task && field.required) issues[name] = i18n._('auth.required')
           continue
         }
+        if (approval && name === 'comment' && typeof value === 'string' && Array.from(value).length > 4000) {
+          issues[name] = feedback('max_length', { maxLength: 4000 })
+          continue
+        }
         const parsed = readWorkflowValue(field, value, timeZone, feedback, w)
         if (parsed.issue) issues[name] = parsed.issue
         else values[name] = parsed.value

@@ -70,6 +70,9 @@ func (p Problem) Diagnostic(id, action string) *diagnostics.Event {
 			code = "invalid_value"
 		}
 		message := messages.MessageRef{Key: code}
+		if code == "max_length" && issue.Input == "comment" {
+			message.Params = map[string]any{"maxLength": workflows.MaxApprovalComment}
+		}
 		if code == "max_items" {
 			message.Params = map[string]any{"maxItems": workflows.MaxIterations}
 		}
