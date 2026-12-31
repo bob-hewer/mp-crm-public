@@ -126,13 +126,13 @@ it('shares pending and completed page grants with editors and requests only miss
   expect(requests).toEqual([[a.id, b.id], [c.id]])
 })
 
-it('retries every row of a failed batch together without reporting a denial', async () => {
+it.each(['board', 'list'])('retries a failed %s batch together without reporting a denial', async view => {
   const client = new QueryClient()
   const rows = [row(), row()]
   const read = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(grants(rows.map(item => item.id)))
   vi.stubGlobal('fetch', read)
-  const { result } = renderHook(() => useBoardRights(schema, rows, 'csrf', 1), {
+  const { result } = renderHook(() => view === 'board' ? useBoardRights(schema, rows, 'csrf', 1) : usePageRights(schema, [{ items: rows }], 'csrf'), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
   await waitFor(() => expect(result.current.rights.every(query => query.isError)).toBe(true))

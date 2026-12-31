@@ -222,9 +222,8 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
   const tags = schema.tagField
   const tagEdit = tags && source.fields.includes(tags) && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
-  const { rights, grants } = usePageRights(needGrants ? schema : undefined, pages, csrfToken)
+  const { rights, grants, access: rowAccess } = usePageRights(needGrants ? schema : undefined, pages, csrfToken)
   const failed = rights.find(page => page.isError)
-  const pending = rights.some(page => page.isFetching)
   const toggle = useTaskToggle({ schema, csrfToken, show: editor.show, conflict: source.reloadRows,
     current: id => ({ row: rows.find(row => row.id === id), grant: grants.get(id) }) })
   const move = useMutation({
@@ -273,10 +272,9 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
       const grant = grants.get(row.id)?.version === row.version ? grants.get(row.id) : undefined
-      const checking = !grant && pending || schema.object === 'Task' && toggle.pending.has(row.id)
-      const access = checking ? 'checking' : grant?.actions.includes('update') ? 'granted' : 'denied'
+      const access = schema.object === 'Task' && toggle.pending.has(row.id) ? 'checking' : rowAccess(row)
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
-        dark: source.dark, toggle: toggle.toggle, pending: toggle.pending.has(row.id), busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
+        dark: source.dark, toggle: toggle.toggle, pending: toggle.pending.has(row.id), busy: editor.busy || access === 'checking', text: key => i18n._('tasks.' + key),
       }) : undefined
       return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access}
         dark={source.dark} title={title} layout="twoLines"

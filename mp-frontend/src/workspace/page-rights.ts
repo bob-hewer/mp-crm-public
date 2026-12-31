@@ -6,17 +6,7 @@ type Page = { items: Pick<RecordRow, 'id' | 'version'>[] }
 type BoardScope = { acl?: number; backlogAcl?: number }
 
 export function useBoardRights(schema: Schema | undefined, rows: RecordRow[], csrfToken: string, acl?: number, backlogAcl?: number) {
-  const pages = [{ items: rows }]
-  const { rights, grants, rowsByQuery } = usePageRights(schema, pages, csrfToken, { acl, backlogAcl })
-  const checking = new Set(rights.flatMap((page, index) => page.isFetching || page.isError && !(page.error instanceof RecordRequestError && page.error.status === 403) ? [rowsByQuery[index].id] : []))
-  return {
-    rights, grants,
-    access(row: RecordRow): 'checking' | 'granted' | 'denied' {
-      const grant = grants.get(row.id)
-      if (grant?.version !== row.version) return checking.has(row.id) ? 'checking' : 'denied'
-      return grant.actions.includes('update') ? 'granted' : 'denied'
-    },
-  }
+  return usePageRights(schema, [{ items: rows }], csrfToken, { acl, backlogAcl })
 }
 
 // Keep grants tied to the versions of the rows shown on each page. The
@@ -30,5 +20,13 @@ export function usePageRights(schema: Schema | undefined, pages: Page[], csrfTok
   for (const page of rights) {
     if (!page.isError) for (const grant of page.data ?? []) grants.set(grant.id, grant)
   }
-  return { rights, grants, rowsByQuery }
+  const checking = new Set(rights.flatMap((page, index) => page.isFetching || page.isError && !(page.error instanceof RecordRequestError && page.error.status === 403) ? [rowsByQuery[index].id] : []))
+  return {
+    rights, grants, rowsByQuery,
+    access(row: RecordRow): 'checking' | 'granted' | 'denied' {
+      const grant = grants.get(row.id)
+      if (grant?.version !== row.version) return checking.has(row.id) ? 'checking' : 'denied'
+      return grant.actions.includes('update') ? 'granted' : 'denied'
+    },
+  }
 }
