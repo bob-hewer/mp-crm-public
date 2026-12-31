@@ -191,7 +191,10 @@ func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (Value, er
 		case "-":
 			result.Data = a.number.Sub(b.number)
 		case "*":
-			result.Data = a.number.Mul(b.number)
+			result.Data, err = checkedProduct(a.number, b.number, 1)
+			if err != nil {
+				return Value{}, err
+			}
 		case "/":
 			if b.number.IsZero() {
 				return Value{}, ErrDivisionByZero

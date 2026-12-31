@@ -95,7 +95,7 @@ export class RecordRequestError extends Error {
   }
 }
 
-class UnconfirmedWrite extends Error {}
+export class UnconfirmedWrite extends Error {}
 
 export function recordNeedsReload(reason: unknown) {
   if (reason instanceof UnconfirmedWrite) return true
@@ -368,6 +368,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
     const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
+    const alreadyQueued = pendingKey !== undefined
     pendingKey = key
 
     async function send() {
@@ -388,7 +389,13 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         const response = await submit().catch(async error => {
           // A lost response can follow a committed graph. Replay once with the
           // exact command before treating the acknowledgement as uncertain.
-          if ('related' in changes && error instanceof TypeError && !signal?.aborted) return submit()
+          if (error instanceof TypeError && !signal?.aborted) {
+            try { return await submit() }
+            catch (cause) {
+              // Access to a receipt can be revoked after the first commit.
+              throw new UnconfirmedWrite('Unable to confirm the original write', { cause })
+            }
+          }
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
@@ -424,6 +431,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     }
 
     const queued = pending.then(send, error => {
+      if (!alreadyQueued && error instanceof RecordRequestError && error.status === 403) return send()
       if (recordNeedsReload(error)) throw error
       return send()
     }).finally(() => {

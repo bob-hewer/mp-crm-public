@@ -1663,11 +1663,22 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
 })
 
 test('edits an authorized field and sees the new version in the list', async ({ page }) => {
-  await page.goto('/crm/Order/record/' + id)
+  const checks: string[][] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/Order/capabilities')) checks.push(request.postDataJSON().ids)
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Record actions · First' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Move to trash', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', { name: 'First', exact: true }).click()
   const card = page.getByRole('region', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await expect(title).toBeEditable()
+  expect(checks).toEqual([[id]])
   await title.fill('Updated')
   await title.press('Enter')
+  await expect.poll(() => checks).toEqual([[id], [id]])
   await expect(card.getByRole('heading', { name: 'Updated' })).toBeVisible()
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('row', { name: /Updated/ })).toBeVisible()
@@ -4186,6 +4197,7 @@ test('imported to-many table shows allowed columns, expands and changes only the
 })
 
 test('related table menus save personal columns independently and preview shared columns in the layout', async ({ page }) => {
+  await page.route('**/api/web/records/Person/views', route => route.fulfill({ json: { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false } }))
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const customer = { ...schema, object: 'Person', fields: {
     ...fields, hidden: { ...fields.name, settings: { label: 'Private', presentation: { list: false } } },
@@ -4280,6 +4292,17 @@ test('related table menus save personal columns independently and preview shared
   await expect(menu).toHaveCount(0)
   await page.locator('[data-section-kind=table] [data-layout-menu=section]').click()
   await expect(page.getByRole('menuitemcheckbox', { name: 'Expanded table' })).toHaveCount(0)
+  for (const name of ['Filter', 'Sort order']) {
+    await page.getByRole('menuitem', { name, exact: true }).click()
+    const dialog = page.getByRole('dialog', { name, exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(page.locator('[data-layout-tools=section]')).toBeHidden()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await page.locator('[data-section-kind=table] [data-layout-menu=section]').click()
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Expanded on open' })).toBeChecked()
+  }
   await hide('Subject')
   await expect(columns).toHaveText(['Stage'])
   await expand.click()
@@ -6615,4 +6638,21 @@ test('a retained incompatible selection in a nested draft blocks creation until 
   await table.getByRole('button', { name: 'Unlink Retained member' }).click()
   await expect(save).toBeEnabled()
   await expect(card.getByRole('alert')).toHaveCount(0)
+})
+
+
+test('retires a revoked card once and leaves the list subscribed', async ({ page }) => {
+  let reads = 0
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+    if (JSON.parse(String(message)).id === id) {
+      reads++
+      socket.send(JSON.stringify({ type: 'revoked' }))
+    } else socket.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+      page: { items: [], order: [], total: 0, nextCursor: '' } }))
+  }))
+  await page.goto('/crm/Order/record/' + id)
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(page.getByText(/Record unavailable/)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Record' })).toHaveCount(0)
+  expect(reads).toBe(1)
 })

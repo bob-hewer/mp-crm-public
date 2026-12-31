@@ -17,6 +17,9 @@ func TestFunctionTranslations(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, fn := range Functions() {
+			if fn.ResultHintKey != "" && translations[fn.ResultHintKey] == "" {
+				t.Errorf("%s missing %s", lang, fn.ResultHintKey)
+			}
 			for _, arg := range fn.Arguments {
 				if translations[arg.HintKey] == "" {
 					t.Errorf("%s missing %s", lang, arg.HintKey)

@@ -2,9 +2,11 @@ package postgres
 
 import (
 	"encoding/json"
-	"mpcrm/internal/core/records"
+	"strings"
 	"testing"
 	"testing/fstest"
+
+	"mpcrm/internal/core/records"
 )
 
 func TestComputedGraphLifecycle(t *testing.T) {
@@ -273,10 +275,14 @@ func TestRelationOrderIndependentEnds(t *testing.T) {
 		"definition/objects/Song.json": {Data: []byte(`{"fields":{
  "artists":{"type":"relation_many"},
  "names":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "firstName":{"type":"expression","settings":{"expressionTemplate":{"source":"FIRST({artists.name})"}}},
+ "lastName":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"LAST({artists.name})"}}},
  "firstPrice":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.0.price}"}}}
  },"relations":{"artists":{"targets":["Artist"],"inverseOf":"songs"}}}`)},
 		"definition/objects/Artist.json": {Data: []byte(`{"fields":{
  "price":{"type":"decimal"},"songs":{"type":"relation_many"},
+ "firstName":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"FIRST({songs.name})"}}},
+ "lastName":{"type":"expression","settings":{"expressionTemplate":{"source":"LAST({songs.name})"}}},
  "names":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({songs.name}, \", \")"}}}
  },"relations":{"songs":{"targets":["Song"]}}}`)},
 	})
@@ -302,7 +308,23 @@ func TestRelationOrderIndependentEnds(t *testing.T) {
 	check := func(artists, price, songs string) {
 		t.Helper()
 		song, artist := read("Song", x.ID), read("Artist", a.ID)
-		if song.Values["names"] != artists || song.Values["firstPrice"] != price || artist.Values["names"] != songs {
+		for _, tc := range []struct {
+			object string
+			row    records.Row
+			names  string
+		}{{"Song", song, artists}, {"Artist", artist, songs}} {
+			draft, err := repo.ProjectDraft(ctx, p, records.Node{Object: tc.object, ID: tc.row.ID, Version: tc.row.Version}, nil, nil)
+			if err != nil || len(draft.Preview) != 1 {
+				t.Fatal(err, draft)
+			}
+			first, last, _ := strings.Cut(tc.names, ", ")
+			for _, values := range []map[string]any{tc.row.Values, draft.Preview[0].Values} {
+				if values["firstName"] != first || values["lastName"] != last || values["names"] != tc.names {
+					t.Errorf("want %s for %s, got %v", tc.names, tc.object, values)
+				}
+			}
+		}
+		if song.Values["firstPrice"] != price {
 			t.Fatalf("want %s/%s/%s, got %v/%v/%v", artists, price, songs, song.Values["names"], song.Values["firstPrice"], artist.Values["names"])
 		}
 	}

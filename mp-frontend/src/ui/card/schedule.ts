@@ -175,6 +175,18 @@ export function reminderIssue(reminder: Reminder, value: ScheduleDraft) {
   return value.range ? undefined : 'needDate'
 }
 
+export function zoneIssue(zone: string) {
+  try {
+    if (!zone.startsWith('+') && !zone.startsWith('-') && zone !== 'Local') {
+      Temporal.Now.zonedDateTimeISO(zone)
+      return
+    }
+  } catch {
+    // A partial zone is expected while the user types an IANA name.
+  }
+  return 'invalidZone' as const
+}
+
 function timerIssues(value: ScheduleDraft) {
   const { recurrence: rule, reminderMinutes } = value
   const enabled = rule?.unit
@@ -182,17 +194,6 @@ function timerIssues(value: ScheduleDraft) {
   const hasReminder = reminderMinutes !== undefined && reminderMinutes !== ''
   const invalidNumber = (text: string, min: number, max: number) =>
     checkInput({ type: 'integer', settings: { required: true, min, max } }, text).status !== 'ok'
-  function zoneIssue(zone: string) {
-    try {
-      if (!zone.startsWith('+') && !zone.startsWith('-') && zone !== 'Local') {
-        Temporal.Now.zonedDateTimeISO(zone)
-        return
-      }
-    } catch {
-      // A partial zone is expected while the user types an IANA name.
-    }
-    return 'invalidZone' as const
-  }
   return {
     timerDate: (enabled || hasReminder) && !anchor ? 'needTimerDate' : undefined,
     reminder: hasReminder && invalidNumber(reminderMinutes, 0, 525600) ? 'invalidMinutes' : undefined,

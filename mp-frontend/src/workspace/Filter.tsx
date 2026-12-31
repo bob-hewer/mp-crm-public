@@ -131,7 +131,7 @@ type PanelProps = FilterProps & {
 
 // Outside record views a preset supplies a snapshot of the condition tree.
 // Editing it or clearing the local filter cannot modify the saved definition.
-export function Filter(props: FilterProps & { presets?: Preset[] }) {
+export function Filter(props: FilterProps & { presets?: Preset[]; focusDialog?: boolean }) {
   const { dark, schema, deterministic, onClose } = props
   const { t, f, input, action, locale, problem } = useFilterLabels(dark)
   const [opened, open] = useState(false)
@@ -141,7 +141,7 @@ export function Filter(props: FilterProps & { presets?: Preset[] }) {
   const [selected, select] = useState<Preset>()
   const title = props.title ?? t('filter')
   return <FieldSet usage="admin" locale={locale}>
-    <Modal open onClose={onClose} title={title}>
+    <Modal open onClose={onClose} title={title} initialFocus={props.focusDialog ? "dialog" : undefined}>
       <div className="flex max-h-[90dvh] w-[min(920px,94vw)] max-w-full flex-col gap-3 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">{title}</h2>

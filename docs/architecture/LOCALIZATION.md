@@ -41,7 +41,11 @@ The editor groups visible factory options by object and field. Task status, stag
 
 The P1 checks in [translation-editor.test.ts](../../mp-frontend/src/workspace/translation-editor.test.ts) cover grouping, option identity and caption projection. [Browser checks](../../mp-frontend/e2e/workspace-builder-board.spec.ts) exercise search and focus across option and type sections.
 
+The entry editor checks public messages against the same restricted graph used at sign-in. Run `go generate ./internal/core/messages` from `mp-backend` after changing entry keys or catalog signatures. The generator writes the client entry key manifest and Go parameter signatures. Publication checks public references again, including nested links. Currency names and relative-day labels are installation messages. Number formatting, currency symbols and calendar formatting retain locale conventions.
+
 ## Portable messages
+
+Use the catalog entries `crm.listPair`, `crm.listLast` and `crm.listSeparator` for two-item, final and intermediate separators. Preserve spaces around the connector when editing these entries.
 
 [Go messages](../../mp-backend/internal/core/messages/messages.go) and the
 [client formatter](../../mp-frontend/src/message-ref.ts) share the

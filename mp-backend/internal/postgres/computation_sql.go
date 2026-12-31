@@ -32,6 +32,12 @@ func projectedComputationSQL(c *metadata.Catalog, object, key, alias string) (fi
 	}
 	value, fingerprint, err := compiler.computation(object, calc, alias)
 	if value.failure != "" {
+		// A calculation with both failure kinds cannot safely attribute a
+		// combined predicate to just one of them.
+		value.failureCode = "calculation_failed"
+		if !compiler.hasDivision {
+			value.failureCode = "calculation_overflow"
+		}
 		value.sql = "(CASE WHEN " + value.failure + " THEN NULL ELSE " + value.sql + " END)"
 	}
 	return value, fingerprint, err
@@ -72,6 +78,7 @@ type fieldSQL struct {
 	aliases, nodes int
 	staging        map[calculationKey]bool
 	projection     bool
+	hasDivision    bool
 }
 
 func (c *fieldSQL) alias() string {
@@ -89,9 +96,10 @@ func (c *fieldSQL) alias() string {
 var calculationEscape = strings.NewReplacer(`\`, `\\`, `'`, `''`)
 
 type fieldTerm struct {
-	sql     string // scalar expression or a one-column SELECT for a collection
-	kind    string
-	failure string // optional SQL predicate, separate from a genuine NULL
+	sql         string // scalar expression or a one-column SELECT for a collection
+	kind        string
+	failureCode string // classified at the outer projection boundary
+	failure     string // optional SQL predicate, separate from a genuine NULL
 }
 
 func anyFailure(predicates []string) string {
@@ -176,12 +184,13 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 		return fieldTerm{sql: "(" + values[0] + " || " + values[1] + ")", kind: "text", failure: anyFailure(failures)}, nil
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		if c.projection && n.Op == "/" {
+			c.hasDivision = true
 			// A denominator may itself contain a virtual program. Keep its
 			// value safe while evaluating the enclosing failure predicate.
 			failures = append(failures, "COALESCE("+values[1]+",0)=0")
 			values[1] = "COALESCE(NULLIF(" + values[1] + ",0),1)"
 		}
-		sql, kind = binaryFormulaSQL(n.Op, values[0], values[1])
+		sql, kind = binaryFormulaSQL(n.Op, values[0], values[1], c.projection)
 	case "call":
 		if n.Name == "ROUND" && len(kinds) == 2 {
 			kinds[1] = "integer"
@@ -218,7 +227,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 		case "DATE_ADD", "DATE_SUBTRACT":
 			sql = dateArithmeticCallSQL(n.Name, values, kinds[0])
 		case "POWER", "MOD":
-			sql = numericCallSQL(n.Name, values)
+			sql = numericCallSQL(n.Name, values, c.projection)
 		case "CONCAT":
 			parts := make([]string, len(values))
 			for i, v := range values {
@@ -269,6 +278,12 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 		}
 	default:
 		return fieldTerm{}, formula.ErrInvalid
+	}
+	// NaN is private to decimal_product's recovery path. Never pass it
+	// into a parent comparison, aggregate or cast.
+	if c.projection && (n.Op == "*" || n.Name == "POWER") {
+		failures = append(failures, sql+"='NaN'::numeric")
+		sql = "NULLIF(" + sql + ",'NaN'::numeric)"
 	}
 	return fieldTerm{sql: sql, kind: kind, failure: anyFailure(failures)}, nil
 }
@@ -420,13 +435,21 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 		}
 		tail += " AND (" + condition.sql + ")"
 	}
+	ordinal := "row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal"
 	if value.failure != "" {
-		value.failure = "EXISTS(SELECT" + tail + " AND " + value.failure + ")"
+		// Rank before checking the selected member. A failed sibling is
+		// irrelevant to an indexed path, but still invalidates an aggregate.
+		if path.Index != nil {
+			rows := "SELECT " + value.failure + "," + ordinal + tail
+			value.failure = "COALESCE(" + indexedValueSQL(rows, *path.Index) + ",false)"
+		} else {
+			value.failure = "EXISTS(SELECT" + tail + " AND " + value.failure + ")"
+		}
 	}
 	if filterFailure != "" {
 		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
-	value.sql = "SELECT " + value.sql + ",row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal" + tail
+	value.sql = "SELECT " + value.sql + "," + ordinal + tail
 	value.kind = path.Kind
 	return value, nil
 }

@@ -186,16 +186,17 @@ func (r *renderer) argument(arg any, depth int) (string, bool) {
 	var out strings.Builder
 	for i, a := range list {
 		if i > 0 {
-			switch {
-			case i < len(list)-1:
-				out.WriteString(", ")
-			case r.ru:
-				out.WriteString(" и ")
-			case i == 1:
-				out.WriteString(" and ")
-			default:
-				out.WriteString(", and ")
+			key := "crm.listSeparator"
+			if len(list) == 2 {
+				key = "crm.listPair"
+			} else if i == len(list)-1 {
+				key = "crm.listLast"
 			}
+			join, ok := r.message(MessageRef{Key: key}, depth+1)
+			if !ok {
+				return "", false
+			}
+			out.WriteString(join)
 		}
 		s, ok := r.atom(a, depth)
 		if !ok || len(s)+out.Len() > limit {
