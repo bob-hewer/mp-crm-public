@@ -2460,6 +2460,7 @@ test('the task calendar uses the imported date and priority fields without remov
 
 test('the task menu creates a private list, separates CRM actions and applies the week setting', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  iam.canManageTheme = true
   const lists: { id: string; version: number; values: { name: string; private: boolean } }[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
@@ -2471,7 +2472,12 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await page.route('**/api/web/records/TaskList/schema', route => route.fulfill({ json: {
     ...shared, object: 'TaskList', fields: { name: field('name'), private: field('private', 'boolean') },
   } }))
-  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: lists } }))
+  let refresh!: () => void
+  const pending = new Promise<void>(resolve => { refresh = resolve })
+  await page.route('**/api/web/records/TaskList/query', async route => {
+    if (lists.length) await pending
+    return route.fulfill({ json: { items: lists } })
+  })
   await page.route('**/api/web/records/TaskList/capabilities', route => route.fulfill({ json: { revision: 'r',
     items: lists.map(({ id, version }) => ({ id, version, actions: [...actions, 'delete'] })),
   } }))
@@ -2517,6 +2523,9 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await label.press('Enter')
   await expect(page).toHaveURL('/crm/tasks/' + list)
   expect(lists).toHaveLength(1)
+  refresh()
+  await expect(group('Personal').getByRole('button', { name: 'Research', exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/tasks/' + list)
   await page.reload()
   await expect(group('Personal').getByRole('button', { name: 'Research', exact: true })).toBeVisible()
   await page.route('**/api/web/records/TaskList/' + list + '/lifecycle-preview', route => {
@@ -5454,6 +5463,7 @@ test('shared task folders use the published order and disappear with the last ac
   }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: false, aclRevision: 1,
+    adminActions: { tasks: ['read'] },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
@@ -5473,15 +5483,17 @@ test('shared task folders use the published order and disappear with the last ac
     { id: task, version: 1, values: { name: 'Empty', position: 1 } },
   ]
   await page.route('**/api/web/records/TaskFolder/query', route => route.fulfill({ json: { items: folders } }))
-  await page.goto('/crm/tasks/all')
+  await page.goto('/crm/tasks/' + list)
   const group = page.locator('[data-shell=menu]').getByRole('group', { name: 'Shared', exact: true })
   const lists = group.getByRole('button', { name: /^(Empty|Travel|Studio|Rehearsals)$/ })
   await expect(lists).toHaveText(['Empty', 'Travel', 'Studio', 'Rehearsals'])
   await expect.poll(() => !!resync).toBe(true)
+  await expect(page).toHaveURL('/crm/tasks/' + list)
   items.shift()
   folders.shift()
   resync!()
   await expect(lists).toHaveText(['Empty', 'Travel'])
+  await expect(page).toHaveURL('/crm/tasks/all')
 })
 
 for (const status of [503, 403]) test('a list reader sees task types after a shared board returns ' + status, async ({ page, iam }) => {

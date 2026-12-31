@@ -22,7 +22,7 @@ Each API operation checks its own [access policy](ACL.md). The settings route of
 
 ## Task lists and folders
 
-The [task menu](../../mp-frontend/src/workspace/TaskListMenu.tsx) opens `/crm/tasks/:scope`. The default is `inbox`. The seven [filters](GO_TASKS.md#browser-workspace) use stable route names independent of translated captions. Older `digest` links display Inbox. The API still accepts `digest` for the separate deadline query. A personal or shared list uses its UUID. A CRM source uses `crm-<Object>`, which keeps its task selection separate from that object's record directory and calendar.
+The [task menu](../../mp-frontend/src/workspace/TaskListMenu.tsx) opens `/crm/tasks/:scope`. The default is `inbox`. The seven [filters](GO_TASKS.md#browser-workspace) use stable route names independent of translated captions. Older `digest` links display Inbox. The API still accepts `digest` for the separate deadline query. A personal or shared list uses its UUID. During a menu refresh the cached directory can predate list creation. The client waits for a successful refresh before treating a missing UUID as loss of access. A CRM source uses `crm-<Object>`, which keeps its task selection separate from that object's record directory and calendar.
 
 The plus in **Personal** and **Shared** opens a menu even when only one command is available. The client checks **List** and **Folder** independently against the catalog and writable creation fields. Personal folders use the user's preferences. Personal lists require a writable `private` flag. A `personalListsOnly` grant excludes shared list creation. The CRM section only links to existing sources.
 

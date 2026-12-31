@@ -255,10 +255,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     scope: object === 'tasks' ? taskScope : undefined })
   const listsVisible = items.some(item => item.object === 'TaskList')
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
-  // The complete directory can lose an invitation before the task page
-  // returns. Retire the whole list, including its quick entry and actions.
+  // A cached directory can predate list creation. Only a completed refresh
+  // can confirm that an invitation or the list itself is gone.
   const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
-  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isLoading || lists.isError) ||
+  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isFetching || lists.isError) ||
     lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
