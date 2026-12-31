@@ -68,7 +68,7 @@ func operatorCommands(handle func(*cobra.Command) error) []*cobra.Command {
 	migrate.Flags().Bool("start", false, "Start after migration unless an operator requested maintenance")
 	migrate.AddCommand(command("status", "Check for pending installation changes without applying them"))
 	cache := &cobra.Command{Use: "cache", Short: "Manage disposable cache entries"}
-	cache.AddCommand(command("clear", "Clear this installation's session and preference caches during maintenance"))
+	cache.AddCommand(command("clear", "Clear this installation's session, preference and catalog caches during maintenance"))
 	return []*cobra.Command{maintenance, migrate, cache}
 }
 
@@ -162,13 +162,13 @@ func (a *App) operate(cmd *cobra.Command) error {
 		a.setState("clearing_cache", nil)
 		result, err := a.control.clear(cmd.Context())
 		if err != nil {
-			err = operatorError("CACHE_CLEAR_FAILED", fmt.Sprintf("Cache clear interrupted after %d session and %d preference entries. Retry mpcrm cache clear.", result.Sessions, result.Preferences), err)
+			err = operatorError("CACHE_CLEAR_FAILED", fmt.Sprintf("Cache clear interrupted after %d session, %d preference and %d catalog entries. Retry mpcrm cache clear.", result.Sessions, result.Preferences, result.Catalogs), err)
 		}
 		a.setState(paused, err)
 		if err != nil {
 			return err
 		}
-		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "Cleared %d session and %d preference entries. Drafts retained.\n", result.Sessions, result.Preferences); err != nil {
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "Cleared %d session, %d preference and %d catalog entries. Drafts retained.\n", result.Sessions, result.Preferences, result.Catalogs); err != nil {
 			return err
 		}
 		return cli.SetResult(cmd.Context(), result)

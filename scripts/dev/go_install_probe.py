@@ -193,10 +193,11 @@ def cli_result(exit_code: int = 0) -> dict:
 
 def check_cache() -> None:
     data = cli_result()["data"]
-    for field in ("sessions", "preferences"):
+    for field in ("sessions", "preferences", "catalogs"):
         assert type(data[field]) is int and data[field] >= 0, field
     assert data["sessions"] > 0, "the running browser session was never cleared"
-    print(f"Removed {data['sessions']} session and {data['preferences']} preference cache entries.")
+    assert data["catalogs"] > 0, "the compiled catalog was never cleared"
+    print(f"Removed {data['sessions']} session, {data['preferences']} preference and {data['catalogs']} catalog cache entries.")
 
 
 def check_storage() -> None:
