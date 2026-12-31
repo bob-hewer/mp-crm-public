@@ -93,8 +93,7 @@ export function BuilderReview({ dark, conflicts, value, reload, retry }: {
     // Never apply a partial decision. The proposal already contains local
     // values and all unrelated remote edits, including ordered collections.
     try {
-      const next = await resolveSettings(value, conflicts, ({ path, local, remote }) =>
-        choose({ path: path.slice(1), local, remote }))
+      const next = await resolveSettings(value, conflicts, choose)
       if (active()) retry(next)
     } catch (error) {
       if (!(error instanceof EditCancelled)) throw error

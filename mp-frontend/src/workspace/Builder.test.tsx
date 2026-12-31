@@ -3270,18 +3270,24 @@ it('renders the inventoried field switches and writes explicit values through on
   expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')).toHaveLength(1)
 })
 
-it('labels structured catalog conflicts in the active language while keeping option keys visible', async () => {
-  const local = [{ key: 'local', label: 'Лето', active: false }]
-  const remote = [{ key: 'remote', label: 'Весна', active: true }]
+it.each([
+  { path: ['objects', 'Order', 'fields', 'season', 'settings', 'options'], title: 'builder.options' },
+  { path: ['catalogOptions', 'seasons'], title: 'builder.optionCatalogs' },
+])('labels structured $title conflicts in the active language while keeping option keys visible', async ({ path, title }) => {
+  const local = [{ key: 'local', label: 'Лето', active: false, color: 'teal' }]
+  const remote = [{ key: 'remote', label: 'Весна', active: true, color: 'rose' }]
   const retry = vi.fn()
   const i18n = createI18n(['ru'])
   render(<I18nProvider i18n={i18n}>
     <BuilderReview dark={false} value={{ revision, objects: {} }} retry={retry} reload={vi.fn()}
-      conflicts={[{ path: ['objects', 'Order', 'fields', 'season', 'settings', 'options'], local, remote }]} />
+      conflicts={[{ path, local, remote }]} />
   </I18nProvider>)
   const dialog = await screen.findByRole('dialog')
-  expect(dialog).toHaveAccessibleName(new RegExp(i18n._('builder.options') + '.*options'))
+  expect(dialog).toHaveAccessibleName(new RegExp(i18n._(title) + '.*' + path.at(-1)))
   expect(dialog).toHaveTextContent(i18n._('builder.valueName'))
+  expect(dialog).toHaveTextContent(i18n._('builder.optionColor'))
+  expect(dialog).toHaveTextContent(i18n._('builder.optionActive'))
+  expect(dialog).not.toHaveTextContent(i18n._('builder.name'))
   expect(dialog).toHaveTextContent(i18n._('crm.yes'))
   expect(dialog).toHaveTextContent(i18n._('crm.no'))
   expect(dialog).toHaveTextContent(/remote.*Весна/)
