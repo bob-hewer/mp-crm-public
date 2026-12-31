@@ -736,7 +736,11 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   const signIn = async () => {
     await expect(dialog.getByLabel('Access token')).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Sign in with Yandex' }).click()
-    await page.getByRole('link', { name: 'Return' }).click()
+    const [resume] = await Promise.all([
+      page.waitForResponse('**/api/web/admin/storage/oauth/resume'),
+      page.getByRole('link', { name: 'Return' }).click(),
+    ])
+    expect(resume.ok()).toBe(true)
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
   }
