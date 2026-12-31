@@ -112,7 +112,8 @@ func jobAndStorageSchemas() map[string]obj {
 		"OwnedJobRun":       summary(true),
 		"ImportRowFailure": object(obj{
 			"additional": count,
-			"row":        obj{"type": "integer", "minimum": 1, "description": "One-based row number across all import pages."},
+			"row":        obj{"type": "integer", "minimum": 1, "description": "One-based data row number across all import pages."},
+			"sourceRow":  obj{"type": "integer", "minimum": 2, "description": "Logical worksheet row including the header, when available."},
 			"issues":     obj{"type": "array", "maxItems": 16, "items": ref("FieldIssue")},
 		}, "row"),
 		"JobSchedule":       object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),

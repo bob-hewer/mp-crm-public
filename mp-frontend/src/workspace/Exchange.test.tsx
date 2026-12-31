@@ -112,6 +112,22 @@ it('uses a suggested type only after an administrator chooses to add a new field
   expect(body.mapping).toEqual([{ column: 0, field: 'score', newField: { type: 'integer', label: 'score' } }])
 })
 
+it('restores the worksheet position for a failed replay without a stored source row', async () => {
+  const diagnostic = { eventId: job.id, code: 'permanent_failure', reasons: [
+    { row: 4, code: 'required', target: { scope: 'record', path: ['title'] }, message: { key: 'required' } },
+  ] }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ ...preview, digest: 'abc' }))
+    .mockResolvedValueOnce(Response.json({ ...job, state: 'failed', rowFailure: { row: 4 }, diagnostic })))
+  await open({}, 'Direct import')
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  for (const name of ['Read columns', 'Validate rows', 'Start import']) {
+    await userEvent.click(await screen.findByRole('button', { name }))
+  }
+  expect(await screen.findByText('Row 5')).toBeVisible()
+  expect(screen.getByText('Source row 5 · Fill in this field.')).toBeVisible()
+})
+
 it('limits Windows-1251 to legacy CSV and discards the preview when switching back to UTF-8', async () => {
   const options: object[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {

@@ -3,6 +3,7 @@ import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-re
 import { useEffect, useRef, useState } from 'react'
 import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
+import { rowFailure } from './jobs-model'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
@@ -32,7 +33,14 @@ const preview = z.object({
 })
 const run = z.object({
   id: z.guid(), state: z.enum(['queued', 'running', 'succeeded', 'failed', 'canceled']),
-  processed: z.int().nonnegative(), diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: z.object({ row: z.int(), issues: issue.array().optional() }).optional(),
+  processed: z.int().nonnegative(), diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: rowFailure.optional(),
+}).transform(job => {
+  // Only worksheet imports reach this dialog. Older jobs lost the source
+  // format on completion, but here we know there was a header.
+  if (!job.rowFailure || job.rowFailure.sourceRow) return job
+  const sourceRow = job.rowFailure.row + 1
+  return { ...job, rowFailure: { ...job.rowFailure, sourceRow },
+    diagnostic: job.diagnostic && { ...job.diagnostic, reasons: job.diagnostic.reasons.map(reason => ({ ...reason, row: sourceRow })) } }
 })
 type Job = z.infer<typeof run>
 type Preview = z.infer<typeof preview>
@@ -47,12 +55,19 @@ function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-function useExchangeJob() {
+// Use the session of the request even if the dialog closes before it returns.
+function readJob(csrfToken: string, payload: unknown) {
+  const job = run.parse(payload)
+  if (job.state === 'failed' && job.diagnostic) reportDiagnostic(csrfToken, job.diagnostic)
+  return job
+}
+
+function useExchangeJob(csrfToken: string) {
   const [job, setJob] = useState<Job>()
   const key = useRef<string | undefined>(undefined)
   const status = useQuery({
     ...quiet, queryKey: ['crm', 'jobs', job?.id], enabled: running(job),
-    queryFn: async ({ signal }) => run.parse(await request('jobs/' + job!.id, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => readJob(csrfToken, await request('jobs/' + job!.id, { method: 'GET' }, signal)),
     refetchInterval: query => running(query.state.data) ? 1500 : false,
   })
   return { job, setJob, key, status, current: status.data ?? job }
@@ -79,8 +94,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const [report, setReport] = useState<Preview>()
   const [mapping, setMapping] = useState<Column[]>([])
   // Both jobs keep polling when the dialog is closed or showing the other mode.
-  const importJob = useExchangeJob()
-  const exportJob = useExchangeJob()
+  const importJob = useExchangeJob(csrfToken)
+  const exportJob = useExchangeJob(csrfToken)
   const available = Object.keys(schema.fields).filter(key => !schema.fields[key].componentOnly)
   const writable = Object.keys(schema.fields).filter(name => schema.fields[name].create)
   const allowImport = canImport && (writable.length > 0 || !!admin)
@@ -122,7 +137,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
         return
       }
       if (step === 'cancel') {
-        const result = run.parse(await request('jobs/' + job!.id, { method: 'DELETE', csrfToken }))
+        const result = readJob(csrfToken, await request('jobs/' + job!.id, { method: 'DELETE', csrfToken }))
         client.setQueryData(['crm', 'jobs', result.id], result)
         setJob(result)
         return
@@ -134,7 +149,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
           ids: scope === 'selected' && selected ? [...selected.keys()] : undefined,
           columns: exportColumns,
         }, true)
-        setJob(run.parse(result))
+        setJob(readJob(csrfToken, result))
         return
       }
       const apply = step === 'apply'
@@ -148,7 +163,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       }))
       body.append('file', file)
       const result = await submit(apply ? 'imports/apply' : 'imports/preview', body, apply)
-      if (apply) return setJob(run.parse(result))
+      if (apply) return setJob(readJob(csrfToken, result))
       const inspected = preview.parse(result)
       if (inspected.diagnostic) reportDiagnostic(csrfToken, inspected.diagnostic)
       setReport(inspected)
@@ -244,7 +259,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
-            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
+            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.sourceRow ?? diagnostics.row })}
               description={diagnostics.issues?.map(item => [fieldLabel(item.field), describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>

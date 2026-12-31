@@ -15,10 +15,12 @@ type Failure struct {
 }
 
 // RowFailure is retained in owner-only import status after source input has
-// been discarded. Row counts from one across all pages.
+// been discarded. Row counts data rows across pages. SourceRow also includes
+// the worksheet header when present. Older reports only have Row.
 type RowFailure struct {
 	Additional int                  `json:"additional,omitempty"`
 	Row        int64                `json:"row"`
+	SourceRow  int64                `json:"sourceRow,omitempty"`
 	Issues     []records.FieldError `json:"issues,omitempty"`
 }
 

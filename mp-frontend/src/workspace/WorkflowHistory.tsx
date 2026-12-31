@@ -1,7 +1,7 @@
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
-import { diagnosticEvent } from '../diagnostics'
+import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
@@ -61,7 +61,11 @@ export function WorkflowHistory({ process: fixed, processLabel, close, canReadCa
   })
   const detail = useQuery({
     ...quiet, enabled: !!picked, queryKey: ['crm', 'workflowRun', subject, picked],
-    queryFn: async ({ signal }) => runDetails.parse(await request('workflow-runs/' + picked, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => {
+      const run = runDetails.parse(await request('workflow-runs/' + picked, { method: 'GET' }, signal))
+      reportDiagnostic(props.csrfToken, run.history.map(entry => entry.diagnostic).reverse())
+      return run
+    },
     refetchInterval: query => {
       const { data, error } = query.state
       return !answer && !confirm && !error && data && ['pending', 'running', 'waiting'].includes(data.status) ? 5_000 : false

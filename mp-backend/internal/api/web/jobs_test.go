@@ -506,4 +506,9 @@ func TestImportReportFallsBackToPositionWhenAccessIsLost(t *testing.T) {
 	if got.RowFailure.Row != 8 || len(got.RowFailure.Issues) != 0 || got.Diagnostic.EventID != job.ID || got.Diagnostic.Reasons[0].Row != 8 || got.Diagnostic.Reasons[0].Target.Scope != "job" || len(job.RowFailure.Issues) != 1 {
 		t.Fatalf("%+v", got)
 	}
+	job.RowFailure.SourceRow = 9
+	sheet := rt.summarizeOwnedJob(t.Context(), actor, job)
+	if sheet.RowFailure.Row != 8 || sheet.RowFailure.SourceRow != 9 || sheet.Diagnostic.Reasons[0].Row != 9 || len(sheet.RowFailure.Issues) != 0 {
+		t.Fatalf("expected only the worksheet position: %+v", sheet)
+	}
 }

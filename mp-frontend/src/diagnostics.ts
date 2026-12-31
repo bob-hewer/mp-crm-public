@@ -21,9 +21,9 @@ export const diagnosticEvent = z.object({
 })
 export type DiagnosticEvent = z.infer<typeof diagnosticEvent>
 
-// Bind each write to its session at dispatch. A late reply must never reach
+// Bind each request to its session at dispatch. A late reply must never reach
 // the next user's notification history.
-type Listener = (event: DiagnosticEvent) => void
+type Listener = (events: DiagnosticEvent[]) => void
 const listeners = new Map<string, Set<Listener>>()
 
 export function observeDiagnostics(token: string, listener: Listener) {
@@ -36,6 +36,8 @@ export function observeDiagnostics(token: string, listener: Listener) {
   }
 }
 
-export function reportDiagnostic(token: string, event: DiagnosticEvent) {
-  listeners.get(token)?.forEach(listener => listener(event))
+// Histories supply the latest reports first. Save a page in one storage write.
+export function reportDiagnostic(token: string, event: DiagnosticEvent | (DiagnosticEvent | undefined)[]) {
+  const events = Array.isArray(event) ? event.filter(item => item !== undefined) : [event]
+  if (events.length) listeners.get(token)?.forEach(listener => listener(events))
 }

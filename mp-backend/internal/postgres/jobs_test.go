@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/records/identity"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
@@ -523,6 +525,36 @@ func TestJobsConcurrentSubmissionsAndWorkers(t *testing.T) {
 	}
 	if _, err := r.Claim(ctx, []string{req.Kind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
 		t.Fatal("dispatched beyond capacity", err)
+	}
+}
+
+func TestImportPositionSurvivesDiscardingTheSource(t *testing.T) {
+	r, _ := jobFixture(t)
+	ctx := t.Context()
+	for _, source := range []string{"ndjson", "sheet"} {
+		digest := strings.Repeat("0", 64)
+		payload := json.RawMessage(`{"input":"` + source + `","object":"Order","batchSize":1,"rows":4,"pages":4,"revision":"` + digest + `","sha256":"` + digest + `"}`)
+		task, err := r.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: "owner", Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := r.Claim(ctx, []string{bulk.ImportKind}, time.Minute)
+		if err != nil || task.ID != job.ID {
+			t.Fatal(job, err)
+		}
+		// Even the bounded fallback for oversized reports must retain the position.
+		row := &jobs.RowFailure{Row: 4, Issues: []records.FieldError{{Field: strings.Repeat("x", maxRowFailureJSON), Code: "required"}}}
+		if err := r.Fail(ctx, job, 0, true, jobs.Failure{Code: jobs.FailurePermanent, Row: row}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.GetOwnedJob(ctx, task.ID, "owner")
+		var want int64
+		if source == "sheet" {
+			want = 5
+		}
+		if err != nil || got.RowFailure == nil || got.RowFailure.Row != 4 || got.RowFailure.SourceRow != want || got.RowFailure.Additional != 1 {
+			t.Fatalf("%s: %+v, %v", source, got.RowFailure, err)
+		}
 	}
 }
 
