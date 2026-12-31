@@ -8,6 +8,7 @@ import (
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/integrations"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -269,5 +270,120 @@ func TestSystemTransferWebhooks(t *testing.T) {
 	restored.call("GET", root+"/"+rule.ID+"/history", nil, 200, &history)
 	if len(history.Items) > 0 {
 		t.Fatal("unexpected webhook delivery")
+	}
+}
+
+func TestSystemTransferChoices(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	const manager = "/api/web/admin/metadata"
+	const object = "Offer"
+	setDefinition := func(title string) {
+		t.Helper()
+		var current struct{ Revision string }
+		web.call("GET", manager, nil, 200, &current)
+		web.call("POST", manager, obj{"revision": current.Revision, "objects": obj{object: obj{"settings": obj{"titleField": title}, "fields": obj{"price": obj{"type": "integer"}, "code": obj{"type": "short_text"}}}}}, 200, nil)
+	}
+	setDefinition("name")
+	var seller records.Row
+	web.call("POST", web.recordsPath("Role"), obj{"values": obj{"key": "seller", "name": "Seller"}}, 201, &seller)
+	web.grantRole("seller", nil, map[string][]string{object: {"read", "update"}})
+	var row records.Row
+	web.call("POST", web.recordsPath(object), obj{"values": obj{"name": "Initial", "price": 12, "code": "Offer 1"}}, 201, &row)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	setDefinition("code")
+	web.grantRole("seller", func(d *metadata.RoleTemplate) { d.Admin["crm"]["read"] = true }, map[string][]string{object: {"read"}})
+	web.call("PATCH", web.recordsPath(object)+"/"+row.ID, obj{"version": row.Version, "values": obj{"name": "Local", "price": 33}}, 200, nil)
+	root := "/objects/" + object
+	record := root + "/records/" + row.ID
+	body := obj{"package": pack, "password": password, "choices": obj{root: "keep", "/roles/" + seller.ID: "keep", root + "/permissions": "replace", record + "/fields/price": "replace", "/objects/Stale": "keep"}}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Differences) == 0 || !slices.Equal(review.Losses.Records[object], []string{row.ID}) {
+		t.Fatal("missing effective decisions", review.Differences)
+	}
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	restored := srv.login(t)
+	var role metadata.RoleInspection
+	restored.call("GET", "/api/web/admin/acl/roles/seller", nil, 200, &role)
+	if !role.Definition.Admin["crm"]["read"] || len(role.Policies[object].Grants) != 1 {
+		t.Fatal("role choices lost", role.Policies[object].Grants)
+	}
+	got := restored.get(object, row.ID)
+	if got.Values["name"] != "Local" || got.Values["price"] != float64(12) {
+		t.Fatal("wrong inherited record decision", got)
+	}
+	var definitions transfer.Package
+	restored.call("POST", systemRoute+"export", obj{"objects": []string{object}, "sourceOnly": true}, 200, &definitions)
+	var definition struct{ Settings struct{ TitleField string } }
+	if json.Unmarshal(definitions.Objects[object], &definition) != nil || definition.Settings.TitleField != "code" {
+		t.Fatal("lost local title", definition)
+	}
+}
+
+func TestSystemTransferAccess(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	web := source.web
+	const manager = "/api/web/admin/metadata"
+	const object = "Contract"
+	var current struct{ Revision string }
+	web.call("GET", manager, nil, 200, &current)
+	web.call("POST", manager, obj{"revision": current.Revision, "objects": obj{object: obj{"fields": obj{"details": obj{"type": "long_text"}}}}}, 200, nil)
+	var user struct{ SubjectID string }
+	web.call("GET", "/api/web/iam/session", nil, 200, &user)
+	memberLogin := map[string]string{"login": "auditor@example.com", "password": rand.Text()}
+	key, err := source.db.Accounts().IssueInvitation(source.ctx, iam.Principal{SubjectID: user.SubjectID}, memberLogin["login"], time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := web
+	client := *web.client
+	client.Jar, _ = cookiejar.New(nil)
+	guest.client = &client
+	guest.csrf = ""
+	guest.call("POST", "/api/web/iam/register", obj{"login": memberLogin["login"], "password": memberLogin["password"], "invitationKey": key}, 201, nil)
+	guest = loginAfterTransfer(t, guest, memberLogin)
+	guest.call("GET", "/api/web/iam/session", nil, 200, &user)
+	guest.call("PUT", "/api/web/theme/preferences", obj{"themeRevision": 0, "revision": 0, "values": obj{"mode": "dark"}}, 200, nil)
+	public, apiKey := web.issueRecordKey()
+	var role, contract records.Row
+	web.call("POST", web.recordsPath("Role"), obj{"values": obj{"key": "inspector", "name": "Inspector", "users": []obj{{"id": user.SubjectID}, {"id": apiKey.UserID}}}}, 201, &role)
+	web.grantRole("inspector", func(d *metadata.RoleTemplate) { d.Admin["crm"]["read"] = true }, map[string][]string{object: {"read"}})
+	web.call("POST", web.recordsPath(object), obj{"values": obj{"name": "Reviewed", "details": "Retained"}}, 201, &contract)
+	verify := func(reader recordHTTPFixture) {
+		t.Helper()
+		if reader.get(object, contract.ID).Values["details"] != "Retained" {
+			t.Fatal("lost role access")
+		}
+		reader.call("PATCH", reader.recordsPath(object)+"/"+contract.ID, obj{"version": contract.Version, "values": obj{"name": "Unauthorized"}}, 403, nil)
+	}
+	verify(public)
+	verify(guest)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	target.web.call("POST", systemRoute+"apply", body, 200, nil)
+	if err := target.store.LoadAccepted(target.ctx); err != nil {
+		t.Fatal(err)
+	}
+	member := loginAfterTransfer(t, target.web, memberLogin)
+	public.addr = target.web.addr
+	verify(public)
+	verify(member)
+	var theme struct {
+		Personal struct{ Values map[string]any }
+	}
+	member.call("GET", "/api/web/theme", nil, 200, &theme)
+	if theme.Personal.Values["mode"] != "dark" {
+		t.Fatal("lost personal preferences")
 	}
 }

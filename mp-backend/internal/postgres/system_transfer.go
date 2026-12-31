@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
@@ -129,14 +130,41 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 			if err != nil {
 				return err
 			}
+			raw, err := data.compile(active)
+			if err != nil {
+				return err
+			}
+			original, err := schema.Project(raw)
+			if err != nil {
+				return err
+			}
+			if err = data.validate(original); err != nil {
+				return err
+			}
+			review, err = systemReview(active, raw, local, data, p, in)
+			if err != nil {
+				return err
+			}
+			var diffs []transfer.Difference
+			data.Custom, diffs, err = mergeSystemDocuments(active, local.Custom, data.Custom, in.Choices)
+			if err != nil {
+				return err
+			}
+			for _, diff := range diffs {
+				appendSystemDifference(&review.Differences, diff)
+			}
+			if err = data.chooseRows(active, local, in.Choices); err != nil {
+				return err
+			}
 			next, err = data.compile(active)
 			if err != nil {
 				return err
 			}
-			review, err = systemReview(active, next, local, data, p, in)
-			if err != nil {
+			if err = data.alignModel(next, local, in.Choices); err != nil {
 				return err
 			}
+			review.Losses = &transfer.Losses{Objects: []string{}, Fields: []string{}, Records: map[string][]string{}}
+			systemDifferences(active, next, local, data, &transfer.NativeReview{Losses: review.Losses})
 			if in.Digest != "" && in.Digest != review.Digest {
 				return records.ErrConflict
 			}
@@ -181,6 +209,15 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 		}
 		return next, err
 	})
+	var conflict *pgconn.PgError
+	if errors.As(err, &conflict) {
+		switch conflict.Code[:2] {
+		case "22", "23":
+			return transfer.NativeReview{}, systemError("dependency")
+		case "40":
+			return transfer.NativeReview{}, records.ErrConflict
+		}
+	}
 	if errors.Is(err, migrations.ErrPublicationConflict) {
 		err = records.ErrConflict
 	}
@@ -206,9 +243,7 @@ func systemReview(active, next *metadata.Catalog, local, incoming systemSnapshot
 		Conflicts: []transfer.Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}, Records: len(incoming.Tables[systemIdentityTable]),
 		Losses: &transfer.Losses{Objects: []string{}, Fields: []string{}, Records: map[string][]string{}}}
 	systemDifferences(active, next, local, incoming, &out)
-	if len(in.Choices) > 0 {
-		return out, systemError("dependency")
-	}
+
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode([]any{p.SubjectID, active.Digest(), in.Package.Archive, in.Choices, local}); err != nil {
 		return out, err

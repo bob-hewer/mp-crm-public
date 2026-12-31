@@ -56,6 +56,7 @@ func systemDifferences(active, next *metadata.Catalog, local, incoming systemSna
 				root.Children = append(root.Children, transfer.Difference{Path: root.Path + "/fields/" + key, Label: key, Kind: "field"})
 			}
 		}
+		columns := fieldColumns(active, object)
 		oldRows := rowsByID(local.Tables[systemObject(object)])
 		newRows := rowsByID(incoming.Tables[systemObject(object)])
 		for _, id := range sortedKeys(oldRows) {
@@ -69,6 +70,17 @@ func systemDifferences(active, next *metadata.Catalog, local, incoming systemSna
 				label = id
 			}
 			diff := transfer.Difference{Path: root.Path + "/records/" + id, Label: label, Kind: "record"}
+			if newRows[id] != nil && object != "Role" && object != "User" {
+				seen := map[string]bool{}
+				for _, col := range sortedKeys(columns) {
+					field := columns[col]
+					if field == "" || seen[field] || bytes.Equal(row[col], newRows[id][col]) {
+						continue
+					}
+					seen[field] = true
+					diff.Children = append(diff.Children, transfer.Difference{Path: diff.Path + "/fields/" + field, Label: field, Kind: "field"})
+				}
+			}
 			if object == "Role" {
 				diff.Path, diff.Kind = "/roles/"+id, "role"
 				out.Differences = append(out.Differences, diff)
