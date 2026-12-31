@@ -30,6 +30,9 @@ func UpgradeCreationSettings(object string, doc map[string]any) (bool, []Creatio
 		raw := fields[key]
 		field, _ := raw.(document)
 		props, _ := field["settings"].(document)
+		if migrateCreationLock(props) {
+			changed = true
+		}
 		if renameCreation(props, "allowCreate", "allowCreateRelation") {
 			changed = true
 		}
@@ -69,5 +72,40 @@ func renameCreation(settings document, old, current string) bool {
 		settings[current] = value
 	}
 	delete(settings, old)
+	return true
+}
+
+// PersistedOperand is the record's existence at command entry. A generated
+// draft ID and an empty field are both independent of that fact.
+const PersistedOperand = "$persisted"
+
+func migrateCreationLock(settings document) bool {
+	if settings["editability"] != "read_only_after_create" {
+		return false
+	}
+	rules, valid := settings["rules"].(document)
+	if _, set := settings["rules"]; set && !valid {
+		return false
+	}
+	if rules == nil {
+		rules = document{}
+	}
+	condition := document{"field": PersistedOperand, "op": "eq", "value": true}
+	if prior, set := rules["editable"]; set {
+		list, ok := prior.([]any)
+		if !ok || len(list) == 0 {
+			return false
+		}
+		// The old conjunction still restricts creation. Once persisted,
+		// the field remains closed regardless of its current value.
+		old := list[0]
+		if len(list) > 1 {
+			old = document{"op": "and", "args": list}
+		}
+		condition = document{"op": "or", "args": []any{condition, old}}
+	}
+	rules["editable"] = []any{condition}
+	settings["rules"] = rules
+	delete(settings, "editability")
 	return true
 }

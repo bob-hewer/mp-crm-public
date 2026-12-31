@@ -353,14 +353,14 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	if err != nil {
 		return errors.Join(records.ErrInvalid, err)
 	}
-	// A full replacement must echo General unchanged, including the
-	// exceptions in legacy installations. Never infer a removal from omission.
-	general := func(policy metadata.ObjectACL) []metadata.RoleGrant {
+	// Never infer removal of protected grants from omission.
+	protected := c.ProtectedRoleIDs()
+	fixed := func(policy metadata.ObjectACL) []metadata.RoleGrant {
 		return slices.DeleteFunc(metadata.CanonicalACL(policy).Grants, func(g metadata.RoleGrant) bool {
-			return g.RoleID != metadata.GeneralRoleID
+			return !slices.Contains(protected, g.RoleID)
 		})
 	}
-	if !reflect.DeepEqual(general(current), general(policy)) {
+	if !reflect.DeepEqual(fixed(current), fixed(policy)) {
 		return records.ErrForbidden
 	}
 	_, err = s.save(ctx, src, expected, Changes{ACL: map[string]json.RawMessage{object: minimal}}, func(next *metadata.Catalog, expected string) error {

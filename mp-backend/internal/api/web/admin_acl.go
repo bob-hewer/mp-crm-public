@@ -236,6 +236,12 @@ func (p *aclRequest) UnmarshalJSON(raw []byte) error {
 			if field, ok := v.(string); !ok || field == "" {
 				return records.ErrInvalid
 			}
+		case "protectedRoleIds":
+			// Read-only projection. Publication resolves protection from the
+			// locked catalog even if the submitted array is stale or altered.
+			if _, ok := v.([]any); !ok {
+				return records.ErrInvalid
+			}
 		case "availableScopes":
 			items, ok := v.([]any)
 			if !ok {

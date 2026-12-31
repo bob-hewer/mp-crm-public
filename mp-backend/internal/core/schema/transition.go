@@ -42,6 +42,14 @@ func CheckTransition(previous, next []byte) error {
 		}
 		for name, setting := range old.Settings {
 			next, exists := updated.Settings[name]
+			// The loader converts the retired mode to a persisted-record
+			// predicate. Only the two exact shipped choice lists can migrate.
+			if name == "editability" && next.Kind == "text" &&
+				(slices.Equal(next.Choices, []string{"editable", "read_only"}) ||
+					slices.Equal(next.Choices, []string{"editable", "read_only", "api_only"})) &&
+				slices.Equal(setting.Choices, append(slices.Clone(next.Choices), "read_only_after_create")) {
+				setting.Choices = next.Choices
+			}
 			if !exists || !reflect.DeepEqual(setting, next) {
 				return fmt.Errorf("changing the declaration of %s.%s requires a migration", key, name)
 			}

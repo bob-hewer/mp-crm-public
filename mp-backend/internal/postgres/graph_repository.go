@@ -189,6 +189,8 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	inputs := t.ruleInputs(nil)
+	// The rows are staged already, but creation rules still see the incoming graph.
+	inputs.writing = g
 	if g.relatedCreation {
 		if err := g.checkRelatedCreation(inputs); err != nil {
 			return nil, err

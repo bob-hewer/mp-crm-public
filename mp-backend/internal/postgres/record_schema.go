@@ -311,7 +311,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	// predicates, hidden program inputs, defaults, ACLs or workflow settings.
 	out.Settings = map[string]json.RawMessage{}
 	settings := []string{
-		"label", "description", "descriptionEnabled", "presentation", "required", "editability", "nullable", "min", "max",
+		"label", "description", "descriptionEnabled", "presentation", "required", "visible", "editability", "nullable", "min", "max",
 		"minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency",
 		"allowCustomOptions", "options", "materialized", "allowCreateRelation", "displayMode", "displayFormat",
 		"relativeDisplay", "format", "defaultCountry",

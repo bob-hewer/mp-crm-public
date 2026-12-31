@@ -841,16 +841,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			plan.liveRules.removeInputs(t, object, out)
 		}
 	}
-	if object == "Role" {
+	if len(t.defs.Protection["objects/"+object].Records) > 0 {
 		for i := range out {
 			row := &out[i]
-			if row.ID == metadata.GeneralRoleID {
+			for field := range row.Values {
+				if t.cat.RecordFieldEditable(object, row.ID, field) {
+					continue
+				}
 				if row.RuleStates == nil {
 					row.RuleStates = map[string]records.RuleState{}
 				}
-				state := row.RuleStates["name"]
+				state := row.RuleStates[field]
 				state.Editable = new(false)
-				row.RuleStates["name"] = state
+				row.RuleStates[field] = state
 			}
 		}
 	}

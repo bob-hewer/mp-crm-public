@@ -27,13 +27,17 @@ const optionRules = z.object({
   input: z.enum(['current', 'persisted']).optional(), conditions, optionKeys: z.string().array(),
 }).array()
 
-export function Predicate({ object, owner, dark, csrfToken, label, value, change }: Context & {
-  owner?: string
+export function Predicate({ object, owner, dark, csrfToken, label, value, change, editability }: Context & {
+  owner?: string; editability?: boolean
   label: string; value?: Settings[string]; change: (next?: Settings[]) => void
 }) {
   const subject = useSubject()
-  const { action, t, problem, i18n } = useBuilderLabels(dark)
+  const { b, action, t, problem, i18n } = useBuilderLabels(dark)
   const result = useQuery(schemaQuery(subject, object, i18n.locale))
+  const schema = editability && result.data ? { ...result.data, fields: { ...result.data.fields,
+    $persisted: { type: 'boolean', settings: { label: b('persisted') }, multiple: false, create: false, update: false,
+      attributes: [{ key: '$persisted', role: 'value', kind: 'boolean', sortable: false, operators: ['eq', 'ne'] }] },
+  } } : result.data
   const source = useQuery({ ...schemaQuery(subject, owner ?? '', i18n.locale), enabled: !!owner })
   const failed = result.isError ? result : source.isError ? source : undefined
   const nodes = conditions.optional().parse(value) ?? []
@@ -47,7 +51,7 @@ export function Predicate({ object, owner, dark, csrfToken, label, value, change
     else change([...terms, { op: 'matchesAllLinks', field, value: { source } }])
   }
   return <>
-    <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : result.data}
+    <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : schema}
       sourceSchema={source.data} label={label} value={terms}
       change={next => change(link ? [...next ?? [], link] : next)} />
     {owner && <div className="grid gap-2">
@@ -115,50 +119,60 @@ export function BuilderRules(props: Props) {
   const { b, action } = useBuilderLabels(dark)
   const [expanded, show] = useState(false)
   const members = setting(field, 'rules')?.editable ? declaredMembers(field, 'rules') : {}
-  const filters = setting(field, 'filters')?.editable && targets.length > 0
+  const editable = (key: string) => Object.hasOwn(members, key) || setting(field, 'rules/' + key)?.editable === true
+  const canValidate = (key: string) => editable('validation') || editable('validation/' + key)
+  const validationKeys = ['message', 'relatedObject', 'invalidWhen', 'onEnter']
+  const filters = targets.filter(target => setting(field, 'filters')?.editable || setting(field, 'filters/' + target)?.editable)
   const options = setting(field, 'optionRules')?.editable
-  if (!filters && !options && !Object.keys(members).length) return null
+  if (!filters.length && !options && !['visible', 'required', 'editable'].some(editable) && !validationKeys.some(canValidate)) return null
   const context = { dark, csrfToken, object }
   const base = (key: string) => settings[key] ?? setting(field, key)?.value
   const editing = base('editability')
-  const locked = editing === 'read_only' || editing === 'api_only'
+  const automatic = objectValue(base('formula')).enabled === true
+  const outcome = (key: string) => {
+    if (key === 'visible' && base('visible') === false) return 'shown'
+    if (key === 'required' && base('required')) return 'optional'
+    if (key === 'editable' && editing === 'read_only') return 'writable'
+    return key
+  }
   const rules = objectValue(settings.rules)
   const validation = objectValue(rules.validation)
+  const message = String(validation.message ?? setting(field, 'rules/validation/message')?.value ?? '')
   const related = typeof validation.relatedObject === 'string' ? validation.relatedObject : undefined
   const write = (key: string, value: Settings) => update(withSetting(settings, key, Object.keys(value).length ? value : undefined))
   const rule = (key: string, value?: Settings[string]) => write('rules', withSetting(rules, key, value))
   const validate = (key: string, value?: Settings[string]) => {
     const next = withSetting(validation, key, value)
-    if (!next.relatedObject) delete next.onEnter
+    if (!next.relatedObject && canValidate('onEnter')) delete next.onEnter
     rule('validation', Object.keys(next).length ? next : undefined)
   }
   return <section className="grid min-w-0 gap-4">
     <div><ButtonControl label={b('fieldRules')} appearance={action} onClick={() => show(!expanded)} /></div>
     {expanded && <>
-      {['visible', 'required', 'editable'].filter(key => Object.hasOwn(members, key)).map(key =>
+      {['visible', 'required', 'editable'].filter(key => editable(key) && !(key === 'editable' && automatic)).map(key =>
         <div key={key} className="grid gap-1">
-          <Predicate {...context} label={b('rules.' + (key === 'required' && base('required') ? 'optional' : key))}
-            value={rules[key]} change={value => rule(key, value)} />
+          <Predicate {...context} editability={key === 'editable'} label={b('rules.' + outcome(key))}
+            value={rules[key] ?? setting(field, 'rules/' + key)?.value} change={value => rule(key, value)} />
           {key === 'visible' && base('hidden') === true && <p>{b('rules.hiddenHint')}</p>}
-          {key === 'editable' && (locked || editing === 'read_only_after_create') &&
-            <p>{b(locked ? 'rules.lockedHint' : 'rules.createHint')}</p>}
+          {key === 'editable' && editing === 'api_only' && <p>{b('rules.lockedHint')}</p>}
         </div>)}
-      {Object.hasOwn(members, 'validation') && <>
-        {targets.length > 0 && <Choice dark={dark} label={b('relatedObject')} items={['$owner', ...targets]}
+      {validationKeys.some(canValidate) && <>
+        {targets.length > 0 && canValidate('relatedObject') && <Choice dark={dark} label={b('relatedObject')} items={['$owner', ...targets]}
           value={related ?? '$owner'} display={key => key === '$owner' ? b('currentRecord') : key}
           change={key => validate('relatedObject', key === '$owner' ? undefined : key)} />}
-        <Predicate {...context} object={related ?? object} owner={related ? object : undefined} label={b('invalidWhen')} value={validation.invalidWhen}
-          change={value => validate('invalidWhen', value)} />
-        {related && <Predicate {...context} label={b('onEnter')} value={validation.onEnter} change={value => validate('onEnter', value)} />}
-        {rules.validation && <div className="flex items-end gap-2">
-          <TextEntry dark={dark} label={b('validationMessage')} value={String(validation.message ?? '')}
-            change={v => validate('message', v)} issue={!validation.invalidWhen || !String(validation.message ?? '').trim() ||
-              Array.from(String(validation.message)).length > 512 ? b('incompleteValidation') : undefined} />
-          <ButtonControl label={b('removeValidation')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} onClick={() => rule('validation')} />
+        {canValidate('invalidWhen') && <Predicate {...context} object={related ?? object} owner={related ? object : undefined} label={b('invalidWhen')}
+          value={validation.invalidWhen ?? setting(field, 'rules/validation/invalidWhen')?.value}
+          change={value => validate('invalidWhen', value)} />}
+        {related && canValidate('onEnter') && <Predicate {...context} label={b('onEnter')} value={validation.onEnter} change={value => validate('onEnter', value)} />}
+        {(rules.validation || setting(field, 'rules/validation/message')?.editable) && <div className="flex items-end gap-2">
+          {canValidate('message') && <TextEntry dark={dark} label={b('validationMessage')} value={message}
+            change={v => validate('message', v)} issue={editable('validation') && !validation.invalidWhen || !message.trim() ||
+              Array.from(message).length > 512 ? b('incompleteValidation') : undefined} />}
+          {editable('validation') && <ButtonControl label={b('removeValidation')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} onClick={() => rule('validation')} />}
         </div>}
       </>}
-      {filters && targets.map(target => <Predicate {...context} key={target} object={target} owner={object}
-        label={b('candidateFilters') + ' · ' + target} value={objectValue(settings.filters)[target]}
+      {filters.map(target => <Predicate {...context} key={target} object={target} owner={object}
+        label={b('candidateFilters') + ' · ' + target} value={objectValue(settings.filters)[target] ?? setting(field, 'filters/' + target)?.value}
         change={next => write('filters', withSetting(objectValue(settings.filters), target, next))} />)}
       {options && <Options {...props} />}
     </>}

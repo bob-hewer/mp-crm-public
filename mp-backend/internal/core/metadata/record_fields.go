@@ -42,6 +42,46 @@ func (c *Catalog) RecordImage(object string) (field, mode string) {
 	return index.imageField, index.imageMode
 }
 
+// BaseEditable is the channel-independent state before evaluating conditions.
+func (f Field) BaseEditable() bool {
+	return string(f.Settings["editability"]) != `"read_only"`
+}
+
+func (f Field) EditCondition() json.RawMessage {
+	var rules map[string]json.RawMessage
+	_ = json.Unmarshal(f.Settings["rules"], &rules)
+	return rules["editable"]
+}
+
+// ImmutableOnUpdate recognizes a sufficient predicate for unconditional
+// closure on persisted rows, including the disjunction emitted on upgrade.
+// All other predicates still need evaluation against the final write graph.
+func (f Field) ImmutableOnUpdate() bool {
+	if !f.BaseEditable() || f.Settings["rules"] == nil {
+		return false
+	}
+	type test struct {
+		Field, Op string
+		Value     any
+		Args      []json.RawMessage
+	}
+	var conditions []test
+	if json.Unmarshal(f.EditCondition(), &conditions) != nil || len(conditions) != 1 {
+		return false
+	}
+	persisted := func(n test) bool { return n.Field == PersistedOperand && n.Op == "eq" && n.Value == true }
+	if conditions[0].Op != "or" {
+		return persisted(conditions[0])
+	}
+	for _, arg := range conditions[0].Args {
+		var node test
+		if json.Unmarshal(arg, &node) == nil && persisted(node) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f Field) UnconditionallyRequired() bool {
 	if string(f.Settings["required"]) != "true" || f.Inactive() {
 		return false

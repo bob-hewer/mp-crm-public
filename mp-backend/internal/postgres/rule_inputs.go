@@ -21,6 +21,7 @@ type ruleInputs struct {
 	batchLinks          bool
 	t                   *recordTx
 	draft               *records.Graph
+	writing             *recordGraph
 	values              map[records.Ref]map[string]any
 	members             map[endpoint][]records.Ref
 	masks               map[records.Ref]metadata.RowScopes
@@ -436,6 +437,14 @@ func (in *ruleInputs) evaluateInputs(ref, owner records.Ref, p *expressions.Pred
 		inputs[name] = expressions.Value{Kind: path.Kind, Data: data}
 	}
 	return in.t.environment().Evaluate(p.Tree, func(key string) (expressions.Value, error) {
+		if key == metadata.PersistedOperand {
+			create := in.writing != nil && in.writing.isNew(ref)
+			if in.draft != nil {
+				node, found := in.draft.Lookup(ref)
+				create = found && node.IsDraft()
+			}
+			return expressions.Value{Kind: "boolean", Data: !create}, nil
+		}
 		data, ok := inputs[key]
 		if !ok {
 			return data, records.ErrInvalid

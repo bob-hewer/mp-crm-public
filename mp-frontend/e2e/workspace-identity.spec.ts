@@ -439,9 +439,20 @@ for (const source of ['table', 'card']) {
         'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
       admin: { crm: { read: true }, tasks: { read: false } }, files: {},
     }
-    await page.route('**/api/web/admin/acl/roles/report_editor', route => route.fulfill({ json: {
-      revision, definition, roleId, policies: {},
+    const writes: unknown[] = []
+    const grant = { roleId, action: 'read', scope: 'all' }
+    await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+      revision, relationTargets: [], fieldTypes: [], objects: [{ key: 'Invoice', open: true, addFields: true, addRelations: true }],
     } }))
+    await page.route('**/api/web/admin/acl/roles/report_editor', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        revision, definition, roleId, policies: { Invoice: { availableScopes: ['own', 'all'], grants: grant.scope ? [grant] : [] } },
+      } })
+      const body = route.request().postDataJSON()
+      if (body.revision !== revision) return route.fulfill({ status: 409, json: { error: 'acl_conflict' } })
+      writes.push(body)
+      return route.fulfill({ status: 204 })
+    })
     await page.goto('/crm/Role')
     const link = page.getByRole('link', { name: 'Report editor', exact: true })
     if (source === 'table') {
@@ -456,12 +467,27 @@ for (const source of ['table', 'card']) {
     await editor.getByRole('tab', { name: 'CRM' }).click()
     const toggle = editor.getByRole('switch', { name: 'CRM access' })
     await toggle.click()
+    await editor.getByRole('combobox', { name: 'Read · Invoice' }).click()
+    await page.getByRole('option', { name: 'Own' }).click()
     revision = '5'.repeat(64)
+    grant.scope = ''
     definition.admin.tasks.read = true
     publish(revision)
     await expect(editor.getByRole('alert')).toContainText('The data has changed')
     await expect(toggle).not.toBeChecked()
-    await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await editor.getByRole('button', { name: 'Save' }).click()
+    const review = page.getByRole('dialog', { name: /Read/ })
+    await expect(review).toContainText('Own')
+    await expect(review).toContainText('No')
+    if (source === 'card') {
+      revision = '6'.repeat(64)
+      grant.scope = 'all'
+      await review.getByRole('button', { name: 'Replace with mine' }).click()
+      await expect(review).toContainText('All')
+    }
+    await review.getByRole('button', { name: 'Keep current' }).click()
+    await expect(editor).toBeHidden()
+    expect(writes).toEqual([{ revision, definition: { ...definition, admin: { crm: { read: false }, tasks: { read: true } } } }])
   })
 }
 

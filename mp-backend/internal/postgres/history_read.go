@@ -58,6 +58,9 @@ func (t *recordTx) historyProjection(ref records.Ref, d metadata.RecordAccess, s
 		return nil, records.ErrNotFound
 	}
 	for _, a := range t.cat.Attributes(ref.Object) {
+		if string(t.defs.Objects[ref.Object].Fields[a.Field].Settings["showInFeed"]) == "false" {
+			continue
+		}
 		if !t.cat.AttributeUse(ref.Object, a.Key).Visible || !v.allowed(a.Field, "") || !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) {
 			continue
 		}

@@ -379,3 +379,28 @@ func TestWorkflowSelectionButtonUsesPublishedInputs(t *testing.T) {
 		t.Fatal("expected one write from the selection")
 	}
 }
+
+func TestWorkflowUsesFinalEditability(t *testing.T) {
+	repo, pool, actor := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"memo":{"type":"short_text","settings":{"rules":{"editable":[{"field":"name","op":"eq","value":"Closed"}]}}}}}`)}})
+	queue, err := (&Service{sessionPool: pool}).OpenJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &workflowFixture{t, repo, pool, actor, queue}
+	f.publish("fill", `{"label":"Fill","object":"Note","scope":"object","placements":["button"],"parameters":{"title":{"kind":"text","required":true}},"start":"edit","nodes":{
+ "edit":{"kind":"command","commands":[{"op":"create","object":"Note","values":{"name":{"ref":"input.title"},"memo":{"literal":"From workflow"}}}],"next":"done"},
+ "done":{"kind":"end"}}}`)
+	for title, want := range map[string]string{"Closed": "failed", "Open": "completed"} {
+		receipt, err := f.StartWorkflow(t.Context(), actor, "fill", "run", wf.Input{Values: map[string]any{"title": title}}, title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		if status := f.run(receipt.ID).Status; status != want {
+			t.Fatalf("%s: got %s, want %s", title, status, want)
+		}
+	}
+	if rows := f.rows(); len(rows) != 1 || rows[0].Values["name"] != "Open" || rows[0].Values["memo"] != "From workflow" {
+		t.Fatalf("unexpected effects: %+v", rows)
+	}
+}

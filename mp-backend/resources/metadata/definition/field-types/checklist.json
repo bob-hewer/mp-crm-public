@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "attributes": [
     {
       "role": "text",
@@ -35,8 +35,7 @@
       "choices": [
         "editable",
         "read_only",
-        "api_only",
-        "read_only_after_create"
+        "api_only"
       ]
     },
     "minItems": {
@@ -87,6 +86,9 @@
     },
     "defaultValue": {
       "kind": "fieldDefault"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

@@ -23,7 +23,8 @@ import (
 
 func TestCatalogDatabaseRestart(t *testing.T) {
 	ctx := t.Context()
-	conn := testmetadata.Database(t).Config().ConnConfig
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
 	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +35,7 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	if err := initial.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := initial.Submit(ctx, initial.Snapshot().Digest(), map[string]json.RawMessage{"Shipment": json.RawMessage(`{"fields":{"note":{"type":"short_text","settings":{"descriptionEnabled":false,"description":"Keep\nthis"}}},"settings":{"allowCreateManual":false,"searchFields":[]}}`)})
+	digest, err := initial.Submit(ctx, initial.Snapshot().Digest(), map[string]json.RawMessage{"Shipment": json.RawMessage(`{"fields":{"note":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"isNull"}],"required":[{"field":"name","op":"isNull"}],"editable":[{"field":"name","op":"isNull"}],"validation":{"invalidWhen":[{"field":"name","op":"isNull"}],"message":"Required"}},"descriptionEnabled":false,"description":"Keep\nthis"}}},"settings":{"allowCreateManual":false,"searchFields":[]}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +48,11 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	}
 	if fresh.Snapshot().Digest() != digest {
 		t.Fatal("stale revision")
+	}
+	var predicates int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_metadata.properties
+		WHERE NOT factory AND path[1:4]=ARRAY['fields','note','settings','rules'] AND jsonb_typeof(structured)='array'`).Scan(&predicates); err != nil || predicates != 4 {
+		t.Fatalf("expected four independently stored predicates, got %d (%v)", predicates, err)
 	}
 	accepted := fresh.Snapshot().Layers().Generation
 	if accepted == "" || accepted != initial.Snapshot().Layers().Generation {
@@ -98,7 +104,7 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 	if b, err := os.ReadFile(source); err != nil || string(b) != "{broken" {
 		t.Fatal("failed migration changed input", err)
 	}
-	const valid = `{"fields":{"note":{"type":"short_text"}}}`
+	const valid = `{"fields":{"note":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"eq","value":"Lock"}]}}}}}`
 	write(valid)
 	db, err := postgres.Open(ctx, i.cfg.Postgres)
 	if err != nil {
@@ -133,6 +139,12 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 		fresh, err := i.prepare(ctx, db, false)
 		if err != nil || fresh.catalog.Snapshot().Digest() != digest || loaded.identity != fresh.identity || !bytes.Equal(loaded.hookKey, fresh.hookKey) {
 			t.Fatal("changed identity, key or revision on retry", err)
+		}
+		definitions := fresh.catalog.Snapshot().Definitions()
+		note := definitions.Objects["Shipment"].Fields["note"]
+		key := definitions.Objects["Role"].Fields["key"]
+		if !note.ImmutableOnUpdate() || !key.ImmutableOnUpdate() || bytes.Count(note.Settings["rules"], []byte(metadata.PersistedOperand)) != 1 || !bytes.Contains(note.Settings["rules"], []byte("Lock")) {
+			t.Fatalf("creation restriction changed on restart: %+v %+v", note.Settings, key.Settings)
 		}
 		if _, err := os.Stat(source); !os.IsNotExist(err) {
 			t.Fatal("obsolete source retained", err)

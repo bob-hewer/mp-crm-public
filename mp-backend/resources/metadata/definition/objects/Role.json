@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name",
     "indexes": {
@@ -23,7 +23,15 @@
       "type": "short_text",
       "settings": {
         "required": true,
-        "editability": "read_only_after_create"
+        "rules": {
+          "editable": [
+            {
+              "field": "$persisted",
+              "op": "eq",
+              "value": true
+            }
+          ]
+        }
       }
     },
     "users": {

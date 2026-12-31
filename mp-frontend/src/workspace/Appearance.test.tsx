@@ -83,7 +83,7 @@ it('previews both schemes on the shared layer, discards locally and only saves t
   expect(JSON.parse(String(init.body))).toEqual({ ...initial.theme, values: { ...initial.theme.values, 'dark.roles.primary': 'emerald' } })
 })
 
-it('retains a reset across a conflict and reapplies it to fresh documents on explicit request', async () => {
+it('retains a reset across a conflict and merges independent changes without asking', async () => {
   const fresh = { ...initial, theme: { ...initial.theme, revision: 4 },
     personal: { revision: 8, values: { ...initial.personal.values, 'new.key': 10 } } }
   const calls = mount(false, Response.json(initial), new Response(null, { status: 409 }), Response.json(fresh), Response.json(fresh))
@@ -92,9 +92,7 @@ it('retains a reset across a conflict and reapplies it to fresh documents on exp
   await click('Reset · Sidebar width')
   await screen.findByText('light/blue/298')
   await click('Save appearance')
-  expect(await screen.findByRole('alert')).toHaveTextContent(/changed/)
-  expect(calls).toHaveBeenCalledTimes(2)
-  await click('Apply to latest version')
+  expect(screen.queryByRole('dialog')).toBeNull()
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(4))
   expect(calls.mock.calls[2][0]).toBe('/api/web/theme')
   const [url, init] = calls.mock.calls[3]
@@ -105,14 +103,14 @@ it('retains a reset across a conflict and reapplies it to fresh documents on exp
 })
 
 it('keeps a rejected edit available when a later background refresh succeeds', async () => {
-  const calls = mount(false, Response.json(initial), new Response(null, { status: 409 }), Response.json(initial))
+  const calls = mount(false, Response.json(initial), new Response(null, { status: 409 }), Response.json(initial), Response.json(initial))
   await click('Customize appearance')
   fireEvent.click(await screen.findByRole('tab', { name: 'Menu' }))
   await click('Reset · Sidebar width')
   await click('Save appearance')
   expect(await screen.findByRole('alert')).toHaveTextContent(/changed/)
   await click('Background refresh')
-  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(4))
   expect(screen.getByRole('alert')).toHaveTextContent(/changed/)
   expect(screen.getByRole('button', { name: 'Apply to latest version' })).toBeEnabled()
 })

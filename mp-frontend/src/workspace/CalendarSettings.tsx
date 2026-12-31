@@ -1,4 +1,6 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
+import { compareEdit } from '../compare-edit'
+import { RecordRequestError } from '../records'
 import { useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
@@ -12,8 +14,8 @@ import {
   type GlobalCalendar, type Mapping,
 } from './calendar-model'
 import { CalendarTimingFields } from './CalendarTimingFields'
-import { PreferenceComparison } from './PreferenceFeedback'
-import type { CalendarTiming } from './preferences'
+import { PreferenceComparison, PreferenceReview } from './PreferenceFeedback'
+import { resolvePreferences, type CalendarTiming } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { usePlanningLabels } from './planning-labels'
 import { enumColors } from './record-colors'
@@ -37,6 +39,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
   const { i18n } = useBuilderLabels(dark)
   const { t, primary, context } = usePlanningLabels(dark)
   const [edit, setEdit] = useState<{ original: CalendarTiming; value: CalendarTiming }>()
+  const [review, ask] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const base = preferences?.read.data
@@ -83,17 +86,37 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
       display={id => id === '$none' ? t(none) : label(id, source.schema.fields[id])}
       change={id => update(start ? { startField: id, endField: undefined } : { [key]: id === '$none' ? undefined : id })} />
   }
-  async function save() {
+  async function save(choice?: 'local' | 'remote') {
     if (!valid || saving) return
-    if (changed && preferences && base) {
+    if (conflict && !choice) return ask(true)
+    ask(false)
+    if (changed && preferences && base && choice !== 'remote') {
       setSaving(true)
+      let snapshot = base
       try {
-        await preferences.save.mutateAsync({ layer: 'workspace', base, patch: { calendarTiming: edit.value } })
+        for (;;) {
+          try {
+            await preferences.save.mutateAsync({ layer: 'workspace', base: snapshot, patch: { calendarTiming: edit.value } })
+            break
+          } catch (error) {
+            const latest = await preferences.read.refetch({ throwOnError: true })
+            if (!(error instanceof RecordRequestError && error.status === 409) || !latest.data?.canManage ||
+              snapshot.workspace.revision === latest.data.workspace.revision) throw error
+            snapshot = latest.data
+            const resolution = compareEdit(current, edit.value, resolvePreferences(snapshot).calendarTiming)
+            if (resolution === 'remote') break
+            if (resolution === 'conflict') {
+              setEdit({ original: current, value: edit.value })
+              ask(true)
+              return
+            }
+          }
+        }
       } catch {
-        await preferences.read.refetch()
         setFailed(true)
-        setSaving(false)
         return
+      } finally {
+        setSaving(false)
       }
     }
     // A conflicting shared save can also refresh another tab's personal
@@ -156,6 +179,9 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
             }} />
           </>}
         </div>
+        {review && conflict && <PreferenceReview dark={dark} locale={context.locale} key={JSON.stringify(current)}
+          conflicts={[{ path: ['calendarTiming'], local: edit.value, remote: current }]} patch={{ calendarTiming: edit.value }}
+          cancel={() => ask(false)} apply={next => void save(next.calendarTiming ? 'local' : 'remote')} />}
         {conflict ? <div className="grid gap-2 text-sm">
           <Alert inline dark={dark} tone="warning" title={i18n._('settings.workspaceConflict')} />
           <PreferenceComparison dark={dark} locale={context.locale} patch={{ calendarTiming: edit.value }}
@@ -163,7 +189,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
         </div> : failed && <Alert inline dark={dark} tone="error" title={i18n._('settings.workspaceFailed')} />}
         <footer className="flex justify-end gap-2">
           <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={saving} onClick={close} />
-          <ButtonControl label={t('apply')} appearance={primary} disabled={!valid || saving} onClick={save} />
+          <ButtonControl label={t('apply')} appearance={primary} disabled={!valid || saving} onClick={() => void save()} />
         </footer>
       </div>
     </FieldSet>

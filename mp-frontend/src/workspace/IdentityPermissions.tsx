@@ -1,7 +1,10 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useState } from 'react'
 import { z } from 'zod'
+import { EditCancelled } from '../compare-edit'
+import { saveAccess } from './save-access'
+import { useAccessConflict } from './useAccessConflict'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ChangesDialog, SettingsDialog } from '../ui/SettingsDialog'
@@ -34,7 +37,7 @@ const roleView = z.object({
 }).refine(view => roleActions.every(name => name in view.definition.objects.actions) &&
   modules.every(name => typeof view.definition.admin[name]?.read === 'boolean'))
 const inspection = roleView.safeExtend({
-  roleId: z.guid(),
+  roleId: z.guid(), protected: z.boolean().optional(),
   policies: z.record(objectKey, policy.pick({ ownerField: true, groupField: true, grants: true, availableScopes: true })),
 }).refine(view => Object.values(view.policies).every(item => item.grants.every(grant => grant.roleId === view.roleId)))
 type Inspection = z.infer<typeof inspection>
@@ -65,11 +68,11 @@ export function RolePermissions(props: Props) {
   return <RoleEditor {...props} key={generation} title={title} initial={result.data} path={path} reload={reload} />
 }
 
-function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey, csrfToken, path, reload }: Props & {
+function RoleEditor({ dark, title, close, initial, readOnly: delegated, csrfToken, path, reload }: Props & {
   initial: Inspection; path: string; reload: () => void
 }) {
   const { t, i18n, b, primary } = useBuilderLabels(dark)
-  const readOnly = delegated || roleKey === 'general'
+  const readOnly = delegated || initial.protected === true
   const label = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()
   const subject = useSubject()
@@ -100,9 +103,30 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   function change(object: string, draft: AccessDraft) {
     setDrafts(current => ({ ...current, [object]: draft }))
   }
+  const { dialog, review } = useAccessConflict(dark, objects.data ?? [], { [snapshot.roleId]: title })
+  const current = (row: Inspection) => ({
+    definition: row.definition, policies: Object.fromEntries(Object.entries(row.policies).map(([key, value]) => [key, value.grants])),
+  })
   const save = useMutation({
     ...quiet,
-    mutationFn: () => request(path, { method: 'PUT', csrfToken, body: { revision: snapshot.revision, definition, ...edited && { policies } } }),
+    mutationFn: () => saveAccess({
+      base: snapshot, current, review, draft: { definition, policies: { ...current(snapshot).policies, ...policies } },
+      read: async () => {
+        const latest = inspection.parse(await request(path, { method: 'GET' }))
+        if (latest.roleId !== snapshot.roleId || latest.protected || Object.keys(policies).some(key => !latest.policies[key])) {
+          throw new RecordRequestError(409)
+        }
+        return latest
+      },
+      write: (row, next) => {
+        const changed = Object.fromEntries(Object.entries(next.policies).filter(([key, grants]) =>
+          replaceEqualDeep(row.policies[key].grants, grants) !== row.policies[key].grants))
+        bookingDependencies(row.roleId, row.policies, changed)
+        return request(path, { method: 'PUT', csrfToken, body: {
+          revision: row.revision, definition: next.definition, ...Object.keys(changed).length > 0 && { policies: changed },
+        } })
+      },
+    }),
     onSuccess: () => {
       close()
       void client.invalidateQueries({ queryKey: ['crm'] })
@@ -116,7 +140,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
     setDrafts({})
   }, [changed, dirty, initial])
   const locked = readOnly || save.isPending
-  const conflict = changed || save.error instanceof RecordRequestError && save.error.status === 409
+  const conflict = save.error instanceof RecordRequestError && save.error.status === 409
   // Browser history goes through the workspace's dirty-form confirmation.
   // The editor's own arrow and Escape use the standard dialog confirmation.
   useSettingsDraft(dirty, save.isPending)
@@ -146,7 +170,8 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
             change={locked ? undefined : change} />)}
       </Tabs.Panel>)}
     </Tabs.Root>
-    {(save.isError || changed) && <Failure dark={dark} error={changed ? new RecordRequestError(409) : save.error} reload={() => prompt(true)} />}
+    {dialog}
+    {(save.isError && !(save.error instanceof EditCancelled) || changed) && <Failure dark={dark} error={changed ? new RecordRequestError(409) : save.error} reload={() => prompt(true)} />}
     {discard && <ChangesDialog dark={dark} onClose={() => prompt(false)} onDiscard={reload} />}
   </SettingsDialog>
 }

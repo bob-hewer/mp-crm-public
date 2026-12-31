@@ -153,9 +153,11 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 		r.definitions = append(r.definitions, []any{factory, section, entity, format, int(revision)})
 		var split func([]string, any) error
 		split = func(parts []string, value any) error {
-			// A setting can contain a variable tree of expressions. Keep it atomic,
-			// but never collapse a whole object, field, ACL or role to JSON.
-			if children, ok := value.(map[string]any); ok && len(children) > 0 && !(section == "definition/objects" && len(parts) > 1 && parts[len(parts)-2] == "settings") {
+			// Keep each predicate tree atomic but store independent conditions
+			// and validation text on their own field-bound property rows.
+			setting := section == "definition/objects" && len(parts) > 1 && parts[len(parts)-2] == "settings"
+			rules := len(parts) == 4 && parts[0] == "fields" && (parts[3] == "rules" || parts[3] == "filters")
+			if children, ok := value.(map[string]any); ok && len(children) > 0 && (!setting || rules) {
 				for k, v := range children {
 					if err := split(append(parts, k), v); err != nil {
 						return err

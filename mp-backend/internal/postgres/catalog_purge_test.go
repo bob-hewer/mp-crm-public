@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 )
 
 func (f *planFixture) saveArchive(t *testing.T, document string) string {
@@ -153,9 +155,16 @@ func TestCatalogArchiveRestoreAndDependencies(t *testing.T) {
 		{"Memo": json.RawMessage(`{"settings":{"archived":true},"fields":{"detail":{"type":"short_text"}}}`), "Owner": json.RawMessage(`{"fields":{"link":{"type":"relation"}},"relations":{"link":{"targets":["Memo"]}}}`)},
 		{"Memo": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"detail"}]}},"fields":{"detail":{"type":"short_text","settings":{"archived":true}}}}`)},
 	}
-	for _, batch := range invalid {
-		if _, err := f.catalog.Submit(ctx, f.catalog.Snapshot().Digest(), batch); !errors.Is(err, metadata.ErrInvalidChange) {
+	for index, batch := range invalid {
+		_, err := f.catalog.Submit(ctx, f.catalog.Snapshot().Digest(), batch)
+		if !errors.Is(err, metadata.ErrInvalidChange) {
 			t.Fatal("accepted dependency", err)
+		}
+		if index == 0 {
+			issue, ok := metadata.ObjectChangeIssue(err)
+			if !ok || issue.Field != "detail" || issue.Params["location"] != "Memo · guard · required" {
+				t.Fatalf("missing rule location: %+v", issue)
+			}
 		}
 	}
 }
@@ -245,7 +254,6 @@ func TestCatalogArchiveSavedView(t *testing.T) {
 		object string
 		spec   records.ViewSpec
 	}{
-		{"Memo", records.ViewSpec{Scope: records.PersonalView, Name: "hidden", Columns: []records.ViewColumn{{Field: "rank", Hidden: true}}}},
 		{"Memo", records.ViewSpec{Scope: records.SharedView, Name: "sort", Sort: []records.QuerySort{{Field: "rank"}}}},
 		{"Review", records.ViewSpec{Scope: records.SharedView, Name: "related", Filter: json.RawMessage(`{"expr":"{memo.rank} * 2","op":"gt","value":"5"}`)}},
 	} {
@@ -257,14 +265,49 @@ func TestCatalogArchiveSavedView(t *testing.T) {
 		if !errors.Is(err, metadata.ErrInvalidChange) {
 			t.Fatalf("%s dependency: %v", tc.spec.Name, err)
 		}
+		if issue, ok := metadata.ObjectChangeIssue(err); !ok || issue.Object != "Memo" || issue.Field != "rank" || issue.Params["location"] != tc.object+" · "+tc.spec.Name {
+			t.Fatal("missing dependency address", issue)
+		}
 		if err := f.repo.DeleteView(ctx, f.actor, tc.object, view.ID, view.Version); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.repo.CreateView(ctx, f.actor, "Memo", records.ViewSpec{Scope: records.PersonalView, Name: "unrelated", Columns: []records.ViewColumn{{Field: "name"}}}); err != nil {
+	linked, err := f.repo.PutLayout(ctx, f.actor, "Review", "compact", records.Layout{Revision: rev, Fields: []string{"memo"},
+		Content: json.RawMessage(`[{"groups":[{"rows":[["memo"]],"settings":{"memo":{"tables":{"Memo":{"columns":["rank","name"],"filter":{"field":"rank","op":"isNull"}}}}}}]}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.catalog.SubmitAs(ctx, f.actor, rev, map[string]json.RawMessage{"Memo": json.RawMessage(archive)})
+	if issue, ok := metadata.ObjectChangeIssue(err); !ok || issue.Field != "rank" || issue.Params["kind"] != "filter" {
+		t.Fatal("related table filter", issue, err)
+	}
+	linked.Content = json.RawMessage(`[{"groups":[{"rows":[["memo"]],"settings":{"memo":{"tables":{"Memo":{"columns":["rank","name"]}}}}}]}]`)
+	if _, err := f.repo.PutLayout(ctx, f.actor, "Review", "compact", linked); err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.repo.CreateView(ctx, f.actor, "Memo", records.ViewSpec{Scope: records.PersonalView, Name: "columns", Columns: []records.ViewColumn{{Field: "rank", Hidden: true}, {Field: "name"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.repo.PutLayout(ctx, f.actor, "Memo", "compact", records.Layout{Revision: rev, Fields: []string{"rank", "createdAt"},
+		Content: json.RawMessage(`[{"groups":[{"widget":"fields","rows":[["rank"],["rank","createdAt"]],"settings":{"rank":{"title":"Rank"},"createdAt":{"title":"Created"}}}]}]`)})
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.saveArchive(t, archive)
+	views, err := f.repo.Views(ctx, f.actor, "Memo")
+	if err != nil || len(views.Items) != 1 || views.Items[0].Version <= view.Version || !slices.Equal(views.Items[0].Columns, []records.ViewColumn{{Field: "name"}}) {
+		t.Fatal("stale columns", views, err)
+	}
+	related, err := f.repo.EditorPage(ctx, f.actor, "Review", "compact", nil, "")
+	if err != nil || related.Layout == nil || strings.Contains(string(related.Layout.Content), "rank") {
+		t.Fatal("stale related column", related.Layout, err)
+	}
+	page, err := f.repo.EditorPage(ctx, f.actor, "Memo", "compact", nil, "")
+	if err != nil || page.Layout == nil || page.Layout.Version <= card.Version || !slices.Equal(page.Layout.Fields, []string{"createdAt"}) ||
+		strings.Contains(string(page.Layout.Content), "rank") || !strings.Contains(string(page.Layout.Content), "Created") {
+		t.Fatal("stale card", page.Layout, err)
+	}
 }
 
 func TestCatalogOperatorPurgeChecksStoredValuesWithoutJournal(t *testing.T) {
@@ -289,4 +332,44 @@ func TestCatalogOperatorPurgeChecksStoredValuesWithoutJournal(t *testing.T) {
 	if err != nil || got.Values["detail"] != "kept" {
 		t.Fatal(got, err)
 	}
+}
+
+func TestArchiveReportsFormulaLocation(t *testing.T) {
+	f := schemaPlanFixture(t)
+	const before = `{"fields":{"detail":{"type":"short_text"},"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"{detail}"}}}}}`
+	f.saveArchive(t, before)
+	after := strings.Replace(before, `"type":"short_text"`, `"type":"short_text","settings":{"deleted":true}`, 1)
+	_, err := f.catalog.Submit(t.Context(), f.catalog.Snapshot().Digest(), map[string]json.RawMessage{"Memo": json.RawMessage(after)})
+	issue, ok := metadata.ObjectChangeIssue(err)
+	if !ok || issue.Code != "archive_dependency" || issue.Field != "detail" || issue.Params["kind"] != "formula" || issue.Params["location"] != "Memo · caption" {
+		t.Fatalf("formula dependency: %+v %v", issue, err)
+	}
+}
+
+func TestArchiveReportsWorkflowStep(t *testing.T) {
+	ctx := t.Context()
+	f := schemaPlanFixture(t)
+	before := `{"fields":{"detail":{"type":"short_text"}}}`
+	f.saveArchive(t, before)
+	var def workflows.Definition
+	if err := json.Unmarshal([]byte(`{"label":"Populate","object":"Memo","scope":"object","start":"fill","nodes":{
+ "fill":{"kind":"command","commands":[{"op":"create","object":"Memo","values":{"name":{"literal":"detail"},"detail":{"literal":"note"}}}],"next":"done"},
+ "done":{"kind":"end"}}}`), &def); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.repo.SaveWorkflow(ctx, f.actor, "populate", workflows.Draft{Definition: def})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := strings.Replace(before, `"type":"short_text"`, `"type":"short_text","settings":{"deleted":true}`, 1)
+	_, err = f.catalog.Submit(ctx, f.catalog.Snapshot().Digest(), map[string]json.RawMessage{"Memo": json.RawMessage(after)})
+	issue, ok := metadata.ObjectChangeIssue(err)
+	if !ok || issue.Code != "archive_dependency" || issue.Field != "detail" || issue.Params["kind"] != "workflow" || issue.Params["location"] != "Populate · populate · fill" {
+		t.Fatalf("workflow dependency: %+v %v", issue, err)
+	}
+	delete(draft.Definition.Nodes["fill"].Commands[0].Values, "detail")
+	if _, err = f.repo.SaveWorkflow(ctx, f.actor, "populate", draft); err != nil {
+		t.Fatal(err)
+	}
+	f.saveArchive(t, after)
 }

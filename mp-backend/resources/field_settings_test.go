@@ -20,12 +20,12 @@ func TestFactoryDeclaresRecordEditabilityAndOptionLists(t *testing.T) {
 	}
 	types := c.Definitions().FieldTypes
 	for _, kind := range []string{"short_text", "long_text", "rich_text", "string_array", "email", "multi_email", "phone", "multi_phone", "url", "multi_url", "integer", "decimal", "currency", "boolean", "date", "datetime", "duration", "enum", "multi_enum", "image", "attachments", "relation", "relation_many", "uuid", "auto_number", "expression", "lookup", "rollup", "parent", "parent_many"} {
-		choices := []string{"editable", "read_only", "api_only", "read_only_after_create"}
+		choices := []string{"editable", "read_only", "api_only"}
 		switch kind {
 		case "uuid", "auto_number", "expression", "lookup", "rollup":
 			choices = []string{"read_only"}
 		case "relation", "relation_many", "parent", "parent_many":
-			choices = []string{"editable", "read_only", "read_only_after_create"}
+			choices = []string{"editable", "read_only"}
 		}
 		got := types[kind].Settings["editability"]
 		if got.Kind != "text" || !slices.Equal(got.Choices, choices) {
@@ -173,6 +173,21 @@ func TestFactoryDeclaresLegacySettingsByType(t *testing.T) {
 		}
 		if s["presentation"].Kind != "fieldPresentation" {
 			t.Errorf("%s has no copyable presentation setting", kind)
+		}
+	}
+}
+
+func TestFactoryConvertsCreationOnlyToPersistentStateCondition(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Case.json": {Data: []byte(`{"fields":{"memo":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"isNull"}]}}}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{{"Role", "key"}, {"TaskBoard", "list"}, {"TaskBoard", "crmObject"}, {"Case", "memo"}} {
+		f, _, _ := c.RecordField(pair[0], pair[1])
+		if f.Settings["editability"] != nil || !strings.Contains(string(f.EditCondition()), `"$persisted"`) {
+			t.Fatalf("%v: legacy mode or missing predicate: %s", pair, f.Settings)
 		}
 	}
 }

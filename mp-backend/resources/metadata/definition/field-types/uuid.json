@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "attributes": [
     {
       "role": "value",
@@ -74,6 +74,9 @@
     },
     "rules": {
       "kind": "visibilityRule"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

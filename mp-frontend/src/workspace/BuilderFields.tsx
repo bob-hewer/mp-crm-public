@@ -119,18 +119,19 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const [blocked, setBlocked] = useState(false)
   const [checked, check] = useState(false)
   const issue = problem(field)
-  const scoped = object === 'Task' && setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
+  const scoped = setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
   const scopeIssue = taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
   function update(patch: Partial<DraftField>) {
     setField({ ...field, ...patch, ...patch.settings?.hidden === true && { taskScope: undefined } })
   }
-  const options = field.type === 'enum' || field.type === 'multi_enum'
+  const descriptor = fieldTypes.find(type => type.key === field.type)
+  const configurable = descriptor?.properties?.find(p => p.path === '/settings/options')?.editable
+  const options = configurable ?? (field.type === 'enum' || field.type === 'multi_enum')
   const entries = field.catalog ? changed ?? catalogOptions(catalogs[field.catalog]?.options ?? []) : field.options
   const stages = field.pipeline ? entries : []
   const keys = stages.map(option => option.key)
   const captions = Object.fromEntries(stages.map(item => [item.key, item.label]))
   const optionValues = options ? entries.map(item => ({ ...item, label: optionLabel(item, i18n.locale) })) : undefined
-  const descriptor = fieldTypes.find(type => type.key === field.type)
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
   const calculationSetting = field.type === 'expression' ? 'expressionTemplate' : 'calculation'
   const updateAllChanged = computed.has(field.type) && field.settings.materialized === true &&
@@ -165,7 +166,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
         setBlocked(false)
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
         const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
-        update({ type, settings: commonSettings(field.settings, target), catalog: '', pipeline: false, reopen: false, moves: new Map(),
+        update({ type, options: [], settings: commonSettings(field.settings, target), catalog: '', pipeline: false, reopen: false, moves: new Map(),
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
@@ -174,7 +175,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
     {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}
-      options={entries} onBlocked={setBlocked} select={field.pipeline ? undefined : catalog => {
+      options={entries} onBlocked={setBlocked} select={field.pipeline || !setting(summary, 'optionSource')?.editable && field.type !== 'enum' && field.type !== 'multi_enum' ? undefined : catalog => {
         setChanged(undefined)
         const settings = withSetting(field.settings, 'defaultValue', undefined)
         if (catalogs[catalog]?.readOnly || catalogs[catalog]?.pipelineBound) delete settings.allowCustomOptions

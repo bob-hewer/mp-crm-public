@@ -22,15 +22,15 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
     {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
-    {object && item.key === 'Task' && primaryCardFields.map(({ key }) => item.fields?.some(field => field.key === key) &&
+    {object && item.instance !== true && primaryCardFields.map(({ key }) => item.fields?.some(field => field.key === key) &&
       <CrmValue key={key} fieldType="text" widthUnits="full" label={b(key)} value={b('enabled')} framed />)}
     {item.properties?.map(({ path, value }) => {
       if (!path.startsWith('/settings/') || value == null) return null
       const key = path.slice('/settings/'.length)
-      if (key === 'implicitName' || separateTabs.has(key) || !object && ['label', 'api', 'query', 'presentation'].includes(key)) return null
+      if (key === 'implicitName' || separateTabs.has(key) || !object && key === 'label') return null
       const label = key === 'label' ? b(object ? 'name' : 'fieldName') :
         object && key === 'description' ? b('objectDescription') :
-        Object.hasOwn(i18n.messages, 'builder.' + key) ? b(key) : key
+        Object.hasOwn(i18n.messages, 'builder.' + key.replaceAll('/', '.')) ? b(key.replaceAll('/', '.')) : key
       if (key === 'optionSource') {
         const { catalogId } = objectValue(value)
         if (typeof catalogId === 'string' && catalogs[catalogId]) {

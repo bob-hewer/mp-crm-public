@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
@@ -217,17 +216,4 @@ func (r *RecordRepository) DeleteLayout(ctx context.Context, p iam.Principal, ob
 		}
 		return t.advancePresentation("live.layout", "")
 	})
-}
-
-func verifyLayoutFields(ctx context.Context, tx pgx.Tx, blocked map[string]map[string]bool) error {
-	for object, fields := range blocked {
-		var used bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+layouts+" WHERE object_key=$1 AND ($2 OR fields && $3::text[]))", object, fields[""], sortedKeys(fields)).Scan(&used); err != nil {
-			return err
-		}
-		if used {
-			return metadata.InvalidSetting("archive_dependency", nil, fmt.Errorf("%w: archive referenced by layout", metadata.ErrInvalidChange))
-		}
-	}
-	return nil
 }

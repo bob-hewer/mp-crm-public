@@ -51,7 +51,8 @@ export function renderMessage(ref: MessageRef, context: LocaleContext) {
     if (arg.length > 32) throw Error()
     const values = arg.map(item => atom(item, depth))
     if (values.length < 2) return values[0] ?? ''
-    const conjunction = message({ key: values.length === 2 ? 'crm.listPair' : 'crm.listLast' }, depth + 1)
+    if (values.length === 2) return bounded(values.join(message({ key: 'crm.listPair' }, depth + 1)))
+    const conjunction = message({ key: 'crm.listLast' }, depth + 1)
     return bounded(values.slice(0, -1).join(message({ key: 'crm.listSeparator' }, depth + 1)) + conjunction + values.at(-1))
   }
   function message({ key, params = {} }: MessageRef, depth: number): string {

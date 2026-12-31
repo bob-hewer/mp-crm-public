@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "settings": {
     "titleField": "name"
   },
@@ -14,13 +14,29 @@
     "list": {
       "type": "relation",
       "settings": {
-        "editability": "read_only_after_create"
+        "rules": {
+          "editable": [
+            {
+              "field": "$persisted",
+              "op": "eq",
+              "value": true
+            }
+          ]
+        }
       }
     },
     "crmObject": {
       "type": "short_text",
       "settings": {
-        "editability": "read_only_after_create"
+        "rules": {
+          "editable": [
+            {
+              "field": "$persisted",
+              "op": "eq",
+              "value": true
+            }
+          ]
+        }
       }
     },
     "wipLimit": {

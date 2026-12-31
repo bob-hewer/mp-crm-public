@@ -67,6 +67,61 @@ function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string)
   return { button, open: !dismissed && ((group?.count ?? 1) === 1 || focus || hover || touch) }
 }
 
+function useFieldHint(
+  anchor: RefObject<HTMLElement | null>, button: RefObject<HTMLButtonElement | null>,
+  content: string | undefined, keyboard: boolean,
+) {
+  const [active, setActive] = useState(false)
+  useLayoutEffect(() => {
+    if (!keyboard) return
+    const field = (anchor.current ?? button.current)?.closest<HTMLElement>('[data-field-type]')
+    if (!field) return
+    // Text inputs match :focus-visible even when a tap gives them focus.
+    let pointing = false
+    function press() { pointing = true }
+    function reset() { pointing = false }
+    function focus(event: FocusEvent) {
+      const target = event.target as HTMLElement
+      if (target.closest('[data-field-type]') !== field || target.closest('[data-field-view]')) return
+      if (!pointing && target.matches(':focus-visible')) setActive(true)
+    }
+    function blur() { setActive(false) }
+    field.addEventListener('pointerdown', press, true)
+    field.addEventListener('pointercancel', reset, true)
+    field.addEventListener('click', reset, true)
+    field.addEventListener('focusin', focus)
+    field.addEventListener('focusout', blur)
+    return () => {
+      field.removeEventListener('pointerdown', press, true)
+      field.removeEventListener('pointercancel', reset, true)
+      field.removeEventListener('click', reset, true)
+      field.removeEventListener('focusin', focus)
+      field.removeEventListener('focusout', blur)
+    }
+  }, [anchor, button, keyboard])
+  useEffect(() => {
+    if (!active) return
+    const action = button.current
+    function outside(event: PointerEvent) {
+      if (!action?.contains(event.target as Node)) setActive(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.stopPropagation()
+        setActive(false)
+      }
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape, true)
+    }
+  }, [active, button])
+  useEffect(() => setActive(false), [content])
+  return { active, toggle: () => setActive(value => !value) }
+}
+
 export function FieldHelp({ description, issue, warning, beside, side = 'inline-end', pinMessage = true, focusable }: HelpProps & {
   side?: 'inline-end' | 'bottom'
   pinMessage?: boolean
@@ -77,27 +132,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const content = issue || warning || description
   const managed = pinMessage && !!(issue || warning)
   const { button, open } = useExplanation(gap, managed ? content : undefined)
-  const [tapped, tap] = useState(false)
-  useEffect(() => {
-    if (!tapped) return
-    const action = button.current
-    function outside(event: PointerEvent) {
-      if (!action?.contains(event.target as Node)) tap(false)
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        tap(false)
-      }
-    }
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('keydown', escape, true)
-    return () => {
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('keydown', escape, true)
-    }
-  }, [button, tapped])
-  useEffect(() => tap(false), [content])
+  const { active, toggle } = useFieldHint(gap, button, content, !!description && !managed && !focusable)
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle
@@ -106,7 +141,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
   const help = (
-    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned || tapped}
+    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned || (!managed && active)}
       placement={!pinned ? undefined : beside ? {
         anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
       } : {
@@ -117,7 +152,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
           onPointerDown={event => {
             if (managed || event.pointerType !== 'touch') return
             event.preventDefault()
-            tap(value => !value)
+            toggle()
           }}
           onClick={event => event.stopPropagation()}
           data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
@@ -128,6 +163,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   )
   return (
     <>
+      {!managed && placeAction && <span hidden ref={gap} />}
       {managed && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
       {placeAction ? placeAction('help', 'size-icon-sm', help) : help}
     </>

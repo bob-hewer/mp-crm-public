@@ -1,6 +1,12 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
+  "records": {
+    "00000000-0000-4000-8000-000000000002": {
+      "editableFields": ["users", "groups"],
+      "protectPermissions": true
+    }
+  },
   "visible": true,
   "open": false,
   "objectUse": {

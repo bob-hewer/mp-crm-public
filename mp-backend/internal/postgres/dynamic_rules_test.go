@@ -396,9 +396,11 @@ func TestRelatedCreationBetweenPeers(t *testing.T) {
 	}
 }
 
-func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
+func TestDynamicEditabilityInvertsBaseWithinChannel(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "conditional":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "hidden":{"type":"short_text","settings":{"hidden":true,"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
  "manual":{"type":"short_text","settings":{"editability":"editable","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "initial":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
@@ -409,7 +411,13 @@ func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
 		check := func(states map[string]records.RuleState, create bool) {
 			t.Helper()
 			enabled := name == "Sample" || name == "Sample again"
-			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": false, "external": false} {
+			if visible := states["conditional"].Visible; visible == nil || *visible == enabled {
+				t.Fatalf("%s visibility: %v", name, visible)
+			}
+			if visible := states["hidden"].Visible; visible != nil && *visible {
+				t.Fatal("condition disclosed a globally hidden field")
+			}
+			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": !enabled, "external": false} {
 				if got := states[key].Editable; got == nil || *got != want {
 					t.Fatalf("%s create=%t %s: got %v, want %t", name, create, key, got, want)
 				}
@@ -429,5 +437,57 @@ func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(saved.RuleStates, false)
+	}
+}
+
+func TestDynamicEditabilityWriteChannels(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "initial":{"type":"short_text","settings":{"editability":"read_only_after_create"}},
+ "manual":{"type":"short_text","settings":{"rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
+ "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
+ "external":{"type":"short_text","settings":{"editability":"api_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}}
+ }}`)}})
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": api.SubjectID}}})
+	var grants []records.RoleGrant
+	for _, action := range []string{"read", "create", "update"} {
+		grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+	}
+	if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	for _, actor := range []iam.Principal{admin, api} {
+		created := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Empty"})
+		if _, err := repo.Update(ctx, actor, "Proposal", created.ID, records.Change{Version: created.Version, Values: map[string]any{"initial": "forbidden"}}); err == nil {
+			t.Fatal("modified a creation-only value after saving an empty field")
+		}
+		filled := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Filled", "initial": "allowed"})
+		if filled.Values["initial"] != "allowed" {
+			t.Fatal("create rejected initial field")
+		}
+
+		for _, name := range []string{"Normal", "QA"} {
+			for field, editable := range map[string]bool{"manual": name != "QA", "locked": name == "QA", "external": actor.KeyID != "" && name != "QA"} {
+				row, err := repo.Create(ctx, actor, "Proposal", records.Change{Values: map[string]any{"name": name, field: "value"}})
+				if field == "external" && actor.KeyID == "" {
+					if !errors.Is(err, records.ErrForbidden) {
+						t.Fatal("manual API-only write", err)
+					}
+				} else if !editable {
+					expectDynamicIssue(t, err, field, "not_editable")
+				} else if err != nil || row.Values[field] != "value" {
+					t.Fatalf("%s %s API=%t: %v, %v", field, name, actor.KeyID != "", row.Values, err)
+				}
+			}
+		}
 	}
 }
