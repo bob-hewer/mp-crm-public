@@ -236,6 +236,25 @@ func TestSystemTransferAttachments(t *testing.T) {
 	if len(review.Differences) > 0 {
 		t.Fatal(review.Differences)
 	}
+	// Apply performs a transactional preflight and then stages the package.
+	// A local attachment retained by the review never becomes package input.
+	web = restored
+	extra := upload("files", "retained locally")
+	var local records.Row
+	web.call("POST", path, obj{"values": obj{"name": "Local evidence", "files": []string{extra.ID}}}, 201, &local)
+	body["choices"] = obj{"/objects/Evidence/records/" + local.ID: "keep"}
+	review = transfer.NativeReview{}
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Losses.Records["Evidence"]) != 0 {
+		t.Fatal("kept row reported as lost")
+	}
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	web = loginAfterTransfer(t, web, source.credentials)
+	web.get("Evidence", local.ID)
+	if string(transferSystemFile(t, web, "GET", "/"+extra.ID, "", 200)) != "retained locally" {
+		t.Fatal("lost retained file")
+	}
 }
 
 func TestSystemTransferWebhooks(t *testing.T) {
@@ -386,6 +405,12 @@ func TestSystemTransferAccess(t *testing.T) {
 	target.web.call("POST", systemRoute+"preview", body, 200, &review)
 	if len(review.Differences) != 0 || review.Losses == nil || len(review.Losses.Objects)+len(review.Losses.Fields)+len(review.Losses.Records) != 0 {
 		t.Fatalf("unexpected destructive confirmation on clean setup: %+v and %d differences", review.Losses, len(review.Differences))
+	}
+	target.web.call("PUT", "/api/web/theme/preferences", obj{"themeRevision": 0, "revision": 0, "values": obj{"mode": "dark"}}, 200, nil)
+	review = transfer.NativeReview{}
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Losses.Records["User"]) != 1 {
+		t.Fatal("configuration of the only administrator was ignored")
 	}
 	body["digest"] = review.Digest
 	target.web.call("POST", systemRoute+"apply", body, 200, nil)

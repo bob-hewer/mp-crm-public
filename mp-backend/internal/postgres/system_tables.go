@@ -313,7 +313,14 @@ func (s systemSnapshot) initialInstallation() bool {
 	if len(s.Tables[systemIdentityTable]) != 3 || len(s.Tables[administrators]) != 1 || len(s.Tables[accountCredentials]) != 1 || len(s.Tables[systemObject("User")]) != 2 || len(s.Tables[systemObject("Role")]) != 1 {
 		return false
 	}
-	for _, table := range []string{recordKeys, layouts, savedViews, viewPreferences, webhookSubscriptions, outgoingRules, workflowDrafts, recordUploads, jobNamespace + ".schedules"} {
+	for _, key := range []string{"User", "Role"} {
+		for _, row := range s.Tables[systemObject(key)] {
+			if row.text(schema.AttributeColumn("updatedAt")) != row.text(schema.AttributeColumn("createdAt")) {
+				return false
+			}
+		}
+	}
+	for _, table := range []string{recordKeys, recordChanges, recordComments, layouts, savedViews, viewPreferences, webhookSubscriptions, outgoingRules, workflowDrafts, recordUploads, jobNamespace + ".schedules"} {
 		if len(s.Tables[table]) != 0 {
 			return false
 		}
