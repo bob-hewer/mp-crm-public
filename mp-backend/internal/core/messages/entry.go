@@ -3,6 +3,7 @@ package messages
 // Only strings displayed before authentication may cross the session boundary.
 // New messages require an explicit decision even within an existing namespace.
 var entryKeys = []string{
+	"feedback.dismissMessage",
 	"app.name", "auth.checking", "auth.signIn",
 	"auth.create", "auth.login", "auth.rememberMe",
 	"auth.resetTitle", "auth.newPassword", "auth.savePassword",

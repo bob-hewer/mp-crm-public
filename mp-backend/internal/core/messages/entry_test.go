@@ -16,12 +16,12 @@ func TestEntryOverrides(t *testing.T) {
 			"auth.future":   "Unknown",
 			"auth.create":   "{missing}",
 		},
-		"ru":      {"auth.resetTitle": "Сброс"},
+		"ru":      {"auth.resetTitle": "Сброс", "feedback.dismissMessage": "Закрыть"},
 		"unknown": {"app.name": "Private"},
 	})
 	want := map[string]map[string]string{
 		"en": {"auth.signIn": "{@app.name}", "app.name": "Public"},
-		"ru": {"auth.resetTitle": "Сброс"},
+		"ru": {"auth.resetTitle": "Сброс", "feedback.dismissMessage": "Закрыть"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("public messages = %v", got)

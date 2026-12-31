@@ -55,7 +55,7 @@ export function inventory(data: Manager, locale: string) {
     const base = { ...item, properties: item.properties?.filter(p => p !== property) }
     for (const field of item.fields ?? []) {
       if (field.open && setting(field, 'label') && !setting(field, 'archived')?.value && !setting(field, 'deleted')?.value)
-        add(field.key, fieldCaption(base, field, locale), true)
+        add(field.key, fieldCaption(base, field, locale, undefined, true), true)
     }
   }
   const types = new Map<string, { section: string; key: string }>()
