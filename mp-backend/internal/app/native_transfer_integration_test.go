@@ -389,3 +389,55 @@ func TestTransferObjectSettings(t *testing.T) {
 		t.Fatal("repeat", r)
 	}
 }
+
+func TestTransferRecordDecisions(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferProduct"
+	id := records.NewID()
+	row := obj{"object": key, "id": id, "values": obj{"name": "Initial", "price": "12.3"}}
+	pack := obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{key: obj{"fields": obj{"price": obj{"type": "decimal"}}}}, "records": []obj{row}}
+	choices := obj{}
+	in := obj{"package": pack, "choices": choices}
+	preview := func() transfer.NativeReview {
+		t.Helper()
+		var result transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &result)
+		if result.Digest == "" {
+			t.Fatal(result)
+		}
+		return result
+	}
+	apply := func(review transfer.NativeReview, status int) {
+		t.Helper()
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, status, nil)
+		delete(in, "digest")
+	}
+	apply(preview(), 200)
+	row["values"] = obj{"name": "Offer", "price": "16.2"}
+	path := "/objects/" + key + "/records/" + id
+	choices[path] = "keep"
+	choices[path+"/fields/price"] = "replace"
+	report := preview()
+	if len(report.Differences) != 1 || report.Losses == nil || len(report.Losses.Records[key]) != 1 {
+		t.Fatal(report)
+	}
+	v := web.get(key, id).Version
+	web.call("PATCH", web.recordsPath(key)+"/"+id, obj{"version": v, "values": obj{"name": "Local"}}, 200, nil)
+	apply(report, 409)
+	apply(preview(), 200)
+	updated := web.get(key, id)
+	if updated.Values["name"] != "Local" || updated.Values["price"] != "16.2" {
+		t.Fatal(updated)
+	}
+	delete(choices, path)
+	apply(preview(), 200)
+	if got := web.get(key, id); got.Values["name"] != "Offer" {
+		t.Fatal(got)
+	}
+	if got := preview(); got.Records != 0 || len(got.Differences) > 0 || len(got.Matches) > 0 {
+		t.Fatal("identical record", got)
+	}
+}

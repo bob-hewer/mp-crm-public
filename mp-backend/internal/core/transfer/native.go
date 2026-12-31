@@ -323,10 +323,17 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	if err != nil {
 		return empty, err
 	}
+	resolved, err := in.reconcileRows(ctx, p, repo, candidate, check, importedRows, &out)
+	if err != nil {
+		return empty, err
+	}
 	// A repeated source identity can also be the UUID of an existing
 	// record. Only compare rows still destined for creation to one another.
 	var inserting []records.Node
 	for _, row := range check.Rows {
+		if resolved[row.ID] {
+			continue
+		}
 		hits := check.Matches[row.ID]
 		if len(hits) > 0 {
 			out.Matches[row.ID] = hits
@@ -397,7 +404,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	in.Digest = ""
 	// The actor and all observed match versions belong to this exact selection.
 	// ImportMatches is repeated inside the committing transaction.
-	raw, err := json.Marshal([]any{p.SubjectID, in, out, changes.Settings})
+	raw, err := json.Marshal([]any{p.SubjectID, in, out, changes.Settings, check.Matches})
 	if err != nil {
 		return empty, err
 	}

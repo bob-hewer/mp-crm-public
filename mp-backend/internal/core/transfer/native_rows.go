@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"maps"
 	"slices"
 
@@ -156,4 +157,84 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 		refs = append(refs, records.Ref{Object: external[id], ID: id})
 	}
 	return planned, refs, nil
+}
+
+// Equal UUIDs identify the same record. Keep the full match receipt for the
+// commit fence, but send only genuinely changed inputs to the graph writer.
+func (in NativeImport) reconcileRows(ctx context.Context, p access.Principal, repo NativeRepository, c *metadata.Catalog, check *records.ImportCheck, planned map[string]imported, out *NativeReview) (map[string]bool, error) {
+	resolved := map[string]bool{}
+	if in.Choices == nil {
+		return resolved, nil
+	}
+	ids := map[string][]string{}
+	for _, node := range check.Rows {
+		if in.Decisions[node.ID] != "" {
+			continue
+		}
+		for _, match := range check.Matches[node.ID] {
+			if match.ID == node.ID && match.Version > 0 && match.Unique && len(match.Fields) == 0 {
+				ids[node.Object] = append(ids[node.Object], node.ID)
+				resolved[node.ID] = true
+				break
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return resolved, nil
+	}
+	existing, err := repo.ExportSelection(ctx, p, out.Revision, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range slices.Sorted(maps.Keys(ids)) {
+		if len(existing[object]) != len(ids[object]) {
+			return nil, records.ErrConflict
+		}
+		for _, row := range existing[object] {
+			prior, err := portableRow(c, p, object, row)
+			if err != nil {
+				return nil, err
+			}
+			next := planned[row.ID]
+			if next.node.Object != object || row.Version <= 0 {
+				return nil, records.ErrConflict
+			}
+			root := Difference{Path: "/objects/" + object + "/records/" + row.ID, Kind: "record", Label: row.ID}
+			values := map[string]any{}
+			seen := map[string]bool{}
+			for _, attr := range slices.Sorted(maps.Keys(next.node.Values)) {
+				value := next.node.Values[attr]
+				if sameSetting(value, prior.Values[attr]) {
+					continue
+				}
+				field, ok := c.RecordInputField(object, attr)
+				if !ok {
+					return nil, records.ErrInvalid
+				}
+				path := root.Path + "/fields/" + field
+				if !seen[field] {
+					root.Children = append(root.Children, Difference{Path: path, Label: field, Kind: "field"})
+					seen[field] = true
+				}
+				if !in.Choices.Keep(path) {
+					values[attr] = value
+				}
+			}
+			if len(root.Children) > 0 {
+				out.addObjectDifference(object, root)
+			}
+			if len(values) == 0 {
+				delete(planned, row.ID)
+				continue
+			}
+			if out.Losses == nil {
+				out.Losses = &Losses{Objects: []string{}, Fields: []string{}, Records: map[string][]string{}}
+			}
+			out.Losses.Records[object] = append(out.Losses.Records[object], row.ID)
+			next.node.Version = row.Version
+			next.node.Values = values
+			planned[row.ID] = next
+		}
+	}
+	return resolved, nil
 }
