@@ -1,8 +1,9 @@
+import { applyTranslations, createI18n } from '../../i18n'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Alert, NotificationProvider, SaveFeedback, useNotification } from './Feedback'
 import { FeedbackLayer, SaveFeedbackLayer } from './FeedbackLayer'
-import { describeIssue, feedbackLabels } from './messages'
+import { describeIssue, feedbackLabels, fieldFeedback } from './messages'
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -99,4 +100,20 @@ it('only formats the parameters declared for the error code', () => {
     .toBe('В пайплайне нет доступного перехода, чтобы вернуть задачу в работу.')
   expect(describeIssue({ code: 'min', params }, en)).toBe('Enter a value of at least -9007199254740993.50.')
   expect(describeIssue({ code: 'invalid_when', params: { message: '<b>Rule</b>' } }, en)).toBe('<b>Rule</b>')
+})
+
+it('renders installation feedback with a projected label and never interprets a submitted message', () => {
+  const session = createI18n(['en'])
+  const t = feedbackLabels('en')
+  const cause = { object: 'Task', field: 'name', id: 'a' }
+  const address = { ...cause, fieldLabel: () => 'Visible {field}' }
+  const issue = { ...cause, field: 'other', code: 'max_length', params: { maxLength: 8 }, causedBy: [cause] }
+  applyTranslations(session, { en: { 'feedback.max_length': '{@auth.login}: {maxLength}', 'auth.login': 'Limit' } })
+  try {
+    expect(fieldFeedback([issue], address, t).issue).toBe('Visible {field} · Limit: 8')
+    expect(describeIssue({ code: 'invalid_when', params: { message: '{@auth.login}' } }, t)).toBe('{@auth.login}')
+  } finally {
+    applyTranslations(session, undefined)
+  }
+  expect(t('max_length', { maxLength: 8 })).toBe('Enter at most 8 characters.')
 })
