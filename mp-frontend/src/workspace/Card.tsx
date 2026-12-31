@@ -319,9 +319,10 @@ function CardSession(props: Props & {
     if (reason instanceof RecordRequestError && reason.status === 403) return t('actionDenied')
     return reason instanceof UnconfirmedWrite ? t('unconfirmed') : problem(reason)
   }
-  function receivedWithoutProjection() {
-    setFailure(undefined)
+  function receivedWithoutProjection(mounted: boolean) {
     confirmPatch()
+    if (!mounted) return
+    setFailure(undefined)
     // The save is final. Check only whether this screen is still available.
     void rights.refetch({ cancelRefetch: false }).then(result => {
       if (result.isSuccess ? !result.data.some(row => row.id === id && row.actions.includes('read'))

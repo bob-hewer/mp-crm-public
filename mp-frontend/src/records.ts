@@ -398,7 +398,9 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
             if (!(error instanceof TypeError) || signal?.aborted) throw error
             try {
               if (method !== 'PATCH') return await request(url, command, signal)
-              const replay = await requestRaw(url, { ...command, minimalReceipt: true }, signal)
+              // A revocation can close the editor before the receipt arrives.
+              // Finish this replay, but never apply a projection to a retired session.
+              const replay = await requestRaw(url, { ...command, minimalReceipt: true }, onReceipt ? undefined : signal)
               if (replay.status !== 204) return await replay.json()
               if (replay.headers.get('Preference-Applied') === 'return=minimal') return receipt
               throw new Error('Missing receipt marker')
@@ -420,7 +422,6 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
           return submit({ ...body, rebook })
         })
-        signal?.throwIfAborted()
         if (response === receipt) {
           // The submitted version is obsolete. Only an authorized live row
           // can supply a new version for subsequent edits.
@@ -428,6 +429,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           onReceipt?.()
           return
         }
+        signal?.throwIfAborted()
         const saved = acknowledgement.parse(response)
         confirmed = saved
         // Related names, visibility and thumbnails may change without bumping the

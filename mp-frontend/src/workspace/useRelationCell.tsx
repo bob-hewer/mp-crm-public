@@ -1,6 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { IconCheck, IconPencil, IconX } from '@tabler/icons-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { PatchConfirmed } from './card-navigation'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRecordPatcher, getRecord, getRecordFields, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
@@ -46,6 +47,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   const subject = useSubject()
   const rowKey = (id: string) => ['crm', 'relation', subject, schema?.revision, schema?.object, id]
   const editor = useRecordEditor()
+  const confirmPatch = useContext(PatchConfirmed)
   const [draft, setDraft] = useState<Draft>()
   const release = useRef<() => void>(undefined)
   useEffect(() => () => release.current?.(), [])
@@ -90,11 +92,16 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
     ...quiet,
     mutationFn: async ({ row, changes }: Draft) => {
       if (!changes) return
-      const patch = createRecordPatcher({ object: row.object, id: row.id, version: row.version, csrfToken })
+      const patch = createRecordPatcher({ object: row.object, id: row.id, version: row.version, csrfToken },
+        undefined, undefined, confirmPatch)
       return patch(changes)
     },
-    onSuccess(saved) {
-      if (!saved) return
+    onSuccess(saved, { row }) {
+      if (!saved) {
+        close()
+        void client.invalidateQueries({ queryKey: rowKey(row.id) })
+        return
+      }
       const key = rowKey(saved.id)
       // The card stream refreshes paths, membership pages and totals once.
       // An equal-version projection may already contain paths missing on PATCH.
@@ -124,7 +131,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
     close()
   }
   const current = draft && rows.get(draft.row.id)
-  const stale = draft && (!current || !canWrite(current, draft.field) || current.version !== draft.row.version || recordNeedsReload(save.error))
+  const stale = draft && !save.isPending && (!current || !canWrite(current, draft.field) || current.version !== draft.row.version || recordNeedsReload(save.error))
   const draftField = draft && schema?.fields[draft.field]
   const rejection = draft && draftField && save.error instanceof RecordRequestError && save.error.status === 400
     ? fieldFeedback(save.error.issues, {

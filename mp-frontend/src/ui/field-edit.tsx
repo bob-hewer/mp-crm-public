@@ -49,7 +49,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict' | 'problem' | 'onField
   access?: 'checking' | 'granted' | 'denied'
   onPendingChange?: (pending: RecordPending) => void
   onSaved?: () => void
-  onReceipt?: () => void
+  onReceipt?: (mounted: boolean) => void
   resolveRebooking?: ResolveRebooking
   onFailure?: (reason: unknown) => void
   previewValues?: RecordEditor['previewValues']
@@ -75,7 +75,7 @@ export function RecordFields(props: FieldProps) {
   const session = useMemo(() => {
     const controller = new AbortController()
     const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal, props.resolveRebooking,
-      () => { if (session.mounted) session.onReceipt?.() })
+      () => session.onReceipt?.(session.mounted))
     return { controller, save, key: crypto.randomUUID(), mounted: false, field: 0, command: 0,
       onPendingChange: props.onPendingChange, onFailure: props.onFailure, onReceipt: props.onReceipt }
   }, [object, id, csrfToken, props.resolveRebooking])

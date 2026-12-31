@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { PatchConfirmed } from './card-navigation'
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordRow, type RecordValues } from '../records'
 import { InputControl, type InputControlProps } from '../ui/ActionControls'
 import { FieldHelp } from '../ui/FieldActions'
@@ -47,6 +48,7 @@ function editable(field: FieldInfo, row: RecordRow, column: string) {
 // owns typing, so a keystroke never re-renders the grid or starts a fetch.
 export function useTableCell(screen: Screen & { display: ReturnType<typeof useFieldDisplay> }) {
   const { schema, dark, csrfToken } = screen
+  const confirmPatch = useContext(PatchConfirmed)
   const { t, problem } = useLabels(dark)
   const { feedback, t: fieldText } = useInputLabels()
   const [target, select] = useState<Target>()
@@ -92,7 +94,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
   const save = useMutation({
     ...quiet,
     mutationFn: ({ id, version, changes }: Target & { changes: RecordValues }) =>
-      createRecordPatcher({ object: schema.object, id, version, csrfToken })(changes),
+      createRecordPatcher({ object: schema.object, id, version, csrfToken }, undefined, undefined, confirmPatch)(changes),
     onSuccess: close,
     onError(error, { column, id, attribute }) {
       const field = error instanceof RecordRequestError && error.status === 400 && fieldFeedback(error.issues, {

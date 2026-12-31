@@ -2647,3 +2647,20 @@ test('the working list still exports its own columns as XLSX', async ({ page }) 
   await expect(dialog.getByRole('button', { name: 'Download' })).toBeEnabled()
   await expect(page).toHaveURL('/crm/Order')
 })
+
+test('a minimal receipt closes the table cell after a lost response', async ({ page }) => {
+  const { table, input, publish } = await editableTable(page)
+  let attempts = 0
+  await page.route('**/api/web/records/Order/' + id, route => {
+    if (++attempts === 1) return route.abort()
+    publish({ memo: 'Confirmed' })
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Confirmed')
+  await input.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  await expect(input).toHaveCount(0)
+  await expect(table.getByRole('cell', { name: 'Confirmed' })).toBeVisible()
+  expect(attempts).toBe(2)
+})

@@ -4568,8 +4568,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-for (const concurrent of [false, true]) test(concurrent
-  ? 'a related table highlights a concurrent change in the same live update as its own save'
+for (const concurrent of [false, true, 'minimal'] as const) test(concurrent === 'minimal'
+  ? 'a minimal receipt closes a related table cell after a lost response'
+  : concurrent ? 'a related table highlights a concurrent change in the same live update as its own save'
   : 'a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
@@ -4599,6 +4600,14 @@ for (const concurrent of [false, true]) test(concurrent
       expect(route.request().postDataJSON()).toEqual({ version: 7, values: { hours: patches === 1 ? 3 : 4 } })
       if (patches === 1) return route.fulfill({ status: 400, json: { error: 'invalid_record',
         issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
+      if (concurrent === 'minimal') {
+        if (patches === 2) {
+          row.values.hours = 4
+          row.version++
+          return route.abort()
+        }
+        return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+      }
       row.values.hours = 4
       row.version++
       cursor++
@@ -4650,6 +4659,13 @@ for (const concurrent of [false, true]) test(concurrent
   expect(await page.getByRole('alert').count()).toBe(1)
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
+  if (concurrent === 'minimal') {
+    await expect(page.getByText(/Changes saved/)).toBeVisible()
+    await expect(input).toHaveCount(0)
+    await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+    expect(patches).toBe(3)
+    return
+  }
   // The hint arrives before the PATCH response. Its refreshed projection can
   // already include another writer's change to the very same member.
   const expected = concurrent ? '5' : '4'
