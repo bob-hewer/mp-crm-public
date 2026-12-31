@@ -2,10 +2,9 @@ import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { observeDiagnostics, type DiagnosticEvent } from '../diagnostics'
 import { ButtonControl } from '../ui/ActionControls'
-import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { useOperations } from './Operations'
 import { useSubject } from './runtime'
-import { history, outcomes, snapshot, type Report } from './diagnostic-snapshot'
+import { explainReason, history, snapshot, type Report } from './diagnostic-snapshot'
 import { workspaceStorage } from './workspace-state'
 
 export function useDiagnosticHistory(token: string) {
@@ -55,9 +54,8 @@ export function DiagnosticReport({ event, dark, explained }: { event?: Diagnosti
 function Details({ report, dark, explained }: { report: Report; dark: boolean; explained?: boolean }) {
   const { op, action, i18n } = useOperations(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const feedback = feedbackLabels(locale)
   const reasons = report.reasons.map(({ row, code, params, labels, environment }) => {
-    const reason = environment ? i18n._('environment.' + code) : outcomes.has(code) && !params ? op('reason.' + code) : describeIssue({ code, params }, feedback)
+    const reason = explainReason({ code, params, environment }, locale, id => i18n._(id))
     const message = [row && op('failureRow') + ' ' + row, labels?.[locale], reason].filter(Boolean).join(' · ')
     return { row, code, params, message }
   })

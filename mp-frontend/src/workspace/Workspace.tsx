@@ -5,7 +5,7 @@ import {
   IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
@@ -140,6 +140,12 @@ function CardSectionsProvider({ preferences, children }: {
 }) {
   const sections = usePersonalDocument('cardSections', cardSections, preferences)
   return <CardSectionsContext value={sections}>{children}</CardSectionsContext>
+}
+
+// Mount only after the catalog and workspace have both confirmed the loss of access.
+function UnavailableScreen({ recover }: { recover: () => void }) {
+  useEffect(recover, [recover])
+  return null
 }
 
 function WorkspaceContent({ session, appearance }: Props) {
@@ -295,6 +301,20 @@ function WorkspaceContent({ session, appearance }: Props) {
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
+  // Replacing a denied search hit leaves two entries for the same search.
+  // Skip only the duplicate on Back, never a different search or the app boundary.
+  const navigationType = useNavigationType()
+  const lastSearch = useRef<{ index: number; recovered?: string } | undefined>(undefined)
+  useEffect(() => {
+    const index = window.history.state?.idx
+    const previous = lastSearch.current
+    lastSearch.current = { index, recovered: state?.recovery && state?.searchEntry }
+    if (navigationType === 'POP' && index > 0 && previous && previous.index === index + 1 &&
+      previous.recovered && previous.recovered === state?.searchEntry && pathname === '/crm/search') {
+      void navigate(-1)
+    }
+  }, [location.key, navigationType, navigate, pathname, state])
+
   const [receipt, confirmPatch] = useState(false)
   const [recovered, explainRecovery] = useState<string>()
   const retire = useRef<(key: string, object: string, id: string, removed?: boolean) => void>(() => {})
@@ -322,6 +342,15 @@ function WorkspaceContent({ session, appearance }: Props) {
   useEffect(() => {
     if (recovered && state?.recovery !== recovered && retired.current !== location.key) explainRecovery(undefined)
   }, [location.key, state, recovered])
+
+  const fallback = inTasks && tasks ? 'tasks/all' : trash && section ? 'trash' : home
+  const recoverScreen = useCallback(() => {
+    if (!fallback || retired.current === location.key) return
+    retired.current = location.key
+    const recovery = crypto.randomUUID()
+    explainRecovery(recovery)
+    void navigate('/crm/' + fallback, { replace: true, state: { recovery, screenUnavailable: true } })
+  }, [fallback, location.key, navigate])
 
   function leaveCard(proceed: () => void) {
     if (requestLeave.current) requestLeave.current(proceed)
@@ -584,7 +613,8 @@ function WorkspaceContent({ session, appearance }: Props) {
       {receipt && <Alert dark={dark} tone="success" title={t('patchConfirmed')}
         dismiss={{ label: t('close'), onClick: () => confirmPatch(false) }} />}
       {recovered && recovered === state?.recovery && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
-        title={i18n._('crm.returned', { destination: pageTitle })} />}
+        title={state?.screenUnavailable ? t('denied') : i18n._('crm.returned', { destination: pageTitle })}
+        description={state?.screenUnavailable ? i18n._('crm.screenUnavailable', { destination: pageTitle }) : undefined} />}
       {object !== 'search' && <h1 className="sr-only" aria-current="page">{pageTitle}</h1>}
       {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&
         <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave} />}
@@ -717,6 +747,8 @@ function WorkspaceContent({ session, appearance }: Props) {
                   createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                   preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
               </ListDimensionsProvider> :
+            object && grants && preferences.read.isSuccess && route.section !== 'record' && !cards.length &&
+              fallback && pathname !== '/crm/' + fallback ? <UnavailableScreen recover={recoverScreen} /> :
             <div className="m-auto grid justify-items-center gap-3 text-muted">
               <p>{object || section ? t('denied') : t('noObjects')}</p>
               {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}

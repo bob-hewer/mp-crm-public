@@ -621,7 +621,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   if (!visible || !source) return null
   return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
     {rebooking.dialog}
-    <Modal title={title} open onClose={cancel}>
+    <Modal initialFocus={edit.mode === 'move' ? "dialog" : undefined} title={title} open onClose={cancel}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3" inert={save.isPending}>
         <h2 className="font-semibold">{title}{edit.row && ' · ' + taskName(edit.row)}</h2>
         {rights.isFetching ? <ShellLoading>{t('loading')}</ShellLoading> : !authorized ?

@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import type { DiagnosticEvent } from '../diagnostics'
 import settings from '../../resources/i18n/en/settings.json'
-import { limits, messages } from '../ui/feedback/messages'
+import { describeIssue, feedbackLabels, limits, messages } from '../ui/feedback/messages'
 import { localizedFieldCaption, type Schema } from './schema'
 
 export const outcomes = new Set([
@@ -23,6 +23,12 @@ const report = z.object({
 })
 export const history = report.array().max(50)
 export type Report = z.infer<typeof report>
+export function explainReason({ code, params, environment }: Report['reasons'][number], locale: 'en' | 'ru', translate: (id: string) => string) {
+  if (environment) return translate('environment.' + code)
+  if (outcomes.has(code) && !params) return translate('operations.reason.' + code)
+  return describeIssue({ code, params }, feedbackLabels(locale))
+}
+
 type Reason = DiagnosticEvent['reasons'][number]
 
 // Snapshot only public constraints for this reason. Do not copy the target,

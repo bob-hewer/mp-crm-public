@@ -6,7 +6,7 @@ import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { defaultAppearance } from '../ui/control-appearance'
-import { snapshot, type Report } from './diagnostic-snapshot'
+import { explainReason, snapshot, type Report } from './diagnostic-snapshot'
 import { catalog, recordSchema, translateCatalog, translateSchema, type Schema } from './schema'
 
 const authKey = ['web', 'iam', 'auth'] as const
@@ -93,7 +93,7 @@ export function useLabels(dark: boolean) {
         const report = event && (client.getQueryData<Report[]>(['crm', 'diagnostics', subject])?.find(item => item.eventId === event.eventId) ??
           snapshot(event, client, subject))
         const lines = report?.reasons.map(({ code, params, row, labels, environment }) => {
-          const message = [labels?.[locale], environment ? i18n._('environment.' + code) : describeIssue({ code, params }, feedback)].filter(Boolean).join(' · ')
+          const message = [labels?.[locale], explainReason({ code, params, environment }, locale, id => i18n._(id))].filter(Boolean).join(' · ')
           return row ? feedback('rowMessage', { row, message }) : message
         }) ?? reason.issues.map(item => describeIssue(item, feedback))
         if (report?.truncated) lines.push(i18n._('operations.truncated') + (report.additional ? ' · +' + report.additional : ''))
@@ -146,7 +146,7 @@ export function rightsKey(subject: string | undefined, acl: number | undefined, 
 
 export function useCapabilities(screen: Screen | undefined, ids: string[], trash = false, version?: number | readonly number[]) {
   return useQuery({
-    ...quiet, gcTime: version === undefined ? 0 : 15000, staleTime: version === undefined ? 0 : 15000,
+    ...quiet, gcTime: version === undefined ? 0 : 15000, staleTime: version === undefined ? 0 : Infinity,
     queryKey: rightsKey(useSubject(), useContext(RightsRevision), screen?.schema, ids, typeof version === 'number' ? [version] : version, trash),
     queryFn: !screen || !ids.length ? skipToken : ({ signal }) => readCapabilities(screen, ids, trash, signal),
   })

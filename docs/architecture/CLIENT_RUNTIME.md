@@ -406,7 +406,7 @@ A confirmed violation on a visible field with a hidden cause uses `invalid_value
 
 ### Live records in React
 
-The list batches up to 200 missing row decisions per request. The page, row menu and card share query entries keyed by subject, ACL revision, object, schema, record version and scope. Board and trash scopes stay separate. Versioned editors keep entries for 15 seconds after release to bridge a menu closing before a card mounts. A new version or ACL context starts its own check. Server commands still authorize the operation against their transaction snapshot.
+The list batches up to 200 missing row decisions per request. The page, row menu and card share query entries keyed by subject, ACL revision, object, schema, record version and scope. Board and trash scopes stay separate. Versioned editors keep entries for 15 seconds after release to bridge a menu closing before a card mounts. While mounted, versioned decisions remain fresh until invalidation. Retry all failed row queries together to restore the batch after a transport error. A new version or ACL context starts its own check. Server commands still authorize the operation against their transaction snapshot.
 
 Layout filter and sort dialogs mount beside the menu so the menu closes before the dialog receives keyboard input. Field descriptions use the same Base UI tooltip as validation. A tap toggles the description without changing the control, and outside input or Escape dismisses it.
 

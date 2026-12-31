@@ -61,6 +61,8 @@ When the discussion has its own column, [CardSection](../../mp-frontend/src/ui/c
 
 A successful lifecycle mutation and a live revocation both retire the matching active record through the workspace. The workspace compares object, record and history entry before replacing the address. It tries the nearest reachable parent in the card trail, then the collection or task list and finally the workspace landing page. A lost connection retains the session for reconnect. An explicit write denial leaves readable content available. A lost write response gets one replay with the original key and body. If that cannot confirm the outcome the queue stops until reload.
 
+For a direct link to an unavailable section the workspace waits for a successful catalog and access snapshot. It replaces the entry with a reachable collection, workspace home or profile and explains the move once. Reloading the destination does not replay the warning.
+
 ## Header commands
 
 The [action launch contract](GO_WORKFLOWS.md#editing-and-running-in-the-browser) covers one-click execution, compatible input after a publication change and safe retries after a lost response.

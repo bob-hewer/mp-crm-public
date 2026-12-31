@@ -380,7 +380,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   deny()
   await table.getByRole('cell', { name: 'Updated' }).dblclick()
-  await expect.poll(capabilities).toBe(4)
+  await expect.poll(capabilities).toBe(3)
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(input).toHaveCount(0)
   expect(writes).toHaveLength(2)
@@ -1531,7 +1531,7 @@ test('grouped List aligns nested fields, retains selection and respects grants w
   })
   await page.route('**/api/web/records/Order/query', route => {
     expect(route.request().postDataJSON()).toMatchObject({ cursor: 'tail', includeRuleStates: true })
-    return route.fulfill({ json: { items: orders.slice(29) } })
+    return route.fulfill({ json: { items: [{ ...orders[29], version: 2 }, ...orders.slice(30)] } })
   })
   await page.route('**/api/web/records/Order/capabilities', route => {
     const { ids } = route.request().postDataJSON()
@@ -1985,7 +1985,7 @@ test('a pending search cannot select records from the previous table result', as
   await expect(all).not.toBeChecked()
 })
 
-test('table actions check a window on demand and target one record independently of selection', async ({ page }) => {
+test('table actions check each version once on demand and target one record independently of selection', async ({ page }) => {
   const second = 'c7361842-725b-4871-9e03-bcffb9e188ef'
   const run = '4efac0b4-a9bf-4c2b-9e5e-838bb27d3771'
   const first = { id, version: 5, values: { name: 'First', stage: 'new' } }
@@ -2115,7 +2115,7 @@ test('table actions check a window on demand and target one record independently
   await expect(page.getByText('Process started', { exact: true })).toHaveCount(0)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toHaveCount(0)
-  expect(submitted).toEqual([{ id }, { id }])
+  expect(submitted).toEqual([{ id }])
   await expect(checked).toBeChecked()
   await firstMenu.press('ArrowDown')
   await expect(remove).toBeVisible()
@@ -2132,7 +2132,7 @@ test('table actions check a window on demand and target one record independently
   await expect(firstMenu).toHaveCount(0)
   await expect(checked).toBeChecked()
   await expect(page).toHaveURL('/crm/Order')
-  expect(checks).toEqual(Array(4).fill({ ids: [id, second] }))
+  expect(checks).toEqual([{ ids: [second] }, { ids: [id] }])
 })
 
 test('opens authorized views in parallel with a slow schema and keeps the shell mounted on return', async ({ page }) => {

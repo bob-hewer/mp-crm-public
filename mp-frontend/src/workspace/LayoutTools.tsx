@@ -212,7 +212,7 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
   const target = targets.includes(selected) ? selected : targets[0] ?? ''
   const table = toMany(field.relation) && view === 'table'
   const available = objectKey.safeParse(target).success
-  const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available })
+  const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available, gcTime: 15000, staleTime: 15000 })
   function applyTable(next: RelationTable) {
     const tables = { ...options.tables }
     if (Object.values(next).some(value => value !== undefined)) tables[target] = next

@@ -294,4 +294,12 @@ test('two open cards follow the menu, schema, layout, views and revoked CRM acce
     await expect(tab.getByText(/Запись недоступна/)).toBeVisible()
     await expect(tab.getByRole('table')).toHaveCount(0)
   }
+  await page.goto('/crm/Order')
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(page.getByText(/Нет доступа или элемент больше недоступен/)).toBeVisible()
+  await page.reload()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(page.getByText(/Нет доступа или элемент больше недоступен/)).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
 })
