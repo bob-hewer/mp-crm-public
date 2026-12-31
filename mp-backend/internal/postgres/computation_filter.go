@@ -34,7 +34,7 @@ func (c *fieldSQL) rollupCondition(member string, paths map[string]expressions.P
 		default:
 			return fieldTerm{}, formula.ErrInvalid
 		}
-		return fieldTerm{sql: sql, failure: anyFailure(failures)}, nil
+		return fieldTerm{sql: sql, failure: firstFailure(failures)}, nil
 	}
 	field := func(key string) (operand, error) {
 		path, ok := paths[key]
@@ -68,7 +68,7 @@ func (c *fieldSQL) rollupCondition(member string, paths map[string]expressions.P
 			sql, err := emptyJSON(c.rollupList(left, paths[n.Field]))
 			return fieldTerm{sql: sql}, err
 		}
-		return fieldTerm{sql: left.sql + " IS NULL", failure: anyFailure(failures)}, nil
+		return fieldTerm{sql: left.sql + " IS NULL", failure: firstFailure(failures)}, nil
 	}
 	var right operand
 	if n.Reference != "" {
@@ -79,7 +79,7 @@ func (c *fieldSQL) rollupCondition(member string, paths map[string]expressions.P
 	if err != nil {
 		return fieldTerm{}, err
 	}
-	result := fieldTerm{failure: anyFailure(failures)}
+	result := fieldTerm{failure: firstFailure(failures)}
 	if n.Op == "has" {
 		result.sql = comparisonSQL("eq", left, right)
 	} else if strings.HasSuffix(left.kind, "[]") || strings.HasSuffix(right.kind, "[]") {

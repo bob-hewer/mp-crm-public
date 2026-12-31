@@ -227,7 +227,7 @@ func (t *recordTx) readWithImages(ref records.Ref, warnings bool, images records
 type recordPageRow struct {
 	row     records.Row
 	values  map[string]any
-	failed  map[string]bool
+	failed  map[string]string
 	scopes  metadata.RowScopes
 	outcome [2]metadata.RowScopes
 }
@@ -462,7 +462,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	}
 	var scanColumns []scanColumn
 	var failureChecks, failureFields []string
-	failureCodes := map[string]string{}
+
 	guards := map[string]func(metadata.RowScopes) bool{}
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
@@ -506,9 +506,8 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					return nil, err
 				}
 				if value.failure != "" {
-					failureChecks = append(failureChecks, "COALESCE("+value.failure+",false)")
+					failureChecks = append(failureChecks, value.failure)
 					failureFields = append(failureFields, a.Field)
-					failureCodes[a.Field] = value.failureCode
 				}
 				computed = "(" + value.sql + ")"
 			}
@@ -587,7 +586,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	dest := make([]any, len(expr))
 	raw := make([]json.RawMessage, len(scanColumns))
 	text := make([]*string, len(scanColumns))
-	failures := make([]bool, len(failureChecks))
+	failures := make([]*string, len(failureChecks))
 	for i := range failures {
 		dest[offset+len(scanColumns)+i] = &failures[i]
 	}
@@ -630,11 +629,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			return out, err
 		}
 		for i, failed := range failures {
-			if failed {
+			if failed != nil {
 				if out.failed == nil {
-					out.failed = map[string]bool{}
+					out.failed = map[string]string{}
 				}
-				out.failed[failureFields[i]] = true
+				out.failed[failureFields[i]] = *failed
 			}
 		}
 		if variant != nil && d.PermitsValue("read", out.scopes, picture.field, picture.field) {
@@ -692,8 +691,8 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				if !guard(r.scopes) {
 					continue
 				}
-				if r.failed[field] {
-					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: failureCodes[field], Severity: "warning"})
+				if code := r.failed[field]; code != "" {
+					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: code, Severity: "warning"})
 					continue
 				}
 				// A virtual calculation may be out of range on a historical

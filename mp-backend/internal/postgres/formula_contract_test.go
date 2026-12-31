@@ -290,7 +290,7 @@ func TestFormulaContractIndexedFailure(t *testing.T) {
 			t.Errorf("draft %+v %v", draft, err)
 		}
 		for _, issue := range draft.Issues {
-			if issue.Field != tc.bad && issue.Field != "total" || issue.Code != "calculation_failed" {
+			if issue.Field != tc.bad && issue.Field != "total" || issue.Code != "calculation_division_by_zero" {
 				t.Errorf("draft issue %+v", issue)
 			}
 		}
@@ -299,15 +299,24 @@ func TestFormulaContractIndexedFailure(t *testing.T) {
 			warnings[w.Field] = w.Code
 		}
 		missing, ok := row.Values["missing"]
-		if row.Values[tc.good] != "4" || !ok || missing != nil || len(warnings) != 2 || warnings[tc.bad] != "calculation_failed" || warnings["total"] != "calculation_failed" {
+		if row.Values[tc.good] != "4" || !ok || missing != nil || len(warnings) != 2 || warnings[tc.bad] != "calculation_division_by_zero" || warnings["total"] != "calculation_division_by_zero" {
 			t.Errorf("good=%s values=%v warnings=%v", tc.good, row.Values, warnings)
 		}
 	}
 }
 
 func TestFormulaContractPowerLimit(t *testing.T) {
+	for _, source := range []string{
+		"IF(POWER(POWER({base},100),100)>0,1,0)",
+		"IF(POWER(POWER({base},100),100)>0,1,1/2)",
+		"IF({base}>0,POWER(POWER({base},100),100),1/0)",
+	} {
+		t.Run(source, func(t *testing.T) { checkPowerLimit(t, source) })
+	}
+}
+
+func checkPowerLimit(t *testing.T, source string) {
 	ctx := t.Context()
-	const source = "IF(POWER(POWER({base},100),100)>0,1,0)"
 	files := fstest.MapFS{"definition/objects/Cost.json": {Data: []byte(`{"fields":{"base":{"type":"decimal"}}}`)}}
 	repo, _, p := aclRecordFixture(t, files)
 	old := fCreate(t, repo.RecordRepository, p, "Cost", map[string]any{"name": "old", "base": "0.01"})

@@ -452,7 +452,7 @@ func TestVirtualDivisionHistoricalValues(t *testing.T) {
 			t.Fatal("historical projection", row)
 		}
 		for _, issue := range row.Warnings {
-			if _, found := row.Values[issue.Field]; found || issue.Code != "calculation_failed" || issue.Severity != "warning" || (issue.Field != "ratio" && issue.Field != "positive") {
+			if _, found := row.Values[issue.Field]; found || issue.Code != "calculation_division_by_zero" || issue.Severity != "warning" || (issue.Field != "ratio" && issue.Field != "positive") {
 				t.Fatal(row)
 			}
 		}
