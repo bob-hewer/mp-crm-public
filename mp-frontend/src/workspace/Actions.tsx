@@ -222,15 +222,34 @@ export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: 
   }
 }
 
-export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Omit<Screen, 'schema'> & {
-  schema?: Screen['schema']
-  checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
-}) {
-  const { i18n, input } = useLabels(dark)
+type ListScreen = Omit<Screen, 'schema'> & { schema?: Screen['schema']; ready: boolean }
+type ListSelection = { checked?: ReadonlyMap<string, number>; matching?: boolean }
+
+export function useListActions(props: ListScreen & ListSelection) {
+  const launch = useListLaunch(props)
+  const commands = useListCommands(props, launch)
+  return { ...commands, controls: <>{commands.controls}{launch.dialog}</> }
+}
+
+// A command belongs to its launching screen. A new catalog can replace the
+// selection and revoke the button while the original receipt is outstanding.
+export function useListLaunch({ dark, csrfToken, schema, ready }: ListScreen) {
   const direct = useDirectAction(dark, csrfToken)
   const actions = usePublishedActions(!!schema)
   const [picked, pick] = useState<{ action: PublishedAction; title: string; ids?: string[] }>()
   const available = actions.isError || !schema ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
+  const permitted = picked && available.some(item =>
+    item.key === picked.action.key && item.scope === picked.action.scope && !item.disabled)
+  return {
+    actions, available, direct, pick,
+    dialog: picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
+      withdrawn={!permitted} paused={!!picked.ids && !ready} close={() => pick(undefined)} />,
+  }
+}
+
+export function useListCommands({ dark, checked, matching, ready }: Pick<ListScreen, 'dark' | 'ready'> & ListSelection,
+  { actions, available, direct, pick }: ReturnType<typeof useListLaunch>) {
+  const { i18n, input } = useLabels(dark)
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
     // Workflow launches require explicit IDs, never a filter or a selection token.
@@ -260,8 +279,6 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
           disabled={actions.isFetching} onClick={() => void actions.refetch()} />
       </div>}
       {excessive && !!visible.length && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
-      {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
-        paused={!!picked.ids && !ready} close={() => pick(undefined)} />}
     </>,
   }
 }
@@ -590,7 +607,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         {task?.task?.description && !withdrawn && !answered &&
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
-          unavailable ? <Alert tone="warning" dark={dark} title={text('unavailable')} /> :
+          unavailable || action && withdrawn ? <Alert tone="warning" dark={dark} title={text('unavailable')} /> :
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> : <>
             {ids && <p className="text-sm text-muted">{i18n._('workflows.selection')} · {ids.length}</p>}
             {needsTargets && <WorkflowTargets dark={dark} csrfToken={csrfToken} object={action.object}

@@ -2098,6 +2098,89 @@ it('leaves rows available for a continuation retry but clears them after lost re
   expect(calls.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init.body)).cursor)).toEqual(['retry-here', 'retry-here'])
 })
 
+function listLaunch(withForm = false) {
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const action = { object: 'Order', key: 'day', label: 'Process day', scope: 'object', placements: ['button'], version: 3,
+    parameters: withForm ? { title: { label: 'Job name', kind: 'text', required: true } } : undefined }
+  let allowed = true
+  const requests: RequestInit[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/actions')) return Response.json({ items: allowed ? [action] : [] })
+    if (!url.endsWith('/day/run')) return Response.json(data)
+    requests.push(init)
+    if (requests.length === 1) throw new TypeError('lost')
+    if (requests.length === 2) return Response.json({ error: 'record_forbidden' }, { status: 403 })
+    return Response.json({ id: second, version: 3 }, { status: 202 })
+  })
+  const view = (revision: string, csrfToken = 'session') => <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
+    <MemoryRouter>
+      <RecordList dark={false} schema={{ ...schema, revision }} catalogRevision={revision}
+        item={{ object: 'Order', navigation: true, actions: ['read'] }} csrfToken={csrfToken} open={vi.fn()} refresh={vi.fn()} />
+    </MemoryRouter>
+  </QueryClientProvider></I18nProvider>
+  const list = render(view('original'))
+  const launch = async () => userEvent.click(await screen.findByRole('button', { name: 'Process day' }))
+  async function publish(create: boolean) {
+    allowed = create
+    await act(async () => { await client.refetchQueries() })
+    list.rerender(view(create ? 'restored' : 'revoked'))
+  }
+  return { list, view, launch, requests, publish }
+}
+
+it('retries a direct list launch after a catalog refresh denies its receipt', async () => {
+  const { launch, requests, publish } = listLaunch()
+  await launch()
+  await screen.findByText(/Launch result unknown/)
+  await launch()
+  await waitFor(() => expect(requests).toHaveLength(2))
+  await publish(false)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Process day' })).toBeNull())
+  await publish(true)
+  await launch()
+  await screen.findByText('Process started')
+  const keys = requests.map(req => new Headers(req.headers).get('Idempotency-Key'))
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0], keys[0]])
+  expect(requests.map(req => req.body)).toEqual(['{}', '{}', '{}'])
+})
+
+it('retains typed input and the pending list launch while create access is suspended', async () => {
+  const { launch, requests, publish } = listLaunch(true)
+  await launch()
+  await userEvent.type(await screen.findByLabelText('Job name'), 'Orders')
+  const run = () => userEvent.click(screen.getByRole('button', { name: 'Run' }))
+  await run()
+  await screen.findByText(/Launch result unknown/)
+  await run()
+  await waitFor(() => expect(requests).toHaveLength(2))
+  await publish(false)
+  expect(await screen.findByText('This action is no longer available.')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+  await publish(true)
+  expect(await screen.findByLabelText('Job name')).toHaveValue('Orders')
+  await run()
+  await screen.findByText('Process started')
+  const keys = requests.map(req => new Headers(req.headers).get('Idempotency-Key'))
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0], keys[0]])
+  expect(requests.map(req => req.body)).toEqual(Array(3).fill('{"values":{"title":"Orders"}}'))
+})
+
+it('never carries an uncertain list launch into a new session', async () => {
+  const { list, view, launch, requests } = listLaunch(true)
+  await launch()
+  await userEvent.type(await screen.findByLabelText('Job name'), 'Private')
+  await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+  await screen.findByText(/Launch result unknown/)
+  list.rerender(view('original', 'other-session'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await launch()
+  expect(await screen.findByLabelText('Job name')).toHaveValue('')
+  expect(requests).toHaveLength(1)
+})
+
 it('launches only a published button for the active object or an explicit selection of rows', async () => {
   const connect = live()
   const base = { object: 'Order', scope: 'object', placements: ['button'], version: 3 }
