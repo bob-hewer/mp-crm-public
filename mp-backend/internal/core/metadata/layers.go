@@ -17,9 +17,9 @@ import (
 // Layers is one publication's compiler input. A nil Factory identifies a
 // pre-cutover installation. Legacy contains only checksums for deferred cleanup.
 type Layers struct {
-	Digest, Generation string
-	Factory, Custom    Documents
-	Legacy             map[string]string
+	Digest, Generation, CompiledHash string
+	Factory, Custom                  Documents
+	Legacy                           map[string]string
 }
 
 func (c *Catalog) WithLayers(l Layers) *Catalog {

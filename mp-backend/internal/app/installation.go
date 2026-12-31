@@ -143,20 +143,13 @@ func installError(stage string, err error) error {
 
 // apply is true only for the explicit migrate command. Ordinary startup and
 // migrate status both use the same set of read-only compatibility checks.
-func (i installation) prepare(ctx context.Context, db *postgres.Service, apply bool) (*installed, error) {
+func (i installation) prepare(ctx context.Context, db *postgres.Service, apply bool, cache ...*redis.Service) (*installed, error) {
 	db.ConfigureKanban(i.cfg.Kanban)
 	source := i.cfg.MetadataDir
 	metadataDir := filepath.Join(i.dir, "metadata")
 	if source == "" {
 		source = filepath.Join(i.dir, "custom", "metadata")
-		if apply {
-			if err := os.MkdirAll(source, 0700); err != nil {
-				return nil, installError("create the metadata directory", err)
-			}
-		} else if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
-			// A standalone installation has no custom directory until migration.
-			source = ""
-		}
+
 	}
 	hops, err := db.ExpressionMaxHops(ctx, i.cfg.ExpressionMaxHops)
 	if err != nil {

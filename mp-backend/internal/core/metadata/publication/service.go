@@ -141,7 +141,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if _, _, err := src.roleDefinitions(c, &changes, roles, true); err != nil {
 		return err
 	}
-	if len(roles) != 0 || changes.count() != 0 || src.instance.HasCustom() && !c.HasFactoryGeneral() {
+	if len(roles) != 0 || changes.count() != 0 || (src.database || src.instance.HasCustom()) && !c.HasFactoryGeneral() {
 		return fmt.Errorf("%w: pending role changes", ErrMigrationRequired)
 	}
 	if err = src.verifyObserved(); err != nil {
@@ -236,6 +236,13 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 		shipped, err := metadata.ReadGeneralRoleTemplate(src.factory)
 		if err != nil {
 			return nil, err
+		}
+		// Compare semantic revisions, not the shape of the normalized
+		// proposal. Re-encoding an unchanged document is not an edit.
+		if src.database {
+			if _, err := src.versionChanges(&changes); err != nil {
+				return nil, err
+			}
 		}
 		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0 && c.HasFactoryGeneral()
 		for key := range src.roles {

@@ -33,6 +33,7 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, p schema.Publication, inspe
 			return ErrMissingPublication
 		}
 		model := p.Model
+		model.RetainArchivedColumns(previous.model)
 		if _, err := previous.prepareFactoryUpgrades(p, digest); err != nil {
 			return err
 		}
