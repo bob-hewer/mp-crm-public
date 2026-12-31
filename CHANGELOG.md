@@ -4,6 +4,10 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Changed
+
+- The standard upgrade [moves definitions, translations and permission rules into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). Keep the original mounts and a [complete backup](docs/OPERATIONS.md#backup-and-recovery) through the upgrade. After verifying startup, the installer retires the imported files. Save further changes through the administration tools. Manual file publication is no longer available.
+
 ## 0.1.0-alpha.7
 
 ### Upgrade requirements

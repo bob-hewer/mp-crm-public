@@ -145,6 +145,12 @@ func (s *Service) recoverPending(ctx context.Context) error {
 		s.activate(nil)
 		return err
 	}
+	if s.db.Layers != nil {
+		// During the initial cutover only the legacy journal has been
+		// resolved. The migration must verify those inputs and install the
+		// PostgreSQL layers before any catalog can be activated.
+		return nil
+	}
 	if active := s.active.Load(); active == nil || active.Digest() != committed {
 		// A previous attempt may have lost the COMMIT reply and withdrawn its
 		// cache. A retry can recover without a restart or a second SQL migration.
@@ -163,8 +169,7 @@ func (s *Service) recoverPending(ctx context.Context) error {
 }
 
 // Submit takes complete instance documents for the objects in this explicit save.
-// Factory definitions remain immutable. The private journal bridges the SQL
-// transaction and filesystem replacement in case the daemon loses the commit reply.
+// Factory definitions remain immutable. SQL acceptance precedes activation.
 func (s *Service) Submit(ctx context.Context, expected string, objects map[string]json.RawMessage) (string, error) {
 	return s.submitObjects(ctx, expected, objects, nil)
 }

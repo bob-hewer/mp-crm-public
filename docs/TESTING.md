@@ -41,7 +41,7 @@ Use `Backup.test.tsx`, `workspace-backup.spec.ts` and `workspace-builder-board.s
 
 The P0 `TestRelatedCreationCeiling` checks global target restrictions, old names, retained selection and API v1. Run the P0 `TestConfigurationTransferThroughBrowser` for legacy creation flags and canonical export.
 
-For [PostgreSQL metadata](architecture/GO_METADATA.md#postgresql-catalog-and-upgrade), use isolated PostgreSQL and Redis instances for the P0 checks in `internal/app`. Run `TestCatalogDatabaseRestart`, `TestMigrationResumesAfterCommitAndCleansVerifiedSources`, `TestCatalogRejectsDamagedBindings` and `TestUpgradeFactoryProtectionPreservesAllowedChanges` for durable edits, invalid inputs, retry, binding integrity and factory protection. `TestPublishedCatalogCache` covers concurrent startup, corruption and cache clearing.
+For [PostgreSQL metadata](architecture/GO_METADATA.md#postgresql-catalog-and-upgrade), use isolated PostgreSQL and Redis instances for the P0 checks in `internal/app`. Run `TestCatalogDatabaseRestart`, `TestUpgradeAcceptedCatalogIsAtomic`, `TestMigrationResumesAfterCommitAndCleansVerifiedSources`, `TestCatalogRejectsDamagedBindings` and `TestUpgradeFactoryProtectionPreservesAllowedChanges` for durable edits, invalid inputs, retry, binding integrity and factory protection. `TestPublishedCatalogCache` covers concurrent startup, corruption and cache clearing.
 
 For expression depth, run P0 `TestCatalogExpressionHopLimit` in `internal/core/metadata` to check the installation boundary, indexed paths, the one-collection invariant and the full member condition of a Rollup.
 

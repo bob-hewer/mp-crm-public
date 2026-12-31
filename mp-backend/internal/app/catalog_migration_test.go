@@ -5,18 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/core/metadata/instance"
-	"mpcrm/internal/core/metadata/publication"
-	"mpcrm/resources"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/postgres"
 	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
 )
 
 func TestCatalogDatabaseRestart(t *testing.T) {
@@ -207,5 +209,78 @@ func TestUpgradeFactoryProtectionPreservesAllowedChanges(t *testing.T) {
 	task := fresh.Snapshot().Definitions().Objects["Task"]
 	if task.Settings["searchFields"] != nil || string(task.Fields["memo"].Settings["label"]) != `"Field"` {
 		t.Fatal("wrong protected or permitted override", task.Settings)
+	}
+}
+
+// Exercise an installation which already accepted an object, its grants and
+// its file receipt. The previous service is confined to building this fixture.
+func TestUpgradeAcceptedCatalogIsAtomic(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	old := publication.New(resources.Factory(), instance.NewFiles(root, state), publication.Acceptance{
+		Apply: db.PublishCatalogExpected, Verify: db.VerifyCatalog, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
+	}, db.PrepareRecordModel)
+	if err = old.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := old.Submit(ctx, old.Snapshot().Digest(), map[string]json.RawMessage{"Shipment": json.RawMessage(`{"fields":{"note":{"type":"short_text"}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(root, "definition", "objects", "Shipment.json")
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(name, []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := databaseCatalogService(root, state, db)
+	if err = fresh.Publish(ctx); err == nil || !strings.Contains(err.Error(), "Shipment") {
+		t.Fatal("expected source-specific error", err)
+	}
+	if b, err := os.ReadFile(name); err != nil || string(b) != "{broken" {
+		t.Fatal("damaged input overwritten", err)
+	}
+	if err = os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A previous publisher exited before the database accepted a staged change.
+	legacy := instance.NewFiles(root, state)
+	if err := legacy.Stage(publication.Changes{Objects: map[string]json.RawMessage{"Shipment": json.RawMessage(`{"fields":{}}`)}}, digest, strings.Repeat("a", len(digest)), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Force a failure midway through the catalog DDL.
+	if _, err = pool.Exec(ctx, "CREATE TABLE mpcrm_metadata.index_members (reserved boolean)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = fresh.Publish(ctx); err == nil || !strings.Contains(err.Error(), "index_members") || fresh.Snapshot() != nil {
+		t.Fatal("expected DDL failure after journal resolution", err)
+	}
+	prior, err := db.CatalogLayers(ctx)
+	if err != nil || prior.Digest != digest || prior.Factory != nil || !bytes.Equal(prior.Custom["definition/objects/Shipment.json"], data) {
+		t.Fatal("lost previous acceptance", err)
+	}
+	if _, err = pool.Exec(ctx, "DROP TABLE mpcrm_metadata.index_members"); err != nil {
+		t.Fatal(err)
+	}
+	if err = fresh.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restart := databaseCatalogService("", state, db)
+	if err = restart.LoadAccepted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, was := old.Snapshot().ObjectACL("Shipment")
+	after, is := restart.Snapshot().ObjectACL("Shipment")
+	if !was || !is || !reflect.DeepEqual(before, after) || restart.Snapshot().Digest() != digest {
+		t.Fatal("upgrade changed definitions or permissions")
 	}
 }
