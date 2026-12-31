@@ -97,6 +97,8 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 					switch warning.Code {
 					case "calculation_failed":
 						failure = records.ErrInvalid
+					case "calculation_division_by_zero":
+						failure = expressions.ErrDivisionByZero
 					case "calculation_overflow":
 						failure = expressions.ErrCalculationOverflow
 					default:

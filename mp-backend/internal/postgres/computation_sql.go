@@ -20,7 +20,7 @@ func computationSQL(c *metadata.Catalog, object, key, alias string) (string, str
 	return value.sql, fingerprint, err
 }
 
-// Keep the diagnostic predicate on the expression itself. A lookup's second
+// Keep the diagnostic code on the expression itself. A lookup's second
 // result is its path fingerprint, even when the value is SQL NULL.
 func projectedComputationSQL(c *metadata.Catalog, object, key, alias string) (fieldTerm, string, error) {
 	// Projections recover from invalid historical inputs. Validation and
@@ -32,13 +32,7 @@ func projectedComputationSQL(c *metadata.Catalog, object, key, alias string) (fi
 	}
 	value, fingerprint, err := compiler.computation(object, calc, alias)
 	if value.failure != "" {
-		// A calculation with both failure kinds cannot safely attribute a
-		// combined predicate to just one of them.
-		value.failureCode = "calculation_failed"
-		if !compiler.hasDivision {
-			value.failureCode = "calculation_overflow"
-		}
-		value.sql = "(CASE WHEN " + value.failure + " THEN NULL ELSE " + value.sql + " END)"
+		value.sql = "(CASE WHEN " + value.failure + " IS NOT NULL THEN NULL ELSE " + value.sql + " END)"
 	}
 	return value, fingerprint, err
 }
@@ -78,7 +72,6 @@ type fieldSQL struct {
 	aliases, nodes int
 	staging        map[calculationKey]bool
 	projection     bool
-	hasDivision    bool
 }
 
 func (c *fieldSQL) alias() string {
@@ -96,13 +89,14 @@ func (c *fieldSQL) alias() string {
 var calculationEscape = strings.NewReplacer(`\`, `\\`, `'`, `''`)
 
 type fieldTerm struct {
-	sql         string // scalar expression or a one-column SELECT for a collection
-	kind        string
-	failureCode string // classified at the outer projection boundary
-	failure     string // optional SQL predicate, separate from a genuine NULL
+	sql     string // scalar expression or a one-column SELECT for a collection
+	kind    string
+	failure string // optional SQL expression returning a warning code or NULL on success
 }
 
-func anyFailure(predicates []string) string {
+// Keep the first failing operand in evaluation order. A literal NULL
+// means success, including the unselected side of a conditional.
+func firstFailure(predicates []string) string {
 	var parts []string
 	for _, predicate := range predicates {
 		if predicate != "" {
@@ -112,7 +106,10 @@ func anyFailure(predicates []string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "(" + strings.Join(parts, " OR ") + ")"
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "COALESCE(" + strings.Join(parts, ",") + ")"
 }
 
 // Normalize each arithmetic result at its field boundary, including inlined
@@ -178,16 +175,15 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 	kind := "decimal"
 	switch n.Op {
 	case "template":
-		return fieldTerm{sql: "(" + strings.Join(values, " || ") + ")", kind: "text", failure: anyFailure(failures)}, nil
+		return fieldTerm{sql: "(" + strings.Join(values, " || ") + ")", kind: "text", failure: firstFailure(failures)}, nil
 	case "concat":
 		// In contrast to direct template insertions, text addition retains NULL.
-		return fieldTerm{sql: "(" + values[0] + " || " + values[1] + ")", kind: "text", failure: anyFailure(failures)}, nil
+		return fieldTerm{sql: "(" + values[0] + " || " + values[1] + ")", kind: "text", failure: firstFailure(failures)}, nil
 	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 		if c.projection && n.Op == "/" {
-			c.hasDivision = true
 			// A denominator may itself contain a virtual program. Keep its
-			// value safe while evaluating the enclosing failure predicate.
-			failures = append(failures, "COALESCE("+values[1]+",0)=0")
+			// value safe while evaluating the enclosing diagnostic code.
+			failures = append(failures, "(CASE WHEN COALESCE("+values[1]+",0)=0 THEN 'calculation_division_by_zero' END)")
 			values[1] = "COALESCE(NULLIF(" + values[1] + ",0),1)"
 		}
 		sql, kind = binaryFormulaSQL(n.Op, values[0], values[1], c.projection)
@@ -206,7 +202,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 			if failures[1] != "" || failures[2] != "" {
 				for i := 1; i <= 2; i++ {
 					if failures[i] == "" {
-						failures[i] = "FALSE"
+						failures[i] = "NULL::text"
 					}
 				}
 				failures = []string{failures[0], chooseSQL(values[0], failures[1], failures[2])}
@@ -215,7 +211,19 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 			sql = orderedArraySQL(n.Name, values[0], kinds[0], values)
 		case "AND", "OR":
 			sql = logicalCallSQL(n.Name, values)
-			failures = []string{logicalFailureSQL(n.Name, values, failures)}
+			// Stop at the first decisive operand, just like logicalCallSQL.
+			decisive := "FALSE"
+			if n.Name == "OR" {
+				decisive = "TRUE"
+			}
+			reason := failures[len(failures)-1]
+			for i := len(failures) - 2; i >= 0; i-- {
+				if reason != "" {
+					reason = "(CASE WHEN (" + values[i] + ") IS NOT " + decisive + " THEN " + reason + " END)"
+				}
+				reason = firstFailure([]string{failures[i], reason})
+			}
+			failures = []string{reason}
 		case "DURATION":
 			sql = durationCallSQL(values)
 		case "TODAY":
@@ -282,10 +290,10 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 	// NaN is private to decimal_product's recovery path. Never pass it
 	// into a parent comparison, aggregate or cast.
 	if c.projection && (n.Op == "*" || n.Name == "POWER") {
-		failures = append(failures, sql+"='NaN'::numeric")
+		failures = append(failures, "(CASE WHEN "+sql+"='NaN'::numeric THEN 'calculation_overflow' END)")
 		sql = "NULLIF(" + sql + ",'NaN'::numeric)"
 	}
-	return fieldTerm{sql: sql, kind: kind, failure: anyFailure(failures)}, nil
+	return fieldTerm{sql: sql, kind: kind, failure: firstFailure(failures)}, nil
 }
 
 func templateText(v fieldTerm) string {
@@ -422,6 +430,10 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 		return fieldTerm{}, formula.ErrInvalid
 	}
 	tail := " FROM " + from + " WHERE " + where
+	ordinal := "row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal"
+	memberFailure := func(reason, source string) string {
+		return "(SELECT code FROM (SELECT " + reason + " AS code," + ordinal + source + ") AS failures WHERE code IS NOT NULL ORDER BY ordinal LIMIT 1)"
+	}
 	var filterFailure string
 	if filter != nil {
 		condition, err := c.rollupCondition(member, filter.Inputs, filter.Tree)
@@ -431,23 +443,23 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 		// Every active member must have a valid predicate. Only matching
 		// members need a valid projected value.
 		if condition.failure != "" {
-			filterFailure = "EXISTS(SELECT" + tail + " AND " + condition.failure + ")"
+			filterFailure = memberFailure(condition.failure, tail)
 		}
 		tail += " AND (" + condition.sql + ")"
 	}
-	ordinal := "row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal"
+
 	if value.failure != "" {
 		// Rank before checking the selected member. A failed sibling is
 		// irrelevant to an indexed path, but still invalidates an aggregate.
 		if path.Index != nil {
 			rows := "SELECT " + value.failure + "," + ordinal + tail
-			value.failure = "COALESCE(" + indexedValueSQL(rows, *path.Index) + ",false)"
+			value.failure = indexedValueSQL(rows, *path.Index)
 		} else {
-			value.failure = "EXISTS(SELECT" + tail + " AND " + value.failure + ")"
+			value.failure = memberFailure(value.failure, tail)
 		}
 	}
 	if filterFailure != "" {
-		value.failure = anyFailure([]string{value.failure, filterFailure})
+		value.failure = firstFailure([]string{filterFailure, value.failure})
 	}
 	value.sql = "SELECT " + value.sql + "," + ordinal + tail
 	value.kind = path.Kind

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/expressions"
@@ -229,7 +230,7 @@ func logicalCallSQL(name string, values []string) string {
 }
 
 func logicalFailureSQL(name string, values, failures []string) string {
-	if anyFailure(failures) == "" {
+	if !slices.ContainsFunc(failures, func(v string) bool { return v != "" }) {
 		return ""
 	}
 	decisive := "FALSE"
