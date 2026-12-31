@@ -28,6 +28,7 @@ type systemSnapshot struct {
 	Factory string
 	Custom  metadata.Documents
 	Tables  systemTables
+	Files   map[string][]byte
 }
 
 func systemError(code string) error {

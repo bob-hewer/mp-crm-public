@@ -53,8 +53,8 @@ func (r *RecordRepository) ExportSystem(ctx context.Context, p access.Principal,
 	if err != nil {
 		return transfer.SystemPackage{}, err
 	}
-	if len(data.Tables[recordUploads]) > 0 {
-		return transfer.SystemPackage{}, systemError("attachment")
+	if err = data.collectFiles(ctx, r.system.restoreFiles); err != nil {
+		return transfer.SystemPackage{}, err
 	}
 	if len(data.Tables[webhookSubscriptions])+len(data.Tables[outgoingRules]) > 0 {
 		return transfer.SystemPackage{}, systemError("secret")
@@ -75,13 +75,28 @@ func (r *RecordRepository) ImportSystem(ctx context.Context, p access.Principal,
 	if err != nil {
 		return review, err
 	}
-	if len(data.Tables[recordUploads]) > 0 {
-		return review, systemError("attachment")
+	if err = data.checkFiles(ctx, r.system.restoreFiles); err != nil {
+		return review, err
 	}
 	if len(data.Tables[webhookSubscriptions])+len(data.Tables[outgoingRules]) > 0 {
 		return review, systemError("secret")
 	}
-	err = publisher.WithSystemPublication(ctx, func(active *metadata.Catalog) (*metadata.Catalog, error) {
+	if len(data.Files) > 0 && in.Digest != "" {
+		var claims archiveFiles
+		defer r.system.expireArchiveFiles(ctx, p, &claims)
+		if _, err = r.publishSystem(ctx, p, in, publisher, data, false); err != nil {
+			return review, err
+		}
+		if err = r.stageSystemFiles(ctx, p, data, &claims); err != nil {
+			return review, err
+		}
+	}
+	return r.publishSystem(ctx, p, in, publisher, data, in.Digest != "")
+}
+
+func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal, in transfer.SystemImport, publisher transfer.SystemPublisher, data systemSnapshot, apply bool) (transfer.NativeReview, error) {
+	var review transfer.NativeReview
+	err := publisher.WithSystemPublication(ctx, func(active *metadata.Catalog) (*metadata.Catalog, error) {
 		var next *metadata.Catalog
 		err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 			if _, err := r.system.SessionRepository().checkData(ctx, tx, true); err != nil {
@@ -102,6 +117,13 @@ func (r *RecordRepository) ImportSystem(ctx context.Context, p access.Principal,
 			t := newRecordTx(ctx, tx, r.modelFor(active), p, r.rules)
 			if err = t.authorizeTransfer(); err != nil {
 				return err
+			}
+			if len(data.Files) > 0 {
+				for _, op := range []string{"read", "write"} {
+					if err = t.fileGrant(op); err != nil {
+						return err
+					}
+				}
 			}
 			local, err := readSystem(ctx, tx, active, prior)
 			if err != nil {
@@ -136,7 +158,10 @@ func (r *RecordRepository) ImportSystem(ctx context.Context, p access.Principal,
 			if _, err = tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 				return err
 			}
-			if in.Digest == "" {
+			if err = bindSystemFiles(ctx, tx, next, data, apply); err != nil {
+				return err
+			}
+			if !apply {
 				return rollbackPreview
 			}
 			if _, err = tx.Exec(ctx, "UPDATE "+sessions+" SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL"); err != nil {
