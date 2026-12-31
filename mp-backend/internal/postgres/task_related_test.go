@@ -28,12 +28,15 @@ func TestTaskRelatedMembership(t *testing.T) {
 		for _, member := range row.Values[field].([]any) {
 			got = append(got, member.(values)["id"].(string))
 		}
-		slices.Sort(want)
 		if row.Version != version || !slices.Equal(got, want) {
 			t.Fatalf("task %s version %d peers %v, want version %d peers %v", id, row.Version, got, version, want)
 		}
 	}
 	a, b := create("Lyrics"), create("Artwork")
+	// Submit the two peers in descending UUID order to detect ID sorting.
+	if a.ID < b.ID {
+		a, b = b, a
+	}
 	sub := records.Subscription{Object: "Task", ID: a.ID}
 	before, err := repo.LiveState(ctx, admin, sub, "", nil)
 	if err != nil {
@@ -78,7 +81,7 @@ func TestTaskRelatedMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(a.ID, 3, b.ID)
-	check(b.ID, 3, a.ID, c.ID)
+	check(b.ID, 3, c.ID, a.ID) // The new reverse link follows the existing peer.
 	check(c.ID, 2, b.ID)
 	if _, err = repo.Update(ctx, admin, "Task", b.ID, records.Change{Version: 3, Values: values{field: []any{values{"id": a.ID}}}}); err != nil {
 		t.Fatal(err)
@@ -222,7 +225,6 @@ func TestTaskRelatedMembershipMergeLinkedPair(t *testing.T) {
 		for _, member := range read(id).Values[field].([]any) {
 			got = append(got, member.(values)["id"].(string))
 		}
-		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Fatalf("merged task %s peers %v, want %v", id, got, want)
 		}
@@ -238,6 +240,10 @@ func TestTaskSuccessorDelta(t *testing.T) {
 		return records.Ref{Object: "Task", ID: fCreate(t, r, p, "Task", data{"name": name}).ID}
 	}
 	a, b, c := add("Recording"), add("Mix"), add("Publish")
+	// The delta order must win even when the UUIDs sort the other way.
+	if b.ID < c.ID {
+		b, c = c, b
+	}
 	const field = "successors"
 	edit := func(source, target records.Ref, add bool) records.MembershipEdit {
 		return records.MembershipEdit{Anchor: source, Target: target, Field: field, Add: add}
@@ -252,7 +258,6 @@ func TestTaskSuccessorDelta(t *testing.T) {
 		for _, member := range row.Values[key].([]any) {
 			got = append(got, member.(data)["id"].(string))
 		}
-		slices.Sort(ids)
 		if row.Version != version || !slices.Equal(got, ids) {
 			t.Fatal(ref, key, version, ids, row.Version, got)
 		}

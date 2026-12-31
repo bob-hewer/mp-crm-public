@@ -8,6 +8,7 @@ import (
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/resources"
 )
 
 // Keep the picker, draft preview and commit on the exact same published tree.
@@ -315,13 +316,23 @@ func TestCandidateContextUniquePair(t *testing.T) {
 }
 
 func TestCandidateContextAllLinks(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{
+	files := fstest.MapFS{
 		"definition/objects/Allocation.json": {Data: []byte(`{"fields":{"payment":{"type":"relation"},"item":{"type":"relation","settings":{"filters":{"Item":[{"op":"matchesAllLinks","field":"order","value":{"source":"payment.order"}}]}}}},"relations":{"payment":{"targets":["Payment"]},"item":{"targets":["Item"]}}}`)},
 		"definition/objects/Payment.json":    {Data: []byte(`{"fields":{"order":{"type":"relation","settings":{"filters":{"Purchase":[{"op":"matchesAllLinks","field":"$self","value":{"source":"lines.item.order"}}]}}},"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Allocation"],"inverseOf":"payment"},"order":{"targets":["Purchase"]}}}`)},
 		"definition/objects/Item.json":       {Data: []byte(`{"fields":{"order":{"type":"relation"}},"relations":{"order":{"targets":["Purchase"]}}}`)},
 		"definition/objects/Purchase.json":   {Data: []byte(`{"fields":{}}`)},
-	})
+	}
+	// lines.item.order reaches the purchase ID on the third hop.
+	hops := 3
+	catalog, err := (metadata.Compiler{MaxHops: &hops}).LoadPublicationMessages(resources.Factory(), files, nil, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, pool, p := recordFixtureWithCatalog(t, catalog)
 	ctx := t.Context()
+	if limit, err := (&Service{sessionPool: pool}).ExpressionMaxHops(ctx, 2); err != nil || limit != hops {
+		t.Fatalf("saved candidate filter: want %d hops after restart, got %d: %v", hops, limit, err)
+	}
 	create := func(object string, v map[string]any) records.Row {
 		r, err := repo.Create(ctx, p, object, records.Change{Values: v})
 		if err != nil {

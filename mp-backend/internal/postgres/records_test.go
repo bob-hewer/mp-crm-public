@@ -60,18 +60,23 @@ func TestDraftGraphAndRecordLifecycle(t *testing.T) {
 
 func recordFixture(t *testing.T, files fstest.MapFS) (*RecordRepository, *pgxpool.Pool, iam.Principal) {
 	t.Helper()
-	ctx := t.Context()
-	pool := testmetadata.Database(t)
-	db := &Service{sessionPool: pool}
 	c, err := metadata.Load(resources.Factory(), files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.PublishCatalog(ctx, c, true); err != nil {
+	return recordFixtureWithCatalog(t, c)
+}
+
+func recordFixtureWithCatalog(t *testing.T, c *metadata.Catalog) (*RecordRepository, *pgxpool.Pool, iam.Principal) {
+	t.Helper()
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	db := &Service{sessionPool: pool}
+	if err := db.PublishCatalog(ctx, c, true); err != nil {
 		t.Fatal(err)
 	}
 	accounts := db.Accounts()
-	if err = iam.NewRegistration(accounts).Register(ctx, "recordadmin", "records account password!", nil); err != nil {
+	if err := iam.NewRegistration(accounts).Register(ctx, "recordadmin", "records account password!", nil); err != nil {
 		t.Fatal(err)
 	}
 	user, _, err := accounts.Credential(ctx, "recordadmin")
