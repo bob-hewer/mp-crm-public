@@ -3613,6 +3613,7 @@ test('task card writes only the selected real priority and the changed schedule 
   const row = { version: 3, id: task, values: { name: 'Delivery', status: 'open', priority: 'p1', deadline: null,
     start: '2026-03-20T08:30:15Z', end: '2026-03-20T09:30:15Z', duration: 3600 },
     ruleStates: { priority: { optionKeys: ['p1', 'p2'] } } }
+  let recovered = false
   const refresh = await liveTaskCard(page, row, fields)
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
     const req = route.request()
@@ -3620,12 +3621,20 @@ test('task card writes only the selected real priority and the changed schedule 
     switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/records'.length)) {
       case 'GET /Task/schema': return reply({ ...schema, schedule, fields })
       case 'POST /Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case 'GET /Task/' + task:
+        if (row.version === 4) recovered = true
+        return reply(row)
       case 'PATCH /Task/' + task: {
         const { version, values } = req.postDataJSON()
         expect(version).toBe(row.version)
         expect(req.headers()['idempotency-key']).toBeTruthy()
-        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:25Z', duration: 7210 })
+        expect(values).toEqual(version <= 4 ? { priority: 'p2' } : { end: '2026-03-20T10:30:25Z', duration: 7210 })
         row.version++
+        if (version === 3) {
+          row.values.name = 'Renamed by a colleague'
+          return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+        }
+        expect(recovered).toBe(true)
         Object.assign(row.values, values)
         refresh()
         return reply(row)
@@ -3647,9 +3656,10 @@ test('task card writes only the selected real priority and the changed schedule 
   await duration.press('Control+a')
   await duration.pressSequentially('00020010')
   await duration.press('Enter')
-  await expect.poll(() => row.version).toBe(5)
+  await expect.poll(() => row.version).toBe(6)
+  expect(row.values.name).toBe('Renamed by a colleague')
   await page.route('**/api/web/tasks/preview', route => {
-    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 5, values: { status: 'completed' } }] })
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 6, values: { status: 'completed' } }] })
     return route.fulfill({ status: 422, json: { error: 'validation', issues: [{ code: 'task_outcome', field: 'outcome' }] } })
   })
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
@@ -5598,6 +5608,11 @@ test('a type editor can change a CRM board type without publishing the list draf
     expect(route.request().method()).toBe('PATCH')
     writes.push(route.request().postDataJSON())
     if (writes.length === 1) return route.fulfill({ status: 422, json: { error: 'INVALID', issues: [{ code: 'task_outcome' }] } })
+    if (writes.length === 2) {
+      type.version++
+      type.values.name = 'Published concurrently'
+      return route.fulfill({ status: 409, json: { error: 'record_version_conflict', current: type } })
+    }
     Object.assign(type.values, route.request().postDataJSON().values)
     type.version++
     return route.fulfill({ json: type })
@@ -5628,10 +5643,14 @@ test('a type editor can change a CRM board type without publishing the list draf
   await expect(dialog.getByRole('alert')).toBeVisible()
   await expect(name).toHaveValue('Compose')
   await save.click()
+  const conflict = page.getByRole('dialog', { name: 'Name', exact: true })
+  await expect(conflict).toContainText('Published concurrently')
+  await expect(conflict).toContainText('Compose')
+  await conflict.getByRole('button', { name: 'Replace with mine' }).click()
   await expect(dialog.getByRole('listitem').first()).toContainText('Compose')
   await expect(dialog.getByRole('listitem').first()).toContainText('Sales')
   const patch = { version: 5, values: { name: 'Compose', personMode: 'booking' } }
-  expect(writes).toEqual([patch, patch])
+  expect(writes).toEqual([patch, patch, { ...patch, version: 6 }])
   await dialog.getByRole('tab', { name: 'List', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Choose color' })).toHaveAccessibleDescription('teal')
   await expect(page).toHaveURL('/crm/tasks/crm-Deal')
