@@ -130,21 +130,22 @@ export function useTranslationRevision() {
 // Local keys may occur in more than one layer. The last source wins for
 // both factory text and overrides, exactly as in the merged dictionary.
 class ComponentI18n extends I18n {
-  private readonly ids = new Map<string, string>()
+  private readonly ids: Map<string, string>
 
   constructor(locale: 'ru' | 'en', sources: string[]) {
-    super({ locale })
+    const ids = new Map<string, string>()
     const defaults: Messages = {}
     for (const source of sources) {
       const entries = files['../resources/i18n/' + locale + '/' + source + '.json']
       if (!entries) throw new Error('Missing component catalog ' + source)
       const shared = Object.keys(entries).every(key => Object.hasOwn(interfaceMessages[locale], key))
       for (const [key, value] of Object.entries(entries)) {
-        this.ids.set(key, shared ? key : source + '.' + key)
+        ids.set(key, shared ? key : source + '.' + key)
         defaults[key] = value
       }
     }
-    this.load(locale, compileCatalog(defaults))
+    super({ locale, messages: { [locale]: compileCatalog(defaults) } })
+    this.ids = ids
   }
 
   override _(message: MessageId | MessageDescriptor, values?: Values, options?: MessageOptions) {
