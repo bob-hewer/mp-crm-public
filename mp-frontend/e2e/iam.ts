@@ -41,6 +41,11 @@ export const test = base.extend<{ iam: BrowserIAM }>({
       const key = req.method() + ' ' + new URL(req.url()).pathname
       iam.requests.push(req)
       switch (key) {
+        case 'GET /api/web/iam/entry-messages':
+          expect(await req.headerValue('referer')).toBeNull()
+          expect(await req.headerValue('cookie')).toBeNull()
+          await route.fulfill({ json: { messageOverrides: { en: { 'auth.resetTitle': 'Choose a new password' } } } })
+          break
         case 'GET /api/web/profile/avatar':
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: { value: null } })

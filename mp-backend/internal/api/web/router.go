@@ -177,6 +177,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET, POST", rt.register
 	case "/iam/invitations/preview":
 		method, action = "POST", rt.previewInvitation
+	case "/iam/entry-messages":
+		method, action = "GET", rt.entryMessages
 	case "/iam/auth":
 		method, action = "GET", rt.auth
 	case "/iam/login/challenge":

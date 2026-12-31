@@ -89,7 +89,9 @@ for (const locked of ['email', 'login'] as const) test(`invitation binds the ${l
   await expect(fixed.getByText(registration[locked], { exact: true })).toBeVisible()
   await expect(fixed.locator('input,button,[tabindex]')).toHaveCount(0)
   await expect(fixed.locator('svg')).toHaveCount(1)
-  expect(iam.requests.every(req => new URL(req.url()).pathname === '/api/web/iam/invitations/preview')).toBe(true)
+  expect(iam.requests.map(req => new URL(req.url()).pathname).sort()).toEqual([
+    '/api/web/iam/entry-messages', '/api/web/iam/invitations/preview',
+  ])
   expect(submissions(iam.requests, 'invitations/preview').map(req => req.postDataJSON())).toEqual([{ invitationKey }])
   await submit(page, 'Register', locked)
   await expect(page).toHaveURL('/crm')

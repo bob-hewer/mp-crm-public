@@ -70,11 +70,11 @@ async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () 
 
 type ThemeOperation = 'explicit' | 'autosave' | 'refresh'
 
-export function useEntryPreferences(session?: Session, preview = false) {
+export function useEntryPreferences(session?: Session, preview = false, publicMessages?: ThemeSnapshot['messageOverrides']) {
   const { i18n } = useLingui()
   const key = preview ? browserKey + '.preview' : browserKey
   const [local, setLocal] = useState(() => load(key))
-  const [confirmed, setConfirmed] = useState<ThemeSnapshot>()
+  const [loaded, setLoaded] = useState<{ subjectId: string; csrfToken: string; snapshot: ThemeSnapshot }>()
   const [issue, setIssue] = useState<{ edit: ThemeEdit; error: unknown }>()
   const [saving, setSaving] = useState(false)
   const [shellPreview, setPreview] = useState<Preview>()
@@ -85,6 +85,8 @@ export function useEntryPreferences(session?: Session, preview = false) {
   const signingIn = useRef(false)
   const updateAccount = useRef<(edit: ThemeEdit, operation?: ThemeOperation) => Promise<ThemeSnapshot | undefined>>(undefined)
   const { subjectId, csrfToken } = session ?? {}
+  // A session can change before effects discard the previous account's catalog.
+  const confirmed = loaded && loaded.subjectId === subjectId && loaded.csrfToken === csrfToken ? loaded.snapshot : undefined
   async function save(patch: ThemePatch, base?: ThemeSnapshot) {
     const result = await updateAccount.current?.({ layer: 'personal', base, patch }, 'autosave')
     if (!result) throw new ThemeRequestError(401)
@@ -119,13 +121,15 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }, [media])
   useLayoutEffect(() => {
     if (i18n.locale !== locale) i18n.activate(locale)
-    if (!preview) applyTranslations(i18n, subjectId ? snapshot?.messageOverrides : undefined)
-    if (!preview) document.documentElement.lang = locale
-  }, [locale, i18n, preview, subjectId, snapshot?.messageOverrides])
+    if (preview) return
+    applyTranslations(i18n, subjectId ? snapshot?.messageOverrides : publicMessages)
+    document.documentElement.lang = locale
+    document.title = i18n._('app.name')
+  }, [locale, i18n, preview, subjectId, snapshot?.messageOverrides, publicMessages])
 
   useEffect(() => {
     autosave.discard()
-    setConfirmed(undefined)
+    setLoaded(undefined)
     setIssue(undefined)
     setSaving(false)
     setPreview(undefined)
@@ -151,10 +155,10 @@ export function useEntryPreferences(session?: Session, preview = false) {
           ? previous : error ? { edit, error } : undefined)
       }
       const request = queued.then(async () => {
-        if (cancelled || !csrfToken) return
+        if (cancelled || !subjectId || !csrfToken) return
         const value = await accountChoices(csrfToken, edit, () => cancelled)
         if (cancelled || !value) return
-        setConfirmed(value)
+        setLoaded({ subjectId, csrfToken, snapshot: value })
         feedback()
         return value
       }).catch((error: unknown) => {
