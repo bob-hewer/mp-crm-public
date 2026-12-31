@@ -75,7 +75,7 @@ function Failure({ dark, error, reload, deleting, autosave, retry, persistent }:
   function dependency(issue: RecordRequestError['issues'][number]) {
     const { location, kind } = issue.params ?? {}
     if (issue.code !== 'archive_dependency' || typeof location !== 'string' ||
-      typeof kind !== 'string' || !['filter', 'sort', 'layout', 'total', 'relation'].includes(kind)) return
+      typeof kind !== 'string' || !['filter', 'sort', 'layout', 'total', 'relation', 'formula', 'workflow', 'rule'].includes(kind)) return
     return [issue.object, issue.field, b('dependency.' + kind), location].filter(Boolean).join(' · ')
   }
   const special = (issue: RecordRequestError['issues'][number]) =>

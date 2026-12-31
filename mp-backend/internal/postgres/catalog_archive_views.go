@@ -118,6 +118,9 @@ func verifyArchiveViews(ctx context.Context, tx pgx.Tx, previous, current *metad
 	if err != nil {
 		return err
 	}
+	if err := checkWorkflowDependencies(ctx, tx, uses); err != nil {
+		issues = append(issues, err)
+	}
 	if len(issues) > 0 {
 		return errors.Join(issues...)
 	}

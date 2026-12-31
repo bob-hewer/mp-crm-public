@@ -2,6 +2,7 @@ package expressions
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -56,12 +57,33 @@ type FieldRules struct {
 
 type RulePlan map[string][]FieldRules
 
+type invalidRulePath struct {
+	object, path string
+	err          error
+}
+
+func (e *invalidRulePath) Error() string { return e.err.Error() }
+func (e *invalidRulePath) Unwrap() error { return e.err }
+
+func ruleDependency(c *metadata.Catalog, err error, location string) error {
+	var input *invalidRulePath
+	if errors.As(err, &input) {
+		if dependency := c.InactiveReference(input.object, input.path, "rule", location); dependency != nil {
+			return dependency
+		}
+	}
+	return err
+}
+
 // CompileRules binds all conditions before schema publication. The resulting
 // immutable plan is also used for both record writes and private previews.
 func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 	plan := RulePlan{}
 	for _, object := range slices.Sorted(c.RecordObjects()) {
 		if _, err := DeletePredicate(c, object); err != nil {
+			if dep := ruleDependency(c, err, object+" · preventDeleteWhen"); dep != err {
+				return nil, dep
+			}
 			issue := metadata.InvalidSetting("invalid_condition", nil, err)
 			return nil, metadata.AtObjectSource(object, metadata.AtSourcePath("/settings/preventDeleteWhen", issue))
 		}
@@ -88,6 +110,12 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 					continue
 				}
 				if err := rule.compileSetting(c, object, f, setting, raw); err != nil {
+					if _, ok := metadata.ObjectChangeIssue(err); ok {
+						return nil, err
+					}
+					if dep := ruleDependency(c, err, object+" · "+field+" · "+setting); dep != err {
+						return nil, dep
+					}
 					issue := metadata.InvalidSetting("invalid_condition", nil, err)
 					return nil, metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer("fields", field, "settings", setting), issue))
 				}
@@ -132,13 +160,13 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 		}
 		var err error
 		if r.Visible, err = BindPredicate(c, object, "", v.Visible); err != nil {
-			return err
+			return ruleDependency(c, err, object+" · "+r.Field+" · visible")
 		}
 		if r.Required, err = BindPredicate(c, object, "", v.Required); err != nil {
-			return err
+			return ruleDependency(c, err, object+" · "+r.Field+" · required")
 		}
 		if r.Editable, err = bindPredicate(c, object, "", v.Editable, false, true); err != nil {
-			return err
+			return ruleDependency(c, err, object+" · "+r.Field+" · editable")
 		}
 		if len(v.Validation.InvalidWhen) == 0 {
 			return nil
@@ -263,13 +291,16 @@ func bindTree(c *metadata.Catalog, object, source string, tree *Node, editabilit
 			bound, err = ResolveCollection(c, obj, path)
 		}
 		if err != nil {
-			return "", err
+			return "", &invalidRulePath{obj, path, err}
 		}
 		p.Inputs[key] = bound
 		return bound.Kind, nil
 	}
 	var bind func(*Node) error
 	bind = func(n *Node) error {
+		if n.Field != "" && n.Field != metadata.PersistedOperand && c.InactiveReference(object, n.Field, "rule", "") != nil {
+			return &invalidRulePath{object, n.Field, records.ErrInvalid}
+		}
 		if n.Op == "exists" {
 			if _, err := LinkAttribute(c, object, n.Field); err != nil || !slices.Contains(c.RelationTargets(object, n.Field), object) {
 				return records.ErrInvalid

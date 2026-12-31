@@ -256,8 +256,12 @@ func (c *Catalog) compileExpressions() error {
 		if err == nil {
 			costs := map[string]int{}
 			units := map[string]string{}
+			var blocked error
 			result.Program, err = formula.CompileWithNumber(text, func(name string) (string, error) {
 				attr, err := c.calculationPath(object, name, bind)
+				if err != nil && blocked == nil {
+					blocked = c.InactiveReference(object, name, "formula", object+" · "+key)
+				}
 				if err == nil && result.SettingKind == LookupCalculation && attr.Index != nil {
 					return "", formula.ErrInvalid
 				}
@@ -278,6 +282,9 @@ func (c *Catalog) compileExpressions() error {
 				}
 				return attr.Kind, err
 			}, result.Numerator)
+			if blocked != nil {
+				return "", blocked
+			}
 			if err == nil {
 				usesClock = usesClock || result.Program.UsesClock()
 				currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
