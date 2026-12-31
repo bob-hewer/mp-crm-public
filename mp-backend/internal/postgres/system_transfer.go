@@ -126,6 +126,13 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 					}
 				}
 			}
+			var busy bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM mpcrm_jobs.jobs WHERE state='running' AND group_id<>'storage' AND subject_id<>'')").Scan(&busy); err != nil {
+				return err
+			}
+			if busy {
+				return systemError("busy")
+			}
 			local, err := readSystem(ctx, tx, active, prior)
 			if err != nil {
 				return err
@@ -164,7 +171,11 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 				return err
 			}
 			review.Losses = &transfer.Losses{Objects: []string{}, Fields: []string{}, Records: map[string][]string{}}
-			systemDifferences(active, next, local, data, &transfer.NativeReview{Losses: review.Losses})
+			if local.initialInstallation() {
+				review.Differences = nil
+			} else {
+				systemDifferences(active, next, local, data, &transfer.NativeReview{Losses: review.Losses})
+			}
 			if in.Digest != "" && in.Digest != review.Digest {
 				return records.ErrConflict
 			}

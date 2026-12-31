@@ -364,16 +364,46 @@ func TestSystemTransferAccess(t *testing.T) {
 	}
 	verify(public)
 	verify(guest)
+	const flow = "/api/web/admin/workflows/reviewContract"
+	definition := obj{"object": object, "label": "Review", "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}
+	web.call("PUT", flow, obj{"revision": 0, "definition": definition}, 200, nil)
+	var published struct{ Revision, Published int64 }
+	web.call("POST", flow+"/publish", obj{"revision": 1, "active": true}, 200, &published)
+	web.call("GET", flow, nil, 200, &published)
+	definition["label"] = "Draft"
+	web.call("PUT", flow, obj{"revision": published.Revision, "definition": definition}, 200, nil)
+	for _, host := range []recordTestServer{source, target} {
+		if _, err := host.pool.Exec(host.ctx, `INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key,payload,state,token,lease_until,queue_id)
+	SELECT group_id,'replay_cleanup','','active','{}','running','maintenance',clock_timestamp()+interval '10 minutes',id FROM mpcrm_jobs.queues WHERE group_id='bulk' LIMIT 1`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	password := rand.Text()
 	var pack json.RawMessage
 	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
 	body := obj{"package": pack, "password": password}
 	var review transfer.NativeReview
 	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Differences) != 0 || review.Losses == nil || len(review.Losses.Objects)+len(review.Losses.Fields)+len(review.Losses.Records) != 0 {
+		t.Fatalf("unexpected destructive confirmation on clean setup: %+v and %d differences", review.Losses, len(review.Differences))
+	}
 	body["digest"] = review.Digest
 	target.web.call("POST", systemRoute+"apply", body, 200, nil)
 	if err := target.store.LoadAccepted(target.ctx); err != nil {
 		t.Fatal(err)
+	}
+	var active bool
+	if err := target.pool.QueryRow(target.ctx, `SELECT EXISTS (SELECT FROM mpcrm_jobs.jobs WHERE token='maintenance')`).Scan(&active); err != nil || !active {
+		t.Fatal("host maintenance lost", err)
+	}
+	admin := loginAfterTransfer(t, target.web, source.credentials)
+	var draft struct {
+		Published  int64
+		Definition struct{ Label string }
+	}
+	admin.call("GET", flow, nil, 200, &draft)
+	if draft.Published == 0 || draft.Published != published.Published || draft.Definition.Label != "Draft" {
+		t.Fatal("lost workflow version", draft)
 	}
 	member := loginAfterTransfer(t, target.web, memberLogin)
 	public.addr = target.web.addr

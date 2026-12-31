@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,9 +68,9 @@ func systemSelect(name string) string {
 		where = " WHERE bound_to IS NOT NULL"
 	case jobNamespace + ".jobs":
 		projection += " - 'queue_id'"
-		where = " WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage'"
+		where = " WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>''"
 	case jobNamespace + ".results":
-		where = " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage')"
+		where = " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>'')"
 	case jobNamespace + ".schedules":
 		where = " WHERE subject_id<>''"
 	}
@@ -83,11 +84,14 @@ func readSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, model schem
 		return data, systemError("incompatible")
 	}
 	var busy bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+pendingRoleACL+") OR EXISTS(SELECT FROM mpcrm_jobs.jobs WHERE state='running' AND group_id<>'storage')").Scan(&busy); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+pendingRoleACL+")").Scan(&busy); err != nil {
 		return data, err
 	}
 	if busy {
 		return data, systemError("busy")
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL TIME ZONE 'UTC'"); err != nil {
+		return data, err
 	}
 	data.Factory = l.Factory.Fingerprint()
 	data.Custom = l.Custom
@@ -106,7 +110,11 @@ func readSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, model schem
 				return systemError("size")
 			}
 			var row systemRow
-			if err := json.Unmarshal(raw, &row); err != nil {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, raw); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(compact.Bytes(), &row); err != nil {
 				return err
 			}
 			list = append(list, row)
@@ -194,7 +202,7 @@ func (s systemSnapshot) validate(model schema.Model) error {
 		}
 	}
 	for _, row := range s.Tables[jobNamespace+".jobs"] {
-		if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" {
+		if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" || row.text("subject_id") == "" {
 			return systemError("dependency")
 		}
 		delete(row, "queue_id")
@@ -206,7 +214,7 @@ func clearSystem(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `UPDATE `+recordUploads+` SET bound_to=NULL WHERE bound_to IS NOT NULL;
  DELETE FROM `+invitations+`; DELETE FROM `+recordReplays+`; DELETE FROM `+recordSelections+`;
  DELETE FROM `+draftReservations+`; DELETE FROM `+pushSubscriptions+`; DELETE FROM `+searchDocuments+`;
- DELETE FROM mpcrm_jobs.import_pages WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE group_id<>'storage')`); err != nil {
+ DELETE FROM mpcrm_jobs.import_pages WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE group_id<>'storage' AND subject_id<>'')`); err != nil {
 		return err
 	}
 	for _, name := range slices.Backward(systemPrivateTables) {
@@ -215,9 +223,9 @@ func clearSystem(ctx context.Context, tx pgx.Tx) error {
 		case recordUploads:
 			continue
 		case jobNamespace + ".jobs":
-			query += " WHERE group_id<>'storage'"
+			query += " WHERE group_id<>'storage' AND subject_id<>''"
 		case jobNamespace + ".results":
-			query += " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE group_id<>'storage')"
+			query += " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE group_id<>'storage' AND subject_id<>'')"
 		case jobNamespace + ".schedules":
 			query += " WHERE subject_id<>''"
 		}
@@ -286,4 +294,34 @@ func validateSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 		return err
 	}
 	return storeCatalogSources(ctx, tx, c)
+}
+
+// A freshly registered destination has two protected seed records and the
+// bootstrap administrator. The latter is replaced at first deployment.
+func (s systemSnapshot) initialInstallation() bool {
+	for _, row := range s.Tables[preferenceStore] {
+		if row.text("user_id") != "" || string(row["settings"]) != "{}" {
+			return false
+		}
+	}
+	for _, row := range s.Tables[tagStore] {
+		if string(row["items"]) != "[]" {
+			return false
+		}
+	}
+
+	if len(s.Tables[systemIdentityTable]) != 3 || len(s.Tables[administrators]) != 1 || len(s.Tables[accountCredentials]) != 1 || len(s.Tables[systemObject("User")]) != 2 || len(s.Tables[systemObject("Role")]) != 1 {
+		return false
+	}
+	for _, table := range []string{recordKeys, layouts, savedViews, viewPreferences, webhookSubscriptions, outgoingRules, workflowDrafts, recordUploads, jobNamespace + ".schedules"} {
+		if len(s.Tables[table]) != 0 {
+			return false
+		}
+	}
+	for path := range s.Custom {
+		if !strings.HasPrefix(path, "acl/") {
+			return false
+		}
+	}
+	return true
 }
