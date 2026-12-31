@@ -360,6 +360,10 @@ go tool pprof -top -alloc_space "$profiles/records.test" "$profiles/memory.pprof
 
 This exercises decoding one changed integer on a 100-field object. The heap profile includes setup. `alloc_space` estimates cumulative allocations, while `inuse_space` estimates memory still live at collection. Use the container benchmark below for the full HTTP and database path. The Go daemon exposes no profiling HTTP listener.
 
+### Concurrent edits and lost responses
+
+P0 checks in `TestRecordConflictAcrossSessions`, `TestBrowserPatchReceiptAfterRevocation` and `TestBookingAssigneeReplacement` use disposable PostgreSQL and Redis. Exercise authorized version conflicts in two sessions, replay after access loss and a single reservation change. Check the action receipt in `TestRecordGraphThroughBrowserAndPublicAPI`. For the browser side, run `record-live.spec.ts`, `workspace-card-leave.spec.ts`, `workspace-views.spec.ts` and the related table scenarios in `workspace.spec.ts`. Verify retained drafts on cancel, compound values, a stale response before the socket update and both orders of revocation and minimal confirmation. In `Actions.test.tsx` and `records.test.ts`, check exact bodies and keys after response loss, explicit refusal and a second change during review.
+
 ## Concurrent browser table benchmark
 
 Use the [local workload](../scripts/dev/benchmark_tables.py) to compare a compiled server with the same database, user permissions and page size across revisions. It uses the [preview installation check](../scripts/ci/test-go-production.sh) with an explicit `--benchmark` option. With no option the script follows the normal installation, maintenance and restart checks. Hosted CI runs [tests of the measurement code](../scripts/dev/test_benchmark_tables.py). Machine capacity and load timings have no pass threshold in CI.

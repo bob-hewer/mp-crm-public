@@ -564,3 +564,37 @@ it('replays the final rebooking without another confirmation when its receipt is
   expect(first.headers['Idempotency-Key']).not.toBe(final.headers['Idempotency-Key'])
   expect(replay).toEqual({ ...final, headers: { ...final.headers, Prefer: 'return=minimal' } })
 })
+
+it('rebases a compound field once after an independent edit and keeps the accepted version', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Colleague', amount: '10', currency: 'RUB' } }
+  const values = { amount: '20', currency: 'RUB' }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict', current }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...current, version: 5, values: { ...current.values, ...values } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn()
+  const patch = createRecordPatcher(record)
+  await expect(patch(values, { base: { amount: '10', currency: 'RUB' }, choose })).resolves.toMatchObject({
+    version: 5, values: { ...values, name: 'Colleague' },
+  })
+  expect(fetch.mock.calls.map(call => JSON.parse(call[1].body))).toEqual([{ version: 3, values }, { version: 4, values }])
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('asks again only for changed conflicts and accepts an identical final value without writing', async () => {
+  const patch = createRecordPatcher(record)
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const publish = (version: number, amount: string) =>
+    patch.observe({ id: record.id, version, values: { amount, currency: 'USD', name: String(version) } })
+  publish(4, '10')
+  const choose = vi.fn().mockImplementationOnce(() => { publish(5, '12'); return 'local' })
+    .mockImplementationOnce(() => { publish(6, '20'); return 'local' })
+  const local = { amount: '20', currency: 'USD' }
+  const base = { amount: '10', currency: 'RUB' }
+  await expect(patch(local, { base, choose })).resolves.toMatchObject({ version: 6, values: local })
+  expect(choose.mock.calls.map(([choice]) => choice)).toEqual([
+    { local, remote: { amount: '10', currency: 'USD' } },
+    { local, remote: { amount: '12', currency: 'USD' } },
+  ])
+  expect(fetch).not.toHaveBeenCalled()
+})

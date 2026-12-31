@@ -4,6 +4,14 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Changed
+
+- Record cards and table cells merge independent edits and let the later editor choose between two conflicting values.
+
+### Fixed
+
+- A lost response to an automation launch or a booking replacement can be confirmed without repeating the action. The workspace confirms a saved edit even after losing access to the record.
+
 ## 0.1.0-alpha.7
 
 ### Upgrade requirements

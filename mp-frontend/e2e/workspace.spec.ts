@@ -4568,7 +4568,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-for (const concurrent of [false, true, 'minimal'] as const) test(concurrent === 'minimal'
+for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(concurrent === 'conflict'
+  ? 'a related table reconciles a conflicting response before its socket update'
+  : concurrent === 'minimal'
   ? 'a minimal receipt closes a related table cell after a lost response'
   : concurrent ? 'a related table highlights a concurrent change in the same live update as its own save'
   : 'a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
@@ -4597,7 +4599,13 @@ for (const concurrent of [false, true, 'minimal'] as const) test(concurrent === 
   await page.route('**/api/web/records/Person/' + person + '*', async route => {
     if (route.request().method() === 'PATCH') {
       patches++
-      expect(route.request().postDataJSON()).toEqual({ version: 7, values: { hours: patches === 1 ? 3 : 4 } })
+      expect(route.request().postDataJSON()).toEqual({ version: concurrent === 'conflict' && patches === 3 ? 8 : 7,
+        values: { hours: patches === 1 ? 3 : 4 } })
+      if (concurrent === 'conflict' && patches === 2) {
+        row.values.hours = 12
+        row.version++
+        return route.fulfill({ status: 409, json: { error: 'record_version_conflict', current: row } })
+      }
       if (patches === 1) return route.fulfill({ status: 400, json: { error: 'invalid_record',
         issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
       if (concurrent === 'minimal') {
@@ -4659,6 +4667,16 @@ for (const concurrent of [false, true, 'minimal'] as const) test(concurrent === 
   expect(await page.getByRole('alert').count()).toBe(1)
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
+  if (concurrent === 'conflict') {
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('12')
+    await dialog.getByRole('button', { name: 'Replace with mine' }).click()
+    acknowledge()
+    await expect(input).toHaveCount(0)
+    await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+    expect(patches).toBe(3)
+    return
+  }
   if (concurrent === 'minimal') {
     await expect(page.getByText(/Changes saved/)).toBeVisible()
     await expect(input).toHaveCount(0)

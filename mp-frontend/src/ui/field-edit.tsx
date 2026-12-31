@@ -1,3 +1,5 @@
+import { EditCancelled, type ChooseEdit } from '../compare-edit'
+import { useEditConflict } from './EditConflict'
 import { hashKey } from '@tanstack/react-query'
 import { Field } from '@base-ui/react/field'
 import {
@@ -12,6 +14,8 @@ import { createRecordPatcher, RecordEditCancelled, type ResolveRebooking, record
 export type RecordPending = false | 'field' | 'command'
 
 type RecordEditor = {
+  choose: ChooseEdit
+  display?: (field: string, values: RecordValues) => string | undefined
   address: Pick<FieldAddress, 'object' | 'id' | 'fieldLabel'>
   save: ReturnType<typeof createRecordPatcher>
   snapshot?: RecordRow & { object: string }
@@ -42,6 +46,8 @@ export function DraftFields({ children }: { children: ReactNode }) {
 }
 
 type FieldProps = Pick<RecordEditor, 'error' | 'conflict' | 'problem' | 'onFieldEdit' | 'onFieldIssue'> & {
+  dark?: boolean
+  display?: RecordEditor['display']
   fieldLabel?: FieldAddress['fieldLabel']
   object: string
   csrfToken: string
@@ -60,6 +66,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict' | 'problem' | 'onField
 // turn a second edit into a concurrent write against the old version.
 export function RecordFields(props: FieldProps) {
   const { object, csrfToken, error, conflict, children, onSaved } = props
+  const { choose, dialog } = useEditConflict(!!props.dark, useFieldPresentation().locale ?? 'ru')
   const { id, version } = props.snapshot ?? props
   const snapshot = useMemo(() => props.snapshot && { ...props.snapshot, object }, [props.snapshot, object])
   const [previews, setPreviews] = useState<RelationPreview[]>([])
@@ -121,12 +128,13 @@ export function RecordFields(props: FieldProps) {
     display = { ...display, relatedValues: previewRelatedValues(display.relatedValues, previews) }
   }
   return (
-    <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
+    <RecordContext.Provider key={session.key} value={{ choose, display: props.display, save: session.save, snapshot, error, conflict, preview,
       address: { object, id, fieldLabel: props.fieldLabel },
       diagnostics, track, failure, problem: props.problem, onFieldIssue: props.onFieldIssue, onFieldEdit: props.onFieldEdit,
       previewValues: props.previewValues, paused: props.paused || props.access === 'checking',
       checkingAccess: !props.paused && props.access === 'checking' }}>
       {typeof children === 'function' ? display && children(display) : children}
+      {dialog}
     </RecordContext.Provider>
   )
 }
@@ -198,7 +206,7 @@ export function useFieldDraft<T>(
   writer?: FieldWriter<T>,
   readSaved?: (row: RecordProjection) => T,
   prepare?: (draft: T) => PreparedDraft<T>,
-  options?: { field?: string; local?: { row: RecordProjection; onChange: (value: T) => void } },
+  options?: { field?: string; display?: (value: T) => string | undefined; local?: { row: RecordProjection; onChange: (value: T) => void } },
 ): [T, Dispatch<SetStateAction<T>>] {
   const session = useFieldSession()
   const { admin } = useFieldPresentation()
@@ -322,14 +330,15 @@ export function useFieldDraft<T>(
             setDraft(baseline.current)
             return
           }
-          // A remote change of this same field must not silently win or
-          // be overwritten by sending our draft with its newer version.
-          if (snapshot && hashKey([writer(editOrigin.current)]) !== confirmed) {
-            throw new RecordRequestError(409)
-          }
-          // Another field may still be saving. Recheck our own baseline
-          // when this command reaches the front of the queue.
-          operation = record.save(values, readSaved && (row => hashKey([writer(readSaved(row))]) === confirmed))
+          // Decode and encode the entire field so that display-only attributes
+          // and harmless formatting differences cannot trigger a conflict.
+          const field = options?.field
+          operation = record.save(values, readSaved && {
+            base: writer(editOrigin.current), read: row => writer(readSaved(row)),
+            field, label: field && record.address.fieldLabel?.(field), choose: record.choose,
+            display: (values, row) => options?.display?.(row ? readSaved(row) : draft) ??
+              (field ? record.display?.(field, values) : undefined),
+          })
         } else {
           // Diff from what the user actually edited. Other users may have
           // added members while the picker was open.
@@ -470,6 +479,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       record.failure(reason)
       if (reason instanceof RecordEditCancelled) return pending.cancel()
       change.current ??= pending
+      if (reason instanceof EditCancelled) return
       if (reason instanceof RecordRequestError && reason.status === 400 &&
         rejection(reason.issues, pending, record).issue) {
         correcting.current = true

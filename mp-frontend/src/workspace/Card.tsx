@@ -1,3 +1,4 @@
+import { useFieldDisplay } from './field-display'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconTrash } from '@tabler/icons-react'
 import { useIsPresent } from 'motion/react'
@@ -222,6 +223,7 @@ function CardSession(props: Props & {
   const [owner, selectOwner] = useState<RelationRecord | null>(null)
   const taskContext = props.taskOwner && owner?.object === props.taskOwner ? { object: props.taskOwner, id: owner.id } : undefined
   const input = useInputLabels(locale)
+  const display = useFieldDisplay(locale)
   const picker = props.calendarPicker
   const [edits, setEdits] = useState<RecordValues>(picker?.initial?.edits ?? {})
   const [previews, setPreviews] = useState<Record<string, RelationPreview>>(picker?.initial?.previews ?? {})
@@ -629,8 +631,9 @@ function CardSession(props: Props & {
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   const body = <>
     <FieldSet usage="card" locale={locale}>
-      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave} onReceipt={receivedWithoutProjection}
+      {!draft && record ? <RecordFields dark={dark} object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave} onReceipt={receivedWithoutProjection}
         resolveRebooking={object === 'Task' ? rebooking.resolveRebooking : undefined} previewValues={calculations.previewValues}
+        display={(name, values) => schema.fields[name] && display(schema.fields[name], values, name)}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
           const field = schema.fields[name]

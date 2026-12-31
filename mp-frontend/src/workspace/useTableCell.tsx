@@ -1,5 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
 import { PatchConfirmed } from './card-navigation'
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordRow, type RecordValues } from '../records'
@@ -18,7 +20,7 @@ import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { fieldVisible, label, type FieldInfo } from './schema'
 
 type Target = {
-  id: string; version: number; column: string; attribute: string; original: string
+  id: string; version: number; column: string; attribute: string; original: string; base: RecordValues
 }
 
 const inputModes = new Map<string, InputControlProps['inputMode']>([
@@ -49,7 +51,8 @@ function editable(field: FieldInfo, row: RecordRow, column: string) {
 export function useTableCell(screen: Screen & { display: ReturnType<typeof useFieldDisplay> }) {
   const { schema, dark, csrfToken } = screen
   const confirmPatch = useContext(PatchConfirmed)
-  const { t, problem } = useLabels(dark)
+  const { t, problem, i18n } = useLabels(dark)
+  const { choose, dialog } = useEditConflict(dark, i18n.locale)
   const { feedback, t: fieldText } = useInputLabels()
   const [target, select] = useState<Target>()
   const { defaultCountry: country } = usePhoneRegions(target && schema.fields[target.column])
@@ -93,10 +96,16 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
 
   const save = useMutation({
     ...quiet,
-    mutationFn: ({ id, version, changes }: Target & { changes: RecordValues }) =>
-      createRecordPatcher({ object: schema.object, id, version, csrfToken }, undefined, undefined, confirmPatch)(changes),
+    mutationFn: ({ id, version, changes, base, column, row }: Target & { changes: RecordValues; row: RecordRow }) => {
+      const patch = createRecordPatcher({ object: schema.object, id, version, csrfToken }, undefined, undefined, confirmPatch)
+      patch.observe(row)
+      const field = schema.fields[column]
+      return patch(changes, { base, field: column, label: label(column, field), choose,
+        display: values => screen.display(field, values, column) })
+    },
     onSuccess: close,
     onError(error, { column, id, attribute }) {
+      if (error instanceof EditCancelled) return
       const field = error instanceof RecordRequestError && error.status === 400 && fieldFeedback(error.issues, {
         object: schema.object, id, field: column, attributes: [attribute],
       }, feedback).issue
@@ -114,7 +123,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
       const original = screen.display(field, row.values, column)
       report(undefined)
       value.current = original
-      select({ id: row.id, version: row.version, column, attribute, original })
+      select({ id: row.id, version: row.version, column, attribute, original, base: { [attribute]: row.values[attribute] } })
     }
   }
 
@@ -127,14 +136,13 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
     function commit() {
       if (!target || writing.current || recordNeedsReload(save.error)) return
       if (value.current === target.original) return close()
-      if (row.version !== target.version) return report(t('conflict'))
       const input = inputValue(type, value.current, target.original, country)
       const result = checkInput({ type, settings: { ...field.settings, required } }, input)
       if (result.status === 'invalid' || result.status === 'incomplete') return invalidate(describeIssue(result, feedback))
       const next = result.status === 'ok' ? result.value : input
       if (next === row.values[target.attribute]) return close()
       writing.current = true
-      save.mutate({ ...target, changes: { [target.attribute]: next } })
+      save.mutate({ ...target, row, changes: { [target.attribute]: next } })
     }
     return <div ref={anchor} data-field-type={type} className="h-lh">
       <InputControl autoFocus label={label(column, field)} appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }}
@@ -161,5 +169,5 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
 
   const error = failure && <Alert dark={dark} tone="error" title={failure}
     dismiss={{ label: fieldText('cancelCell'), onClick: close }} />
-  return { activate, render, error }
+  return { activate, render, error: dialog ?? error }
 }

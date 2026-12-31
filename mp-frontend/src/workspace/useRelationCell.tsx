@@ -1,5 +1,8 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { IconCheck, IconPencil, IconX } from '@tabler/icons-react'
+import { useFieldDisplay } from './field-display'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
 import { PatchConfirmed } from './card-navigation'
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRecordPatcher, getRecord, getRecordFields, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
@@ -41,7 +44,9 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   members: readonly RelationValue[]
   editable: boolean
 }) {
-  const { t, feedback } = useInputLabels()
+  const { t, feedback, locale } = useInputLabels()
+  const display = useFieldDisplay()
+  const { choose, dialog } = useEditConflict(dark, locale)
   const { problem, action, primary } = useLabels(dark)
   const client = useQueryClient()
   const subject = useSubject()
@@ -90,11 +95,15 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   const rights = useCapabilities(schema && { schema, dark, csrfToken }, capabilities.ids, false, capabilities.versions)
   const save = useMutation({
     ...quiet,
-    mutationFn: async ({ row, changes }: Draft) => {
+    mutationFn: async ({ row, field, changes }: Draft) => {
       if (!changes) return
       const patch = createRecordPatcher({ object: row.object, id: row.id, version: row.version, csrfToken },
         undefined, undefined, confirmPatch)
-      return patch(changes)
+      const observed = rows.get(row.id)
+      if (observed) patch.observe(observed)
+      const base = Object.fromEntries(Object.keys(changes).map(key => [key, row.values[key]]))
+      return patch(changes, { base, field, choose, label: schema && label(field, schema.fields[field]),
+        display: values => schema && display(schema.fields[field], values, field) })
     },
     onSuccess(saved, { row }) {
       if (!saved) {
@@ -121,7 +130,8 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
     const state = row.ruleStates?.[column]
     return field && editableColumn(field) && state?.editable !== false && state?.visible !== false &&
       field.attributes.length > 0 && field.attributes.every(attr => Object.hasOwn(row.values, field.multiple ? column : attr.key)) &&
-      !rights.isError && rights.data?.some(item => item.id === row.id && item.version === row.version && item.actions.includes('update'))
+      !rights.isError && rights.data?.some(item => item.id === row.id && item.version === (draft?.row.id === row.id ? draft.row.version : row.version) &&
+        item.actions.includes('update'))
   }
   function cancel() {
     if (save.isPending) return
@@ -131,7 +141,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
     close()
   }
   const current = draft && rows.get(draft.row.id)
-  const stale = draft && !save.isPending && (!current || !canWrite(current, draft.field) || current.version !== draft.row.version || recordNeedsReload(save.error))
+  const stale = draft && !save.isPending && (!current || !canWrite(current, draft.field) || recordNeedsReload(save.error))
   const draftField = draft && schema?.fields[draft.field]
   const rejection = draft && draftField && save.error instanceof RecordRequestError && save.error.status === 400
     ? fieldFeedback(save.error.issues, {
@@ -182,7 +192,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   }
   const cancelButton = draft && <ButtonControl appearance={action} iconOnly label={t('cancelCell')} leading={<IconX />}
     disabled={save.isPending} onClick={cancel} />
-  const error = draft && (stale || save.isError && !rejection) &&
+  const error = draft && (stale || save.isError && !(save.error instanceof EditCancelled) && !rejection) &&
     <Alert dark={dark} tone="error" title={save.isError ? problem(save.error) : t('saveConflict')} />
-  return { records, failed: queries.filter(result => result.isError), cell, cancelButton, error, active: !!draft, column: draft?.field }
+  return { records, failed: queries.filter(result => result.isError), cell, cancelButton, error: dialog ?? error, active: !!draft, column: draft?.field }
 }
