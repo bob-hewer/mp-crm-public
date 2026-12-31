@@ -462,6 +462,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	}
 	var scanColumns []scanColumn
 	var failureChecks, failureFields []string
+	failureCodes := map[string]string{}
 	guards := map[string]func(metadata.RowScopes) bool{}
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
@@ -507,6 +508,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				if value.failure != "" {
 					failureChecks = append(failureChecks, "COALESCE("+value.failure+",false)")
 					failureFields = append(failureFields, a.Field)
+					failureCodes[a.Field] = value.failureCode
 				}
 				computed = "(" + value.sql + ")"
 			}
@@ -691,7 +693,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					continue
 				}
 				if r.failed[field] {
-					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "calculation_failed", Severity: "warning"})
+					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: failureCodes[field], Severity: "warning"})
 					continue
 				}
 				// A virtual calculation may be out of range on a historical

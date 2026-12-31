@@ -208,6 +208,11 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		if !duration.number.Equal(duration.number.Truncate(0)) {
 			return result, nil
 		}
+		// No pair of CRM dates spans this many seconds. Reject oversized
+		// offsets before conversion to int64 or negation (including MinInt64).
+		if duration.number.Abs().GreaterThan(decimal.NewFromInt(formula.MaxDateOffset)) {
+			return result, nil
+		}
 		seconds := duration.number.IntPart()
 		if f.Name == "DATE_SUBTRACT" {
 			seconds = -seconds
@@ -216,15 +221,17 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		if err != nil {
 			return Value{}, err
 		}
+		if kinds[0] == "date" && seconds%86400 != 0 {
+			return result, nil
+		}
+		value = time.Unix(value.Unix()+seconds, int64(value.Nanosecond())).UTC()
+		if value.Year() < 1 || value.Year() > 9999 {
+			return result, nil
+		}
 		if kinds[0] == "date" {
-			if seconds%86400 != 0 {
-				return result, nil
-			}
-			value = value.AddDate(0, 0, int(seconds/86400))
 			result.Data = value.Format(time.DateOnly)
 		} else {
-			value = value.Add(time.Duration(seconds) * time.Second)
-			result.Data = value.UTC().Format(time.RFC3339Nano)
+			result.Data = value.Format(time.RFC3339Nano)
 		}
 		return result, nil
 	case "JOIN", "FIRST", "LAST":
@@ -325,11 +332,10 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(formula.MaxExponent)) || !b.number.Equal(b.number.Truncate(0)) {
 				return result, nil
 			}
-			power := decimal.NewFromInt(1)
-			for i := int64(0); i < b.number.IntPart(); i++ {
-				power = power.Mul(a.number)
+			result.Data, err = checkedProduct(decimal.NewFromInt(1), a.number, b.number.IntPart())
+			if err != nil {
+				return Value{}, err
 			}
-			result.Data = power
 		}
 		return result, nil
 	case "CONCAT":
@@ -640,4 +646,42 @@ func (r ScalarReduction) Result() (any, error) {
 		return nil, err
 	}
 	return n.number.String(), nil
+}
+
+// checkedProduct computes product * base^exponent. Match decimal_product's
+// squaring order so both evaluators enforce the same intermediate limit.
+func checkedProduct(product, base decimal.Decimal, exponent int64) (decimal.Decimal, error) {
+	multiply := func(a, b decimal.Decimal) (decimal.Decimal, error) {
+		n := a.Mul(b)
+		if n.IsZero() {
+			return decimal.Zero, nil
+		}
+		text := n.String()
+		if len(strings.TrimPrefix(text, "-")) > formula.MaxProductLength {
+			return decimal.Zero, ErrCalculationOverflow
+		}
+		// A value like 1.000 may remain small while its representation grows
+		// exponentially across nested powers. Discard redundant scale.
+		if n.Exponent() < -formula.MaxProductLength {
+			return decimal.NewFromString(text)
+		}
+		return n, nil
+	}
+	var err error
+	for exponent > 0 {
+		if exponent%2 == 1 {
+			product, err = multiply(product, base)
+			if err != nil {
+				return decimal.Zero, err
+			}
+		}
+		exponent /= 2
+		if exponent > 0 {
+			base, err = multiply(base, base)
+			if err != nil {
+				return decimal.Zero, err
+			}
+		}
+	}
+	return product, nil
 }

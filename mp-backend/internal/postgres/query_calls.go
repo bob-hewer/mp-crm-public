@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/expressions"
-	"mpcrm/internal/core/expressions/formula"
+
 	"mpcrm/internal/core/records"
 )
 
@@ -98,7 +98,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	case "DATE_ADD", "DATE_SUBTRACT":
 		out.sql = dateArithmeticCallSQL(f.Name, values, kinds[0])
 	case "POWER", "MOD":
-		out.sql = numericCallSQL(f.Name, values)
+		out.sql = numericCallSQL(f.Name, values, false)
 	case "CONCAT":
 		parts := make([]string, len(values))
 		for i, v := range values {
@@ -247,23 +247,12 @@ func logicalFailureSQL(name string, values, failures []string) string {
 	return result
 }
 
-func numericCallSQL(name string, values []string) string {
+func numericCallSQL(name string, values []string, projecting bool) string {
 	a, b := values[0], values[1]
 	if name == "MOD" {
 		return "mod(" + a + ",NULLIF(" + b + ",0))"
 	}
-	// PostgreSQL power(numeric,numeric) rounds even small integral powers.
-	// Use exact multiplication and halve the exponent on each of at most
-	// seven steps. Evaluate both operands once, including nested powers.
-	return `(WITH RECURSIVE powers(base, exponent, product) AS (
-		SELECT base, exponent::int, 1::numeric
-		FROM (VALUES (` + a + `,` + b + `)) inputs(base, exponent)
-		WHERE base IS NOT NULL AND exponent BETWEEN 0 AND ` + fmt.Sprint(formula.MaxExponent) + ` AND exponent = trunc(exponent)
-		UNION ALL
-		SELECT CASE WHEN exponent > 1 THEN base * base END,
-		       exponent / 2, CASE WHEN exponent % 2 = 1 THEN product * base ELSE product END
-		FROM powers WHERE exponent > 0
-	) SELECT product FROM powers WHERE exponent = 0)`
+	return fmt.Sprintf("mpcrm_records.decimal_product(1,%s,%s,%t)", a, b, projecting)
 }
 
 // The producer supplies the relation rank or native JSON ordinal. A row

@@ -101,6 +101,12 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 				t.Fatal(fn)
 			}
 		}
+		if name == "DURATION" || name == "DATE_DIFF" {
+			size++
+			if fn["result"] != "integer" || fn["resultHintKey"] != "expression."+name+".result" {
+				t.Fatal(fn)
+			}
+		}
 		if name == "DATE_ADD" || name == "DATE_SUBTRACT" {
 			size++
 			kinds, ok := fn["resultByKind"].(map[string]any)

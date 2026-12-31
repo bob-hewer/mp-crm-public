@@ -99,6 +99,7 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
  AND to_regclass('mpcrm_records.lifecycle_expired') IS NOT NULL
  AND to_regclass('mpcrm_records.lifecycle_parent') IS NOT NULL
  AND to_regclass('mpcrm_records.record_stale_responses') IS NOT NULL
+ AND to_regprocedure('mpcrm_records.decimal_product(numeric,numeric,numeric,boolean)') IS NOT NULL
  AND to_regprocedure('mpcrm_records.decimal_divide(numeric,numeric)') IS NOT NULL
  FROM pg_attribute WHERE attrelid=$1::regclass AND attname IN ('cascade_id','cascade_parent') AND NOT attisdropped`, lifecycle).Scan(&ready); err != nil {
 		return err
