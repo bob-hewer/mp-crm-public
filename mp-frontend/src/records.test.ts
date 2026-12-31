@@ -655,3 +655,40 @@ it.each([
   await expect(patch({ ...base, priceValue: '20' }, { base, field: 'price', choose: vi.fn() })).rejects.toMatchObject({ status: 403 })
   expect(fetch).toHaveBeenCalledOnce()
 })
+
+it('reads the authorized record when the conflict reply has no projection', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Other', price: 8 } }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(current))
+    .mockResolvedValueOnce(Response.json({ ...current, version: 5, values: { ...current.values, price: 10 } }))
+  vi.stubGlobal('fetch', fetch)
+  const signal = new AbortController().signal
+  const choose = vi.fn()
+  await expect(createRecordPatcher(record, signal)({ price: 10 }, { base: { price: 8 }, choose }))
+    .resolves.toMatchObject({ version: 5, values: { name: 'Other', price: 10 } })
+  expect(fetch.mock.calls[1][1]).toMatchObject({ method: 'GET', signal })
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ version: 4, values: { price: 10 } })
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it.each([403, 404])('stops a conflicting edit when the fallback read returns %s', async status => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({}, { status }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(createRecordPatcher(record)({ price: 10 }, { base: { price: 8 }, choose: vi.fn() }))
+    .rejects.toMatchObject({ status })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('keeps one conflicting task type property and writes the remaining changes atomically', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Other', personMode: 'wip' } }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict', current }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...current, version: 5, values: { ...current.values, personMode: 'none' } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn().mockResolvedValue('remote')
+  const save = createRecordPatcher({ ...record, object: 'TaskType' })
+  await save({ name: 'Mine', personMode: 'none' }, { base: { name: 'Initial', personMode: 'wip' }, choose,
+    independent: { name: { field: 'name', label: 'Name' }, personMode: { field: 'personMode', label: 'Workload' } } })
+  expect(choose).toHaveBeenCalledWith({ label: 'Name', local: 'Mine', remote: 'Other' })
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ version: 4, values: { personMode: 'none' } })
+})

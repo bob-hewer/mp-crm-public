@@ -1,6 +1,8 @@
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { queryRecords, recordRow, RecordRequestError, request, type RecordProjection, type RecordRow, type RecordValues } from '../records'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
+import { createRecordPatcher, queryRecords, recordRow, RecordRequestError, request, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { ButtonControl } from '../ui/ActionControls'
@@ -26,6 +28,7 @@ const batch = 62
 export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }: Props) {
   const { i18n, t, action, primary, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
+  const { choose, dialog } = useEditConflict(dark, i18n.locale)
   const subject = useSubject()
   const [search, find] = useState('')
   const client = useQueryClient()
@@ -92,12 +95,20 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
     ...quiet,
     mutationFn: async () => {
       if (!editing) throw new RecordRequestError(409)
-      const path = 'records/TaskType' + (creating ? '' : '/' + editing.id)
-      const body = { ...!creating && { version: editing.version }, values: patch }
+      const path = 'records/TaskType'
+      if (!creating) {
+        const update = createRecordPatcher({ object: 'TaskType', id: editing.id, version: editing.version, csrfToken })
+        const independent = Object.fromEntries(Object.keys(patch).map(key => {
+          const field = key === 'boardId' ? 'board' : key
+          return [key, { field, label: text('field.' + field) }]
+        }))
+        return update(patch, { base: editing.values, independent, choose })
+      }
+      const body = { values: patch }
       const hash = hashKey([path, body])
       if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
       return recordRow.parse(await request(path, {
-        method: creating ? 'POST' : 'PATCH', body, csrfToken, idempotencyKey: key.current.id,
+        method: 'POST', body, csrfToken, idempotencyKey: key.current.id,
       }))
     },
     onSuccess: () => {
@@ -137,7 +148,8 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const boardId = current?.values.boardId
   const content = current && schema.data ? <div className="grid min-w-0 gap-2">
     <h3 className="text-sm font-semibold">{text('TaskTypeLabel')}{editing && !creating && ' · ' + taskName(editing)}</h3>
-    {save.error && <Alert dark={dark} tone="error" title={save.error instanceof RecordRequestError && save.error.issues.length
+    {dialog}
+    {save.error && !(save.error instanceof EditCancelled) && <Alert dark={dark} tone="error" title={save.error instanceof RecordRequestError && save.error.issues.length
       ? taskIssueText(save.error.issues, i18n) : problem(save.error)} />}
     {retry ?? (!allowed.length && (rights.some(query => query.isFetching) ? <ShellLoading>{t('loading')}</ShellLoading> :
       <Alert dark={dark} tone="warning" title={t('denied')} />))}

@@ -6,13 +6,15 @@ import { createRecordPatcher, RecordRequestError, recordNeedsReload, type Record
 import type { TaskHeaderData } from '../ui/card/CardHeader'
 import { CardPriority } from '../ui/card/CardPriority'
 import { Alert } from '../ui/feedback/Feedback'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
 import { useRecordEditor } from '../ui/field-edit'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
 import { cardSchedule, type ScheduleSource } from './card-schedule'
 import { scheduleText } from './schedule'
 import { PreferencesContext } from './preferences'
 import { quiet, useLabels, type Screen } from './runtime'
-import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
+import { catalogOnly, fieldVisible, label, options, priorityKey } from './schema'
 import { useTaskEditor } from './TaskEditor'
 import { taskCompletion, useTaskToggle } from './task-completion'
 import { busyBookingTask } from './task-model'
@@ -40,16 +42,22 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
   const client = useQueryClient()
   const record = useRecordEditor()
   const { i18n, problem } = useLabels(dark)
+  const { choose, dialog } = useEditConflict(dark, i18n.locale)
   const save = useMutation({
     ...quiet,
     mutationFn: async ({ changes, version, backlog }: { changes: RecordValues; version: number; backlog?: boolean }) => {
+      if (!row) throw new RecordRequestError(409)
+      const keys = Object.keys(changes)
+      const field = keys.length === 1 ? keys[0] : undefined
+      const edit = { choose, field, base: Object.fromEntries(keys.map(key => [key, row.values[key]])),
+        label: field && schema.fields[field] ? label(field, schema.fields[field]) : i18n._('tasks.schedule') }
       if (backlog && row?.version !== version) throw new RecordRequestError(409)
       if (props.linked && row?.version && record) {
         const release = record.track()
         try {
           const patch = createRecordPatcher({ object: 'Task', id: row.id, version: row.version, csrfToken: props.csrfToken })
           if (backlog) await patch.keepBookingBacklog(version, changes)
-          else await patch(changes)
+          else await patch(changes, edit)
         } finally {
           release()
           for (const key of ['tasks', 'task-workspace', 'workspace-calendar']) {
@@ -61,11 +69,10 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
       if (!record || !row || record.snapshot?.id !== row.id) throw new RecordRequestError(409)
       const release = record.track()
       try {
-        const saved = backlog ? await record.save.keepBookingBacklog(version, changes) : await record.save(changes, live => Object.keys(changes).every(key =>
-          live.values[key] === row.values[key] && live.ruleStates?.[key]?.editable !== false && live.ruleStates?.[key]?.visible !== false))
+        const saved = backlog ? await record.save.keepBookingBacklog(version, changes) : await record.save(changes, edit)
         if (saved) record.diagnostics(saved)
       } catch (reason) {
-        record.failure(reason)
+        if (!(reason instanceof EditCancelled)) record.failure(reason)
         throw reason
       } finally { release() }
     },
@@ -74,6 +81,8 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
     },
   })
   function feedback(locked: boolean, writable: (name: string) => boolean) {
+    if (dialog) return dialog
+    if (save.error instanceof EditCancelled) return null
     return row && save.isError && busyBookingTask(save.error) === row.id && row.version === save.variables.version
       ? <TaskBookingConflict dark={dark} disabled={locked || !Object.keys(save.variables.changes).every(writable)}
         keep={() => save.mutate({ ...save.variables, backlog: true })} />
