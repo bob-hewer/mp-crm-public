@@ -1,5 +1,5 @@
 import { Tooltip } from '@base-ui/react/tooltip'
-import { useContext, useId, useState, type ReactElement } from 'react'
+import { useContext, useId, useState, type ComponentPropsWithRef, type ReactElement } from 'react'
 import { ControlPortalContext, popupSurface } from './control-portal'
 
 const surfaces = {
@@ -17,6 +17,7 @@ type Props = {
   managed?: boolean
   immediate?: boolean
   hoverable?: boolean
+  popup?: Pick<ComponentPropsWithRef<'div'>, 'ref' | 'className' | 'onMouseDown' | 'onMouseLeave'>
   placement?: Pick<Tooltip.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
   closeOnClick?: boolean
 }
@@ -27,13 +28,15 @@ function clipped(trigger: Element | undefined) {
   return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
 }
 
-export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pinned = false, immediate = false, hoverable = true, placement, tone = 'neutral' }: Props) {
+export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pinned = false, immediate = false, hoverable = !pinned, placement, tone = 'neutral', popup }: Props) {
   const portal = useContext(ControlPortalContext)
   const id = useId()
   const [active, setActive] = useState(false)
+  // Explicit activation takes over from hover. Escape must release both.
+  if (active && (pinned || managed)) setActive(false)
   const open = (pinned || (!managed && active)) && !!content
   return (
-    <Tooltip.Root open={open} disableHoverablePopup={pinned || !hoverable} onOpenChange={(next, details) => {
+    <Tooltip.Root open={open} disableHoverablePopup={!hoverable} onOpenChange={(next, details) => {
       if (pinned || managed) return
       if (next && onlyOverflow && !clipped(details.trigger)) return details.cancel()
       setActive(next)
@@ -42,10 +45,10 @@ export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pi
         delay={immediate ? 0 : 1000} closeOnClick={closeOnClick} disabled={!content} />
       <Tooltip.Portal container={portal}>
         <Tooltip.Positioner sideOffset={6} {...placement}
-          className={`data-anchor-hidden:invisible ${pinned || !hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
+          className={`data-anchor-hidden:invisible ${!hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
             ${placement?.align === 'end' ? 'max-w-[max(7rem,var(--anchor-width))]' : 'max-w-(--available-width)'}`}>
-          <Tooltip.Popup id={id} role="tooltip" data-tone={tone}
-            className={`cursor-default whitespace-pre-wrap wrap-anywhere rounded-md ${surfaces[tone]} ${pinned
+          <Tooltip.Popup {...popup} id={id} role="tooltip" data-tone={tone}
+            className={`cursor-default whitespace-pre-wrap wrap-anywhere rounded-md ${surfaces[tone]} ${popup?.className ?? ''} ${pinned
               ? 'max-w-72 px-1.5 py-0.5 text-xs leading-tight' : 'max-w-64 px-2 py-1 text-sm'}`}>
             {content}
           </Tooltip.Popup>

@@ -14,6 +14,7 @@ type HelpProps = {
 
 function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string) {
   const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const group = useContext(FieldPanels)
   const update = group?.update
   const [focus, setFocus] = useState(false)
@@ -35,10 +36,11 @@ function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string)
     setHover(targets.some(target => target.matches(':hover')))
     setTouch(false)
     function enter() { setHover(true); dismiss(false) }
-    function leave() { setHover(false) }
+    function leave(event: MouseEvent) { setHover(!!panel.current?.contains(event.relatedTarget as Node | null)) }
     function activate() { setFocus(true); dismiss(false) }
     function blur(event: FocusEvent) { setFocus(inside(event.relatedTarget as Node | null)) }
     function press(event: PointerEvent) {
+      if (panel.current?.contains(event.target as Node)) return
       const pressed = inside(event.target as Node)
       setTouch(pressed && event.pointerType === 'touch')
       if (pressed) dismiss(false)
@@ -64,7 +66,65 @@ function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string)
       doc.removeEventListener('keydown', escape, true)
     }
   }, [anchor, message, update])
-  return { button, open: !dismissed && ((group?.count ?? 1) === 1 || focus || hover || touch) }
+  return { button, panel, setHover, open: !dismissed && ((group?.count ?? 1) === 1 || focus || hover || touch) }
+}
+
+function useHelpActivation(gap: RefObject<HTMLElement | null>, button: RefObject<HTMLElement | null>,
+  panel: RefObject<HTMLElement | null>, content?: string) {
+  const [activation, activate] = useState<'pointer' | 'keyboard'>()
+  useEffect(() => {
+    activate(undefined)
+    const anchor = gap.current ?? button.current
+    if (!content || !anchor) return
+    const field = anchor.closest<HTMLElement>('[data-field-type]') ?? button.current ?? anchor
+    function shortcut(event: KeyboardEvent) {
+      if (event.key !== 'F1' || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      activate('keyboard')
+    }
+    function leave() { activate(current => current === 'keyboard' ? undefined : current) }
+    field.addEventListener('keydown', shortcut)
+    field.addEventListener('focusout', leave)
+    return () => {
+      field.removeEventListener('keydown', shortcut)
+      field.removeEventListener('focusout', leave)
+    }
+  }, [button, content, gap])
+  useEffect(() => {
+    if (!activation) return
+    const action = button.current
+    function outside(event: PointerEvent) {
+      if (!action?.contains(event.target as Node) && !panel.current?.contains(event.target as Node)) activate(undefined)
+    }
+    function navigate(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        activate(undefined)
+        return
+      }
+      // Moving focus into the portal would commit a pending card edit.
+      const popup = panel.current
+      if (activation !== 'keyboard' || !popup || popup.scrollHeight <= popup.clientHeight ||
+          event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+      const step = popup.clientHeight * 0.9
+      if (event.key === 'PageUp') popup.scrollTop -= step
+      else if (event.key === 'PageDown') popup.scrollTop += step
+      else if (event.key === 'Home') popup.scrollTop = 0
+      else if (event.key === 'End') popup.scrollTop = popup.scrollHeight
+      else return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', navigate, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', navigate, true)
+    }
+  }, [button, panel, activation])
+  return { active: !!activation, toggle: () => activate(current => current === 'pointer' ? undefined : 'pointer') }
 }
 
 export function FieldHelp({ description, issue, warning, beside, side = 'inline-end', pinMessage = true, focusable }: HelpProps & {
@@ -76,28 +136,8 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const { placeAction } = useFieldPresentation()
   const content = issue || warning || description
   const managed = pinMessage && !!(issue || warning)
-  const { button, open } = useExplanation(gap, managed ? content : undefined)
-  const [tapped, tap] = useState(false)
-  useEffect(() => {
-    if (!tapped) return
-    const action = button.current
-    function outside(event: PointerEvent) {
-      if (!action?.contains(event.target as Node)) tap(false)
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        tap(false)
-      }
-    }
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('keydown', escape, true)
-    return () => {
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('keydown', escape, true)
-    }
-  }, [button, tapped])
-  useEffect(() => tap(false), [content])
+  const { button, panel, setHover, open } = useExplanation(gap, managed ? content : undefined)
+  const { active, toggle } = useHelpActivation(gap, button, panel, content)
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle
@@ -106,7 +146,12 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
   const help = (
-    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned || tapped}
+    <Hint immediate hoverable closeOnClick={false} content={content} tone={tone} managed={managed} pinned={pinned || active}
+      popup={{
+        ref: panel, className: 'max-h-[min(20rem,var(--available-height))] overflow-y-auto overscroll-contain',
+        onMouseDown: event => event.preventDefault(),
+        onMouseLeave: managed ? () => setHover(false) : undefined,
+      }}
       placement={!pinned ? undefined : beside ? {
         anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
       } : {
@@ -114,10 +159,11 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
       }}
       trigger={
         <Button ref={button} type="button" tabIndex={tone === 'neutral' && !focusable ? -1 : undefined}
+          aria-keyshortcuts="Shift+F1"
           onPointerDown={event => {
-            if (managed || event.pointerType !== 'touch') return
+            if (event.button !== 0) return
             event.preventDefault()
-            tap(value => !value)
+            if (!managed) toggle()
           }}
           onClick={event => event.stopPropagation()}
           data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
@@ -128,7 +174,8 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   )
   return (
     <>
-      {managed && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
+      {managed && !beside ? <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" /> :
+        placeAction && <span hidden ref={gap} />}
       {placeAction ? placeAction('help', 'size-icon-sm', help) : help}
     </>
   )
