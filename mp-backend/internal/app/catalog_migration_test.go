@@ -3,7 +3,12 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/resources"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -148,5 +153,59 @@ func TestCatalogRejectsDamagedBindings(t *testing.T) {
 	fresh := databaseCatalogService(root, state, db)
 	if err := fresh.LoadAccepted(ctx); err == nil || fresh.Snapshot() != nil {
 		t.Fatal("damaged binding accepted")
+	}
+}
+
+func TestUpgradeFactoryProtectionPreservesAllowedChanges(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	factory, err := metadata.CollectFactory(resources.Factory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := func() *publication.Service {
+		return publication.New(factory, instance.NewFiles(root, state), publication.Acceptance{Layers: db.CatalogLayers, Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles, Verify: db.VerifyCatalog}, db.PrepareRecordModel)
+	}
+	old := service()
+	if err := old.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const override = `{"settings":{"searchFields":["memo"]},"fields":{"memo":{"type":"short_text","settings":{"label":"Field"}}}}`
+	if _, err := old.Submit(ctx, old.Snapshot().Digest(), map[string]json.RawMessage{"Task": json.RawMessage(override)}); err != nil {
+		t.Fatal(err)
+	}
+	if string(old.Snapshot().Definitions().Objects["Task"].Settings["searchFields"]) != `["memo"]` {
+		t.Fatal("initial override not applied")
+	}
+	const path = "protection/objects/Task.json"
+	var policy map[string]any
+	if err = json.Unmarshal(factory[path], &policy); err != nil {
+		t.Fatal(err)
+	}
+	policy["settings"].(map[string]any)["/settings/searchFields"].(map[string]any)["editable"] = false
+	factory[path], err = json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service().LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("new factory did not request migration", err)
+	}
+	if err := service().Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh := service()
+	if err := fresh.LoadAccepted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task := fresh.Snapshot().Definitions().Objects["Task"]
+	if task.Settings["searchFields"] != nil || string(task.Fields["memo"].Settings["label"]) != `"Field"` {
+		t.Fatal("wrong protected or permitted override", task.Settings)
 	}
 }

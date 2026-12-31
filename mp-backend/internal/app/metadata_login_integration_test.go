@@ -1234,7 +1234,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		testBrowserTimeZones(t, admin, member, credentials, memberLogin)
 	})
 	run("delegated administrative settings", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
-		testDelegatedSettings(t, admin, member, publish, root)
+		testDelegatedSettings(t, admin, member, publish)
 	})
 	// Keep the extra pipeline object out of earlier role and schema publications.
 	run("kanban stage and catalog publication", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {

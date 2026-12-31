@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
-	"os"
+
 	"path/filepath"
 	"slices"
 	"strings"
@@ -181,17 +181,13 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	member.call("GET", "/api/v1/jobs", nil, 404, nil)
 	admin.call("GET", "/api/web/jobs/"+scheduledRun, nil, 200, nil)
 	member.call("GET", "/api/web/jobs/"+scheduledRun, nil, 404, nil)
-	// A legacy update grant without read cannot manage schedules.
-	policyDir := filepath.Join(configDir, "acl", "admin")
-	if err = os.MkdirAll(policyDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(policyDir, "jobs.json"), []byte(`{"batchReader":{"update":{}}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err = catalog.Publish(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// The role editor rejects an update grant without read. The rejected
+	// operation must not make a schedule accessible on this session.
+	const editor = "/api/web/admin/acl/roles/batchReader"
+	var inspection metadata.RoleInspection
+	admin.call("GET", editor, nil, 200, &inspection)
+	inspection.Definition.Settings["system"] = metadata.SectionAccess{Update: true}
+	admin.call("PUT", editor, inspection.RoleView, 400, nil)
 	member.call("GET", settings+"schedules", nil, 403, nil)
 	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 403, nil)
 	// A jobs manager may retire a schedule but cannot take ownership.
