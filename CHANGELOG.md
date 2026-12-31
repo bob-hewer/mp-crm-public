@@ -4,13 +4,21 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Added
+
+- Administrators can edit the [factory settings](docs/architecture/GO_METADATA.md#factory-protection) allowed by the installed release and reset individual overrides to their factory values.
+
 ### Changed
 
 - The standard upgrade [moves definitions, translations and permission rules into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). Keep the original mounts and a [complete backup](docs/OPERATIONS.md#backup-and-recovery) through the upgrade. After verifying startup, the installer retires the imported files. Save further changes through the administration tools. Manual file publication is no longer available.
-- Record cards and table cells merge independent edits and let the later editor choose between two conflicting values.
+- Record cards, table cells, object settings, role permissions and preferences merge independent edits and let the later editor choose between conflicting values.
+- [Field conditions](docs/architecture/FIELD_VALUES_GO.md#dynamic-rules) show the effect of a match as you change the defaults. **Read-only** and **API only** are mutually exclusive. Upgrades and imports preserve creation-only restrictions and existing conditions, including when the first saved value was empty.
+- Archiving a field removes its placements from cards, saved views and related tables. If a formula or automation still uses the field, the editor identifies where to change it.
 
 ### Fixed
 
+- [Field help](docs/architecture/GO_METADATA.md#field-help) appears on keyboard focus without an extra Tab stop. Escape dismisses hints without discarding input. Validation messages take priority.
+- The browser and server count list separators consistently in long translated messages.
 - Group-scoped lists share one membership check per SQL source across filters, ordering and pagination. Closing a parent card after deleting a linked record skips the duplicate history entry.
 - Lists, menus and editors reuse permissions for unchanged rows. A single retry restores all missing task type permissions after a failed request.
 - A lost response to an automation launch or a booking replacement can be confirmed without repeating the action. The workspace confirms a saved edit even after losing access to the record.
