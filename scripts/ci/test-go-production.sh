@@ -131,6 +131,7 @@ PY
 state() {
     server sh -ec '
         cd /var/lib/mpcrm/mpcrm
+        test ! -e custom/metadata
         for key in filestore/key webhooks/key; do
             test "$(stat -c %a "$key")" = 600
             grep -Eq "^[0-9a-f]{64}$" "$key"
@@ -240,9 +241,14 @@ server mpcrm maintenance leave
 check_ready
 check_persistence
 python3 -I - "$temporary/snapshot" "$private" <<'PYTHON'
-import pathlib, sys, tarfile
+import json, pathlib, sys, tarfile
 root, private = map(pathlib.Path, sys.argv[1:])
+assert json.loads((root / "manifest.json").read_bytes())["format"] == "mpcrm-go-compose-v2"
 with tarfile.open(root / "state.tar") as archive:
+    assert not any(p.startswith("mpcrm/custom/") for p in archive.getnames())
+    assert {p for p in archive.getnames() if p.startswith("mpcrm/metadata/")} == {
+        "mpcrm/metadata/installed", "mpcrm/metadata/maintenance"
+    }
     assert [p for p in archive.getnames() if p.startswith("mpcrm/settings")] == ["mpcrm/settings/accepted"]
 for path in (root / "manifest.json", root / "state.tar"):
     data = path.read_bytes()
@@ -274,6 +280,8 @@ mv "$private/held" "$private/settings-key/key"
     server sh -ec '
         cd /var/lib/mpcrm/mpcrm
         test -f metadata/maintenance
+        test -w metadata
+        test ! -e custom/metadata
         test -f sessions/recovery-required
         test ! -e settings/trial
         for file in settings/accepted settings-key/key; do
