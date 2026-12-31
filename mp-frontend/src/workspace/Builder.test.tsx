@@ -2985,7 +2985,10 @@ it('publishes only the chosen additional global search fields and keeps the titl
     return Response.json({ revision: candidate })
   }, 'Order')
   const user = userEvent.setup()
-  const selector = await screen.findByRole('combobox', { name: 'Global search fields' })
+  const keys = inventory.filter(item => item.control === 'fieldChoice').flatMap(item => item.properties)
+  expect(keys).toEqual(['searchFields', 'titleField'])
+  const i18n = createI18n(['en'])
+  const selector = await screen.findByRole('combobox', { name: i18n._('builder.' + keys[0]) })
   await user.click(selector)
   const option = await screen.findByRole('option', { name: 'Code · code' })
   expect(screen.getAllByRole('option')).toHaveLength(1)
@@ -2994,7 +2997,7 @@ it('publishes only the chosen additional global search fields and keeps the titl
   await autosaved(calls)
   const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   expect(JSON.parse(String(write?.[1].body)).objects.Order.settings.searchFields).toEqual(['code'])
-  await user.click(screen.getByRole('combobox', { name: 'Title field' }))
+  await user.click(screen.getByRole('combobox', { name: i18n._('builder.' + keys[1]) }))
   await user.click(await screen.findByRole('option', { name: 'Code · code' }))
   await autosaved(calls, 2)
   expect((await latestObject(calls)).settings).toMatchObject({ titleField: 'code', searchFields: [] })
@@ -3119,7 +3122,7 @@ it('sets board defaults without configuring a pipeline or changing a board tab',
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.literal('switch').optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'generated']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
@@ -3131,6 +3134,43 @@ it('connects every server-declared editor and submitter to a client component or
     expect(load, reference).toBeTypeOf('function')
     expect((await load())[name], reference).toBeTypeOf('function')
   }
+})
+
+it.each(['auto_number', 'uuid'])('edits inventoried generated values through the %s controls', async type => {
+  const keys = inventory.filter(item => item.control === 'generated').flatMap(item => item.properties)
+  const definition = z.object({ settings: z.record(z.string(), z.unknown()) }).parse(JSON.parse(
+    readFileSync('../mp-backend/resources/metadata/definition/field-types/' + type + '.json', 'utf8')))
+  const expected: Record<string, number | string> = type === 'uuid' ? { version: 7 } :
+    { prefix: 'SO-', suffix: '-X', start: 101, digits: 5 }
+  const editable = keys.filter(key => Object.hasOwn(definition.settings, key))
+  expect(editable.toSorted()).toEqual(Object.keys(expected).sort())
+  const field = { key: 'code', open: true, properties: [
+    { path: '/type', editable: false, value: type },
+    { path: '/settings/label', editable: false, value: 'Code' },
+    ...editable.map(key => ({ path: '/settings/' + key, editable: true, declaration: definition.settings[key] })),
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...custom, fields: [field] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: { Order: { ...authored, fields: { code: { type, settings: { label: 'Code' } } } } },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
+  const i18n = createI18n(['en'])
+  const user = userEvent.setup()
+  for (const key of editable) {
+    const name = i18n._('builder.' + key)
+    if (key === 'version') {
+      await user.click(await screen.findByRole('combobox', { name }))
+      await user.click(await screen.findByRole('option', { name: String(expected[key]) }))
+    } else await input(name, String(expected[key]))
+  }
+  await click('Apply changes')
+  await autosaved(calls)
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings).toMatchObject(expected)
 })
 
 it('renders the inventoried field switches and writes explicit values through one save', async () => {
