@@ -248,6 +248,11 @@ func sameCatalog(current metadata.OptionCatalog, raw json.RawMessage) bool {
 		return false
 	}
 	incoming, err := jsonutil.ParseObject(raw)
+	// Publishing omits empty translation maps. Preserve every actual name
+	// and compare all other properties, including option order, verbatim.
+	if names, ok := incoming["names"].(map[string]any); ok && len(names) == 0 {
+		delete(incoming, "names")
+	}
 	return err == nil && reflect.DeepEqual(local, incoming)
 }
 
