@@ -14,7 +14,6 @@
 - [Quick start](#quick-start)
   - [Production installation](#production-installation)
   - [Development setup](#development-setup)
-  - [Storybook](#storybook)
   - [Standalone backend preview](#standalone-backend-preview)
 - [Disposable test stands](#disposable-test-stands)
 - [Technology Stack](#technology-stack)
@@ -40,7 +39,7 @@ It could be a CRM, a project management system, a resource planner, or something
 
 ## Features
 
-Sign in to enter the workspace in English or Russian. The [React client](mp-frontend/README.md) builds the menu from the objects available to your account. On a new installation, an administrator can create an object, add fields and publish the configuration from settings. Open the object to create a record or choose an existing row. Use [Storybook](#storybook) to explore components with sample data.
+Sign in to enter the workspace in English or Russian. The [React client](mp-frontend/README.md) builds the menu from the objects available to your account. On a new installation, an administrator can create an object, add fields and publish the configuration from settings. Open the object to create a record or choose an existing row.
 
 The Go backend exposes the following capabilities through its APIs. The links describe the request formats, permissions and current limits.
 
@@ -111,18 +110,6 @@ Open [http://localhost:3200](http://localhost:3200) with the default settings or
 
 Keep this [local test build](docs/DEVELOPMENT.md#reusing-the-test-build) running for everyday work. React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. For startup after a host reboot, configure [automatic restart](docs/DEVELOPMENT.md#automatic-restart). Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
 
-### Storybook
-
-To try the components without Go, a database or an account, use the [frontend toolchain](mp-frontend/README.md#local-development) and run these commands from the repository root.
-
-```sh
-cd mp-frontend
-pnpm install --frozen-lockfile
-pnpm storybook
-```
-
-Open [Storybook](http://localhost:6006). Start with **Workspace → Shell** for navigation and palettes, **Foundations → Fields** for editing, or **Components → Records → Virtual Table** for a 25,000-row example. Changes to example records stay in the preview.
-
 ### Standalone backend preview
 
 For backend work, [GitHub Actions](.github/workflows/go-backend.yml) also builds a standalone container and executable for Linux amd64. Download the [preview artifact](docs/RELEASING.md#go-backend-preview) from a successful run and follow the [preview installation guide](deploy/INSTALL.md#standalone-backend-preview). The standalone preview requires an explicit first migration.
@@ -155,7 +142,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | Data exchange | Standard CSV support, Excelize for XLSX, decimal arithmetic with shopspring/decimal, OpenAPI 3.1 contracts, WebSocket events and Web Push. |
 | File services | A PostgreSQL catalog and [storage adapters](docs/architecture/STORAGE_ADAPTERS.md) for local files, S3, WebDAV, Google Drive and Yandex Disk. Record images accept JPEG, PNG, GIF and WebP. |
 | Browser | [React 19 and TypeScript 6](mp-frontend/package.json), Vite 8, React Router 8, TanStack Query 5, Lingui 6 and Zod 4. |
-| Design system | Base UI, Tailwind CSS 4, Tabler Icons, Nunito Sans and Motion. [Storybook 11](mp-frontend/README.md#component-previews) hosts the interactive examples. |
+| Design system | Base UI, Tailwind CSS 4, Tabler Icons, Nunito Sans and Motion. |
 | Record views | TanStack Table and Virtual, dnd-kit and the browser WebSocket API for [live records](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react). Calendar and [Gantt planning](docs/architecture/RECORD_VIEWS.md#gantt-planning) use FullCalendar Premium and the local Gantt extension. |
 | Field editors | Monaco Editor for expressions, Tiptap for rich text, React DatePicker with date-fns and IMask, and React Phone Number Input with libphonenumber-js. |
 | Development | [Compose](docker-compose.yaml) and Caddy 2 serve one browser origin for the API, React client and hot reload. The [frontend image](mp-frontend/Dockerfile) uses Node.js 26 and pnpm 12. |
