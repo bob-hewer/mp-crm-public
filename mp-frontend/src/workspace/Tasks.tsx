@@ -413,7 +413,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {deleting && descriptor && <Lifecycle dark={dark} csrfToken={csrfToken} schema={descriptor} row={deleting}
       operation="delete" onDismiss={() => remove(undefined)} done={() => {
         remove(undefined)
-        for (const key of ['task-workspace', 'tasks', 'rights', 'workspace-calendar', 'trash-overview']) {
+        for (const key of ['task-workspace', 'tasks', 'workspace-calendar', 'trash-overview']) {
           void client.invalidateQueries({ queryKey: ['crm', key] })
         }
       }} />}

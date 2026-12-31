@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
 import { BoardCard } from './BoardCard'
-import { useCapabilities } from './runtime'
+import { RightsRevision, useCapabilities } from './runtime'
 import { useBoardRights, usePageRights } from './page-rights'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -140,4 +140,58 @@ it('retries every row of a failed batch together without reporting a denial', as
   await Promise.all(result.current.rights.map(query => query.refetch()))
   await waitFor(() => expect(rows.map(result.current.access)).toEqual(['granted', 'granted']))
   expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('shares overlapping related windows with a single-row editor and rechecks just the changed row', async () => {
+  const client = new QueryClient()
+  const [a, b, c] = [row(), row(), row()]
+  const requests: string[][] = []
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    const { ids } = JSON.parse(String(init.body))
+    requests.push(ids)
+    return grants(ids, b.version)
+  })
+  const { result, rerender } = renderHook(items =>
+    useCapabilities({ schema, csrfToken: 'csrf', dark: false }, items.map(item => item.id), false, items.map(item => item.version)),
+  { initialProps: [a, b], wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  for (const items of [[a, b], [b, c], [b]]) {
+    rerender(items)
+    await waitFor(() => expect(result.current.data?.map(item => item.id)).toEqual(items.map(item => item.id)))
+  }
+  expect(requests).toEqual([[a.id, b.id], [c.id]])
+  b.version++
+  rerender([a, b, c])
+  await waitFor(() => expect(result.current.data?.map(item => item.version)).toEqual([1, 2, 1]))
+  expect(requests).toEqual([[a.id, b.id], [c.id], [b.id]])
+})
+
+it('shares matching board and editor decisions but isolates users, ACLs, schemas and trash', async () => {
+  const client = new QueryClient()
+  const item = row()
+  let user = 'first'
+  let acl = 1
+  const auth = () => client.setQueryData(['web', 'iam', 'auth'], { subjectId: user })
+  auth()
+  const read = vi.fn().mockResolvedValueOnce(grants([item.id])).mockImplementation(async () =>
+    Response.json({ revision: read.mock.calls.length > 3 ? 'next' : 'r', items: [] }))
+  vi.stubGlobal('fetch', read)
+  const { result, rerender } = renderHook(({ revision, trash }) => {
+    const model = { ...schema, revision }
+    useBoardRights(model, [item], 'csrf', acl)
+    return useCapabilities({ schema: model, dark: false, csrfToken: 'csrf' }, [item.id], trash, item.version)
+  }, {
+    initialProps: { revision: 'r', trash: false },
+    wrapper: ({ children }) => <RightsRevision value={acl}><QueryClientProvider client={client}>{children}</QueryClientProvider></RightsRevision>,
+  })
+  await waitFor(() => expect(result.current.data[0]?.actions).toContain('update'))
+  expect(read).toHaveBeenCalledTimes(1)
+  user = 'second'
+  auth()
+  for (const step of [2, 3, 4, 5]) {
+    if (step === 3) acl++
+    rerender({ revision: step > 3 ? 'next' : 'r', trash: step === 5 })
+    expect(result.current.data).toEqual([])
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(read).toHaveBeenCalledTimes(step)
+  }
 })
