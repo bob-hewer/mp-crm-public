@@ -6718,3 +6718,53 @@ test('retires a revoked card once and leaves the list subscribed', async ({ page
   await expect(page.getByRole('region', { name: 'Record' })).toHaveCount(0)
   expect(reads).toBe(1)
 })
+
+for (const mode of ['new', 'saved']) test('card conditions flip from the base while typing in a ' + mode + ' record', async ({ page }) => {
+  await orderCardModes(page, { createCard: 'panel' })
+  const when = (value: string) => [{ field: 'name', op: 'eq', value }]
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: {
+    name: fields.name,
+    memo: { ...fields.name, settings: { label: 'Memo' }, attributes: [{ ...fields.name.attributes[0], key: 'memo' }],
+      rules: { visible: when('Hide'), editable: when('Lock'), required: when('Need') } },
+    inverse: { ...fields.name, settings: { label: 'Inverse', visible: false, editability: 'read_only' },
+      attributes: [{ ...fields.name.attributes[0], key: 'inverse' }], rules: { visible: when('Lock'), editable: when('Lock') } },
+  } } }))
+  if (mode === 'new') {
+    await page.goto('/crm/Order')
+    await page.getByRole('button', { name: 'New record' }).click()
+  } else {
+    Object.assign(currentOrder().values, { memo: 'North', inverse: 'Original' })
+    Object.assign(currentOrder(), { ruleStates: { memo: { editable: true, visible: true }, inverse: { editable: false, visible: false } } })
+    await page.goto('/crm/Order/record/' + id)
+  }
+  const panel = page.locator('[data-record-panel]')
+  const gate = panel.getByRole('textbox', { name: 'Subject' })
+  const memo = panel.getByRole('textbox', { name: 'Memo' })
+  const inverse = panel.getByRole('textbox', { name: 'Inverse' })
+  await expect(memo).toBeEditable()
+  const commands: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PATCH' || request.url().endsWith('/validate')) commands.push(request.url())
+  })
+  await gate.fill('Lock')
+  await expect(memo).toHaveCount(0)
+  await expect(panel.getByText('Memo', { exact: true })).toBeVisible()
+  await expect(inverse).toBeEditable()
+  await expect(gate).toBeFocused()
+  await gate.fill('Hide')
+  await expect(panel.getByText('Memo', { exact: true })).toHaveCount(0)
+  await expect(inverse).toHaveCount(0)
+  await gate.fill('Need')
+  await expect(memo).toHaveAttribute('required', '')
+  await gate.fill('Open')
+  await expect(memo).not.toHaveAttribute('required')
+  await expect(memo).toBeEditable()
+  await expect(inverse).toHaveCount(0)
+  await expect(gate).toBeFocused()
+  await gate.fill('Lock')
+  await expect(inverse).toBeEditable()
+  await page.keyboard.press('Escape')
+  await expect(memo).toBeEditable()
+  await expect(inverse).toHaveCount(0)
+  expect(commands).toEqual([])
+})

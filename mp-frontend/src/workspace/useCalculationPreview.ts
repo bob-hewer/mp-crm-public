@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { recordDraft, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { cardRules } from './card-rules'
 import type { Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
 
 const previewDelay = 200
 
-const validation = recordDraft.pick({ preview: true }).extend({
+const validation = recordDraft.pick({ preview: true, ruleStates: true }).extend({
   schemaRevision: z.string(),
   version: recordRow.shape.version.optional(),
   revision: recordDraft.shape.revision.optional(),
@@ -24,25 +25,32 @@ type Props = {
 export function useCalculationPreview({ schema, csrfToken, draft, edits, record, enabled }: Props) {
   const outputs = useMemo(() => Object.values(schema.fields).flatMap(field =>
     field.calculated ? field.attributes.map(attribute => attribute.key) : []), [schema.fields])
+  const creating = !!draft
+  const rules = useMemo(() => cardRules(schema, creating), [schema, creating])
+  const [local, preview] = useState<RecordValues>()
   const [input, stage] = useState<RecordValues>()
-  // A saved editor owns its draft. Keep rapid edits out of card state and
-  // serialize only the latest one after the preview delay. Clear the previous
-  // result immediately so a superseded request cannot replace newer input.
+  // Only inputs to local rules need immediate decoding. Calculations
+  // still share a single delayed request for the latest valid edit.
   const pending = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(pending.current), [])
-  const previewValues = useCallback((read: () => RecordValues | undefined) => {
+  const previewValues = useCallback((read: () => RecordValues | undefined, field?: string) => {
+    const immediate = !!field && rules.dependencies.has(field)
+    const values = immediate ? read() : undefined
+    preview(values)
+    if (!outputs.length) return () => preview(current => current === values ? undefined : current)
     clearTimeout(pending.current)
     stage(undefined)
-    const timer = setTimeout(() => stage(read()), previewDelay)
+    const timer = setTimeout(() => stage(immediate ? values : read()), previewDelay)
     pending.current = timer
     return () => {
       // The previous field can blur after the next one has staged input.
       if (pending.current !== timer) return
       clearTimeout(timer)
       pending.current = undefined
+      preview(undefined)
       stage(undefined)
     }
-  }, [])
+  }, [outputs, rules])
   const values = draft ? edits : input
   const attempt = useMemo(() => {
     const source = draft ?? record
@@ -53,7 +61,7 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
       : { version: record?.version, values }
     return { path, id: source.id, body }
   }, [schema, draft, record, values, outputs, enabled])
-  const [result, receive] = useState<{ attempt: NonNullable<typeof attempt>; values: RecordValues }>()
+  const [result, receive] = useState<{ attempt: NonNullable<typeof attempt>; values: RecordValues; ruleStates: RecordRow['ruleStates'] }>()
   useEffect(() => {
     if (!attempt) return
     const controller = new AbortController()
@@ -65,7 +73,7 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
         if (signal.aborted || response.schemaRevision !== schema.revision ||
           response.version !== body.version || response.revision !== body.revision) return
         const root = response.preview?.find(item => item.id === id && item.object === schema.object)
-        receive({ attempt, values: root?.values ?? {} })
+        receive({ attempt, values: root?.values ?? {}, ruleStates: response.ruleStates })
       } catch {
         // A preview never authorizes or blocks a write. Submission owns errors.
       }
@@ -87,5 +95,10 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
     }
     return next
   }
-  return { previewValues: outputs.length ? previewValues : undefined, display }
+  function project<T extends Pick<RecordRow, 'values' | 'ruleStates'>>(row: T): T {
+    const hints = result?.attempt === attempt ? result?.ruleStates : undefined
+    const source = hints ? { ...row, ruleStates: { ...row.ruleStates, ...hints } } : row
+    return rules.project(source, draft ? undefined : local)
+  }
+  return { previewValues: outputs.length || rules.dependencies.size ? previewValues : undefined, display, project }
 }
