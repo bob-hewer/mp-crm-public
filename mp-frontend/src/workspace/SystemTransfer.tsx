@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useContext, useRef, useState, type ReactNode } from 'react'
+import { SystemRestored } from '../installation-restart'
 import { RecordRequestError, request, requestRaw } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
@@ -31,6 +32,7 @@ async function submit(file: File, csrfToken: string, password: string, choices: 
 
 export function SystemTransfer({ dark, csrfToken, file, selector }: Props) {
   const { primary, b, t, i18n, problem } = useBuilderLabels(dark)
+  const acknowledge = useContext(SystemRestored)
   const password = useRef<HTMLInputElement>(null)
   const [length, measure] = useState(0)
   const [busy, pending] = useState(false)
@@ -72,13 +74,15 @@ export function SystemTransfer({ dark, csrfToken, file, selector }: Props) {
         if (!digest) return
         applying = true
         try {
-          await submit(file, csrfToken, secret, next, digest)
+          const restored = await submit(file, csrfToken, secret, next, digest)
+          if (restored.conflicts.length) throw new RecordRequestError(400, 'invalid_import')
         } catch (error) {
           if (!(error instanceof RecordRequestError) || error.status !== 409) throw error
           applying = false
           await preview(true)
           return
         }
+        acknowledge?.()
         complete(true)
       }
       if (password.current) password.current.value = ''

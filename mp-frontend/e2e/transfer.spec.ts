@@ -333,3 +333,26 @@ test('rechecks selective record losses after a stale confirmation', async ({ pag
   expect(applied).toBe(1)
   await button('Cancel').click()
 })
+
+test('shows the confirmed restore on the login page if session revocation arrived first', async ({ page }) => {
+  let reply!: () => void
+  const committed = new Promise<void>(resolve => { reply = resolve })
+  await page.route('**/api/web/admin/configuration/*', async route => {
+    if (route.request().url().endsWith('/apply')) {
+      await page.route('**/api/web/iam/auth', auth => auth.fulfill({ json: { state: 'login_required' } }))
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await committed
+    }
+    await route.fulfill({ json: restored })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles(systemFile)
+  await page.getByLabel(/Package password/).fill(password)
+  await page.getByRole('button', { name: 'Start transfer' }).click()
+  await expect(page.getByRole('form', { name: 'Sign in' })).toBeVisible()
+  const success = page.getByText('System restored', { exact: true })
+  await expect(success).toHaveCount(0)
+  reply()
+  await expect(success).toBeVisible()
+  await expect(page.getByText('Sign in with your account from the source installation.')).toBeVisible()
+})
