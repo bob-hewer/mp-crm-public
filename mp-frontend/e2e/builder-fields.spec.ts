@@ -831,6 +831,8 @@ test('autosaves the primary checklist switch and reuses the same field after hid
   expect(writes).toBe(3)
 })
 
+test.describe('touch field help', () => {
+  test.use({ hasTouch: true })
 test('selects a field type from the available options and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],
@@ -876,6 +878,10 @@ test('selects a field type from the available options and tries local choices wi
   await page.getByRole('button', { name: 'Try field' }).click()
   const info = dialog.locator('[data-field-help=info]').and(page.getByRole('button', { name: 'Delivery priority {literal}' }))
   await expect(info).toHaveAttribute('tabindex', '-1')
+  await info.tap()
+  await expect(page.getByRole('tooltip')).toHaveText(message)
+  await info.tap()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await info.hover()
   await expect(page.getByRole('tooltip')).toHaveText(message)
   await expect(box('Priority')).toContainText('Normal')
@@ -893,6 +899,7 @@ test('selects a field type from the available options and tries local choices wi
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),
   } })
+})
 })
 
 async function relationBuilder(page: Page, objects: Record<string, Definition>) {
@@ -930,7 +937,8 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/relation', editable: true, value: doc.relations?.[key] },
             { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
             { path: '/settings/toggleCreateWhen', editable: true, value: field.settings?.toggleCreateWhen },
-            { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
+            { path: '/settings/required', editable: true },
+            { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, required: {}, editable: {}, validation: {} } } } },
             { path: '/settings/filters', editable: true },
           ],
         })),
@@ -957,6 +965,29 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   return { dialog, left, right, middle, key, name, cascade, creation, apply, save, saves: () => saves }
 }
+
+test('published conditions follow unsaved required changes in English', async ({ page }) => {
+  await relationBuilder(page, { Invoice: { settings: { label: 'Invoice', pluralLabel: 'Invoices' },
+    fields: { memo: { type: 'short_text', settings: { label: 'Memo' } } } } })
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'en' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  await page.getByRole('cell', { name: 'Memo', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Memo' })
+  const conditions = dialog.getByRole('button', { name: 'Conditions and validation' })
+  await conditions.click()
+  await expect(dialog.getByRole('heading', { name: 'Hidden if' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Read-only if' })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
+  const required = dialog.getByRole('switch', { name: 'Required', exact: true })
+  await required.click()
+  await expect(dialog.getByRole('heading', { name: 'Optional if' })).toBeVisible()
+  await required.click()
+  await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
+  await conditions.click()
+})
 
 test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
   const settings = (label: string, pluralLabel: string) => ({
@@ -1058,10 +1089,18 @@ test('configures a relation from both objects, retaining manual captions and end
   await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
   const field = page.getByRole('dialog', { name: 'Получатели' })
   await expect(field.getByRole('switch', { name: creation })).not.toBeChecked()
+  await expect(field.getByRole('heading', { name: 'Создание разрешено, если' })).toBeVisible()
   await field.getByRole('switch', { name: creation }).click()
-  await expect(field.getByRole('heading', { name: 'Запретить создание, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Создание запрещено, если' })).toBeVisible()
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
-  await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Скрыто, если' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Только чтение, если' })).toBeVisible()
+  const required = field.getByRole('switch', { name: 'Обязательное поле' })
+  await expect(field.getByRole('heading', { name: 'Обязательное, если', exact: true })).toBeVisible()
+  await required.click()
+  await expect(field.getByRole('heading', { name: 'Не обязательное, если' })).toBeVisible()
+  await required.click()
+  await expect(field.getByRole('heading', { name: 'Обязательное, если', exact: true })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
   await field.getByRole('combobox', { name: 'Связь текущей карточки' }).first().click()
   await page.getByRole('option', { name: 'Менеджер' }).click()

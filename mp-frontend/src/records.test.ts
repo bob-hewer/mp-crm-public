@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   createRecordPatcher, draftMembers, getRecord, linkedMemberPatch, queryAttachmentTree, queryCardTasks, queryRecords,
-  recordDraft, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords,
+  recordDraft, recordNeedsReload, RecordRequestError, request, requestRaw, searchRecords, UnconfirmedWrite,
 } from './records'
 
 const record = {
@@ -274,7 +274,7 @@ it('allows a correction after a rejected delta and returns the projected members
 
 it.each(['network', 'malformed', 'stale', 'conflict', 'unavailable'])('blocks the queue on %s without assuming the write succeeded', async failure => {
   const fetch = vi.fn()
-  if (failure === 'network') fetch.mockRejectedValueOnce(new TypeError('Connection lost'))
+  if (failure === 'network') fetch.mockRejectedValue(new TypeError('Connection lost'))
   if (failure === 'malformed') fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
   if (failure === 'stale') fetch.mockResolvedValueOnce(saved(2))
   if (failure === 'conflict') fetch.mockResolvedValueOnce(new Response(null, { status: 409 }))
@@ -289,7 +289,7 @@ it.each(['network', 'malformed', 'stale', 'conflict', 'unavailable'])('blocks th
   await expect(queued).rejects.toBe(failureReason)
   patch.observe({ id: record.id, version: 6, values: {} })
   await expect(patch.changeMembers('people', [member])).rejects.toBe(failureReason)
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledTimes(failure === 'network' ? 2 : 1)
 })
 
 it.each([5, 6])('keeps the complete live row at version %i when HTTP arrives late', async version => {
@@ -415,7 +415,8 @@ it('replays an unacknowledged graph write with the original key and body', async
   await patch.createMember(3, linkedMemberPatch({ field: 'people', members: [], polymorphic: false }, child))
   expect(fetch).toHaveBeenCalledTimes(2)
   expect(fetch.mock.calls[0][1].headers['Idempotency-Key']).toBeTruthy()
-  expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0])
+  const [url, options] = fetch.mock.calls[0]
+  expect(fetch.mock.calls[1]).toEqual([url, { ...options, headers: { ...options.headers, Prefer: 'return=minimal' } }])
 })
 
 it('creates and links a member in one versioned graph and rejects obsolete membership', async () => {
@@ -500,4 +501,48 @@ it('projects record targets once while retaining the full event and escaped coll
     object: 'Project', id: record.id, field: 'phones', path: '/phones/1/a~1b~0', code: 'required',
     causedBy: [{ field: 'phones' }],
   }] })
+})
+
+
+it('uses a new command after an explicit denial and the original receipt after a lost answer', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const first = patch({ name: 'West' })
+  const queued = patch({ name: 'North' })
+  await expect(first).rejects.toMatchObject({ status: 403 })
+  await expect(queued).rejects.toMatchObject({ status: 403 })
+  expect(fetch).toHaveBeenCalledOnce()
+  await expect(patch({ name: 'West' })).resolves.toMatchObject({ version: 4 })
+  const [denied, retried, replayed] = fetch.mock.calls.map(call => call[1])
+  expect(denied.headers['Idempotency-Key']).not.toBe(retried.headers['Idempotency-Key'])
+  expect(retried.headers['Idempotency-Key']).toBeTruthy()
+  expect(replayed).toEqual({ ...retried, headers: { ...retried.headers, Prefer: 'return=minimal' } })
+})
+
+it('accepts only an explicitly confirmed replay without a projection and retires stale versions', async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError('lost'))
+    .mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'Preference-Applied': 'return=minimal' } }))
+    .mockResolvedValueOnce(saved(5))
+  vi.stubGlobal('fetch', fetch)
+  const confirm = vi.fn()
+  const patch = createRecordPatcher(record, undefined, undefined, confirm)
+  const first = patch({ name: 'North' })
+  const queued = patch({ name: 'South' })
+  await expect(first).resolves.toBeUndefined()
+  await expect(queued).rejects.toMatchObject({ status: 403 })
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  patch.observeVersion(4)
+  await expect(patch({ name: 'West' })).resolves.toMatchObject({ version: 5 })
+})
+
+it('keeps a lost write uncertain when a retry lacks the receipt marker', async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  const confirm = vi.fn()
+  const patch = createRecordPatcher(record, undefined, undefined, confirm)
+  await expect(patch({ name: 'West' })).rejects.toBeInstanceOf(UnconfirmedWrite)
+  expect(confirm).not.toHaveBeenCalled()
 })

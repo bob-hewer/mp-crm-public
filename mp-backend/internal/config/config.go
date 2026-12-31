@@ -78,6 +78,9 @@ func Load(path string) (Config, error) {
 
 func validate(path string, loaded startup) (Config, error) {
 	var err error
+	// Collect independent settings before publication. A partially parsed
+	// configuration never reaches the caller or triggers a restart.
+	var invalid []error
 
 	pg := PostgresConfig{
 		Host: loaded.public("DB_HOST", "db"), User: loaded.public("DB_USER", ""),
@@ -89,26 +92,26 @@ func validate(path string, loaded startup) (Config, error) {
 		{"DB_PASSWORD", pg.Password}, {"REDIS_PASSWORD", redis.Password},
 	} {
 		if setting.value == "" {
-			return Config{}, &InvalidSetting{Name: setting.key, Code: "required"}
+			invalid = append(invalid, &InvalidSetting{Name: setting.key, Code: "required"})
 		}
 	}
 	for _, setting := range []struct{ key, value string }{
 		{"DB_HOST", pg.Host}, {"REDIS_HOST", redis.Host},
 	} {
 		if !validHost(setting.value) {
-			return Config{}, &InvalidSetting{Name: setting.key, Code: "invalid_host"}
+			invalid = append(invalid, &InvalidSetting{Name: setting.key, Code: "invalid_host"})
 		}
 	}
 	if pg.Port, err = parsePort("DB_PORT", loaded.public("DB_PORT", defaultPostgresPort)); err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
 	}
 	if redis.Port, err = parsePort("REDIS_PORT", loaded.public("REDIS_PORT", defaultRedisPort)); err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
 	}
 	defaultMetadata, discoveryErr := defaultMetadataDir()
 	cfg := Config{Postgres: pg, Redis: redis, MetadataDir: loaded.public("METADATA_DIR", defaultMetadata)}
 	if cfg.LoginLimits, err = loadLoginLimits(loaded.public); err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
 	}
 	if cfg.MetadataDir == "" && discoveryErr != nil {
 		return Config{}, discoveryErr
@@ -121,21 +124,22 @@ func validate(path string, loaded startup) (Config, error) {
 	// converting MiB to bytes so the shift cannot overflow.
 	uploadMiB, err := strconv.ParseUint(loaded.public("MAX_UPLOAD_SIZE_MIB", strconv.FormatInt(storage.DefaultUploadLimit>>20, 10)), 10, 64)
 	if err != nil || uploadMiB == 0 || uploadMiB > uint64(maxUploadMiB) {
-		return Config{}, &InvalidSetting{Name: "MAX_UPLOAD_SIZE_MIB", Code: "invalid_upload_limit"}
+		invalid = append(invalid, &InvalidSetting{Name: "MAX_UPLOAD_SIZE_MIB", Code: "invalid_upload_limit"})
+	} else {
+		cfg.MaxUploadBytes = int64(uploadMiB) << 20
 	}
-	cfg.MaxUploadBytes = int64(uploadMiB) << 20
 	hops, err := strconv.ParseUint(loaded.public("MP_EXPRESSION_MAX_HOPS", strconv.Itoa(formula.DefaultMaxHops)), 10, 31)
 	if err != nil {
-		return Config{}, &InvalidSetting{Name: "MP_EXPRESSION_MAX_HOPS", Code: "invalid_expression_hops"}
+		invalid = append(invalid, &InvalidSetting{Name: "MP_EXPRESSION_MAX_HOPS", Code: "invalid_expression_hops"})
 	}
 	cfg.ExpressionMaxHops = int(hops)
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", loaded.public("SESSION_TTL_MINUTES", "1440"), 1)
 	if err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
 	}
 	cfg.SessionIdleTimeout, err = parseMinutes("SESSION_IDLE_MINUTES", loaded.public("SESSION_IDLE_MINUTES", "60"), 0)
 	if err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
 	}
 	switch loaded.public("SESSION_SLIDING_EXPIRATION", "true") {
 	case "true":
@@ -143,7 +147,7 @@ func validate(path string, loaded startup) (Config, error) {
 	case "false":
 		cfg.SessionSlidingExpiration = false
 	default:
-		return Config{}, &InvalidSetting{Name: "SESSION_SLIDING_EXPIRATION", Code: "invalid_session_sliding"}
+		invalid = append(invalid, &InvalidSetting{Name: "SESSION_SLIDING_EXPIRATION", Code: "invalid_session_sliding"})
 	}
 	cfg.Kanban = records.DefaultKanban()
 	for _, setting := range []struct {
@@ -164,12 +168,12 @@ func validate(path string, loaded startup) (Config, error) {
 		case "false":
 			*setting.enabled = false
 		default:
-			return Config{}, &InvalidSetting{Name: setting.name, Code: "invalid_boolean"}
+			invalid = append(invalid, &InvalidSetting{Name: setting.name, Code: "invalid_boolean"})
 		}
 	}
 	cfg.WorkflowHTTPOrigins, err = integrations.ParseWorkflowOrigins(loaded.public("WORKFLOW_HTTP_ORIGINS", ""))
 	if err != nil {
-		return Config{}, &InvalidSetting{Name: "WORKFLOW_HTTP_ORIGINS", Code: "invalid_workflow_origins"}
+		invalid = append(invalid, &InvalidSetting{Name: "WORKFLOW_HTTP_ORIGINS", Code: "invalid_workflow_origins"})
 	}
 	cfg.HTTPEnabled, err = strconv.ParseBool(loaded.public("HTTP_ENABLED", "false"))
 	if err != nil {
@@ -185,7 +189,7 @@ func validate(path string, loaded startup) (Config, error) {
 	rawOrigin := loaded.public("HTTP_TRUSTED_ORIGIN", defaultOrigin)
 	if cfg.HTTPEnabled {
 		if proxy != "" && !validOriginHost(proxy) {
-			return Config{}, &InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "invalid_host"}
+			invalid = append(invalid, &InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "invalid_host"})
 		}
 		cfg.HTTPTrustedProxy = proxy
 		if !validHost(host) {
@@ -202,15 +206,17 @@ func validate(path string, loaded startup) (Config, error) {
 		// A native setup may still intentionally disable browser writes.
 		originOverride, overridden := loaded.overrides["HTTP_TRUSTED_ORIGIN"]
 		if loaded.frozen && (originErr != nil || !browserAddress(cfg.HTTPTrustedOrigin) || overridden && originOverride == "") {
-			return Config{}, &InvalidSetting{Name: "HTTP_TRUSTED_ORIGIN", Code: "invalid_origin"}
-		}
-		if originErr != nil {
+			invalid = append(invalid, &InvalidSetting{Name: "HTTP_TRUSTED_ORIGIN", Code: "invalid_origin"})
+		} else if originErr != nil {
 			return Config{}, originErr
 		}
 	}
 	cfg.oauth, err = loaded.oauthClients()
 	if err != nil {
-		return Config{}, err
+		invalid = append(invalid, err)
+	}
+	if len(invalid) > 0 {
+		return Config{}, errors.Join(invalid...)
 	}
 	loaded.processPaths(path)
 	cfg.environment = loaded.rows

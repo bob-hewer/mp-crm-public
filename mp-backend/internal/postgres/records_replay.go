@@ -152,6 +152,26 @@ func replayFailureOutcome(commitAttempted bool, err error) drafts.Outcome {
 	return drafts.Unknown
 }
 
+// A revoked projection must never leave the store. Even after maintenance
+// drops the body, an exact browser command can prove its own completion.
+func (t *recordTx) patchReceipt(cmd records.ReplayCommand, denied error) (records.MutationResponse, error) {
+	if !cmd.MinimalPatchReceipt || cmd.Action != "update" || t.actor.KeyID != "" || !errors.Is(denied, records.ErrForbidden) {
+		return records.MutationResponse{}, denied
+	}
+	var committed bool
+	err := t.QueryRow(t.ctx, `SELECT EXISTS(SELECT FROM `+recordReplays+`
+ WHERE actor=$1 AND replay_key=$2 AND fingerprint=$3 AND status=200 AND actor_kind IN ('user','administrator')
+ AND NOT EXISTS (SELECT FROM `+pendingRoleACL+` WHERE actor=$1 AND replay_key=$2))`,
+		t.actor.SubjectID, cmd.Key, cmd.Fingerprint[:]).Scan(&committed)
+	if err != nil {
+		return records.MutationResponse{}, err
+	}
+	if !committed {
+		return records.MutationResponse{}, denied
+	}
+	return records.MutationResponse{Status: 204}, nil
+}
+
 func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, error) {
 	ctx := t.ctx
 	var result records.MutationResponse
@@ -160,11 +180,11 @@ func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (
 			return records.MutationResponse{}, err
 		}
 	} else if err := t.allow(cmd.Object, cmd.Action); err != nil {
-		return records.MutationResponse{}, err
+		return t.patchReceipt(cmd, err)
 	}
 	if cmd.ReadRequired {
 		if err := t.allow(cmd.Object, "read"); err != nil {
-			return records.MutationResponse{}, err
+			return t.patchReceipt(cmd, err)
 		}
 	}
 	tag, err := t.Exec(ctx, "INSERT INTO "+recordReplays+"(actor,replay_key,fingerprint) VALUES($1,$2,$3) ON CONFLICT(actor,replay_key) DO NOTHING", t.actor.SubjectID, cmd.Key, cmd.Fingerprint[:])
@@ -201,7 +221,7 @@ func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (
 			return records.MutationResponse{}, err
 		}
 		if digest != t.cat.Digest() || revision != current || storedKind != kind {
-			return records.MutationResponse{}, records.ErrForbidden
+			return t.patchReceipt(cmd, records.ErrForbidden)
 		}
 		if err := t.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+pendingRoleACL+" WHERE actor=$1 AND replay_key=$2)", t.actor.SubjectID, cmd.Key).Scan(&t.pendingRoles); err != nil {
 			return records.MutationResponse{}, err

@@ -13,18 +13,28 @@ export function feedbackLabels(locale: keyof typeof messages): FeedbackLabels {
   return (key, params, label) => installationMessage(locale, { key: 'feedback.' + key, params }, label)
 }
 
-const limits = {
+export const limits = {
   min_length: 'minLength', max_length: 'maxLength', min_items: 'minItems', max_items: 'maxItems',
   min: 'min', max: 'max', precision: 'precision', currency: 'currency',
 } as const
 const columnCodes = [
   'kanban_entry', 'kanban_exit', 'kanban_transition', 'pipeline_entry', 'pipeline_exit', 'pipeline_transition', 'invalid_condition',
 ] as const
-export function isColumnIssue(issue: RecordRequestError['issues'][number]) {
-  return columnCodes.some(code => code === issue.code)
-}
 
 const codes = [
+  'division_by_zero', 'non_integral', 'duplicate_image_field', 'duplicate_option_key',
+  'duplicate_reference', 'invalid_color', 'invalid_default', 'invalid_expression',
+  'invalid_field', 'invalid_icon', 'invalid_index_field', 'invalid_option_key',
+  'invalid_option_labels', 'invalid_option_source', 'invalid_pipeline', 'invalid_reference',
+  'invalid_reference_list', 'invalid_schedule_field', 'invalid_target', 'invalid_title_field',
+  'invalid_unique_member', 'invalid_unique_set', 'length_out_of_range', 'missing_member',
+  'reserved_field', 'reserved_name', 'unexpected_null', 'unknown_field_type',
+  'unknown_member', 'unknown_operation', 'unsupported_format', 'unsupported_shape',
+  'value_out_of_range',
+  'invalid_date', 'invalid_datetime', 'invalid_uuid', 'invalid_row', 'invalid_json', 'invalid_rich_text',
+  'calculation_division_by_zero', 'calculation_failed', 'calculation_overflow', 'invalid_contact_kind', 'unsupported_option_source',
+  'invalid_item', 'invalid_document', 'unknown_attribute', 'invalid_role_key', 'unique_conflict', 'invalid_configuration',
+  'invalid_binding', 'invalid_money', 'unique',
   'unknown_property', 'invalid_package_value', 'invalid_catalog_name', 'invalid_catalog_key',
   'invalid_catalog_names', 'invalid_catalog_options', 'incompatible_mapping',
   'invalid_type', 'invalid_choice', 'invalid_metadata_change', 'unknown_setting', 'invalid_bound', 'inverted_range',
@@ -52,6 +62,14 @@ function issueReason(issue: Issue): Reason | string {
     }
   }
   if (code === 'invalid_when' && typeof params?.message === 'string' && params.message.trim()) return params.message
+  if ((code === 'value_out_of_range' || code === 'length_out_of_range') && params) {
+    const { min, max } = params
+    if (typeof min === 'number' && typeof max === 'number') {
+      return t(code === 'value_out_of_range' ? 'rangeBounds' : 'lengthBounds', { min, max })
+    }
+    if (typeof min === 'number') return t('min', { min })
+    if (typeof max === 'number') return t('max', { max })
+  }
   if (Object.hasOwn(limits, code)) {
     const key = code as keyof typeof limits
     const name = limits[key]
@@ -94,8 +112,10 @@ export function fieldFeedback(issues: RecordRequestError['issues'], address: Fie
       field: { kind: 'label', target: { scope: 'record', objectKey: item.object, id: item.id, path: item.field ? [item.field] : [] } },
       reason: typeof reason === 'string' ? reason : { ...reason, key: 'feedback.' + reason.key },
     }, target => (sameRecord(item) && target.path[0] && address.fieldLabel?.(target.path[0])) || t('relatedCheck'))
-    if ((item.severity ?? defaultSeverity) === 'warning') warnings.push(text)
-    else errors.push(text)
+    const index = item.path?.match(/^\/[^/]+\/(\d+)(?:\/|$)/)?.[1]
+    const line = index === undefined ? text : t('rowMessage', { row: Number(index) + 1, message: text })
+    const lines = (item.severity ?? defaultSeverity) === 'warning' ? warnings : errors
+    if (!lines.includes(line)) lines.push(line)
   }
   return { issue: errors.join(' ') || undefined, warning: warnings.join(' ') || undefined }
 }

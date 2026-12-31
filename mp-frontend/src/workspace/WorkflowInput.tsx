@@ -20,7 +20,7 @@ import { UrlControl } from '../ui/UrlControl'
 import { editableDocument } from './RecordDocument'
 import { useBoardResources } from './useBoardResources'
 import { WorkflowTargets } from './WorkflowTargets'
-import { parameterTitle } from './workflow-labels'
+import { parameterTitle, workflowFeedback } from './workflow-labels'
 import { taskBoardFilter, type Parameters } from './workflow-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext } from './preferences'
@@ -57,7 +57,8 @@ export function projectInput(before: Parameter, after: Parameter, value: Workflo
 function parseItem(kind: string, value: string, timeZone: string, component?: string): unknown {
   if (component === 'duration') return durationSeconds(value, 'seconds')
   if (component === 'currency') {
-    const row = amount.safeParse(JSON.parse(value)).data
+    let row
+    try { row = amount.safeParse(JSON.parse(value)).data } catch { return }
     if (!row?.value || !currencyCodes.includes(row.currency)) return
     const checked = checkInput({ type: 'decimal' }, row.value)
     return checked.status === 'ok' ? { ...row, value: checked.value } : undefined
@@ -91,16 +92,37 @@ function countIssue(count: number, feedback: FeedbackLabels) {
   if (count > 200) return feedback('max_items', { maxItems: 200 })
 }
 
+function invalidItem(field: Parameter, feedback: FeedbackLabels) {
+  switch (field.component?.replace(/^multi_/, '') ?? field.kind.replace(/\[\]$/, '')) {
+    case 'email': return feedback('invalid_email')
+    case 'phone': return feedback('invalid_phone')
+    case 'url': return feedback('invalid_url')
+    case 'duration': return feedback('duration_range')
+    case 'currency': return feedback('invalid_money')
+    case 'rich_text': return feedback('invalid_rich_text')
+    case 'date': return feedback('invalid_date')
+    case 'datetime': return feedback('invalid_datetime')
+    case 'integer': return feedback('invalid_integer')
+    case 'decimal': return feedback('invalid_decimal')
+    case 'boolean': return feedback('invalid_boolean')
+    case 'uuid': return feedback('invalid_uuid')
+    case 'json': return feedback('invalid_json')
+    default: return feedback('invalid_text')
+  }
+}
+
 export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZone: string,
-  feedback: FeedbackLabels, w: (key: string) => string) {
+  feedback: FeedbackLabels, w: (key: string) => string,
+  bindCell?: (row: Row, key: string, line: string) => void) {
   const { kind } = field
   if (typeof draft === 'string') {
     const value = parseItem(kind, draft, timeZone, field.component)
-    return value == null ? { issue: feedback('invalid_value') } : { value }
+    return value == null ? { issue: invalidItem(field, feedback) } : { value }
   }
+  const issue = countIssue(Array.isArray(draft) ? draft.length : draft.rows.length, feedback)
+  if (issue) return { issue }
+  const issues: string[] = []
   if (!Array.isArray(draft)) {
-    const issue = countIssue(draft.rows.length, feedback)
-    if (issue) return { issue }
     const value: Record<string, unknown>[] = []
     for (const [index, row] of draft.rows.entries()) {
       const result: Record<string, unknown> = {}
@@ -108,25 +130,28 @@ export function readWorkflowValue(field: Parameter, draft: WorkflowValue, timeZo
         const input = row[key] ?? ''
         if (!input && !column.required) continue
         const cell = input ? parseItem(column.kind, input, timeZone, column.component) : undefined
-        if (cell == null) return { issue: feedback('rowMessage', {
-          row: index + 1, message: parameterTitle(key, column, w) + ' · ' + feedback('invalid_value'),
-        }) }
-        result[key] = cell
+        if (cell == null) {
+          const reason = input ? invalidItem(column, feedback) : feedback('required')
+          const line = feedback('rowMessage', { row: index + 1, message: parameterTitle(key, column, w) + ' · ' + reason })
+          issues.push(line)
+          bindCell?.(row, key, line)
+        } else result[key] = cell
       }
       value.push(result)
     }
-    return { value }
+    return issues.length ? { issue: issues.join('\n') } : { value }
   }
-  const issue = countIssue(draft.length, feedback)
-  if (issue) return { issue }
-  const value = draft.map(item => parseItem(kind.slice(0, -2), item, timeZone, field.component))
-  const index = value.findIndex(item => item == null)
-  if (index >= 0) return { issue: feedback('rowMessage', { row: index + 1, message: feedback('invalid_value') }) }
-  return { value }
+  const value = draft.map((item, index) => {
+    const parsed = parseItem(kind.slice(0, -2), item, timeZone, field.component)
+    if (parsed == null) issues.push(feedback('rowMessage', { row: index + 1, message: invalidItem(field, feedback) }))
+    return parsed
+  })
+  return issues.length ? { issue: issues.join('\n') } : { value }
 }
 
 type Props = {
   dark: boolean; csrfToken: string; label: string; field: Parameter; required?: boolean; issue?: string; disabled: boolean
+  rejected?: { error: unknown; name: string }
   literalControl?: FieldControl
   taskTypeBoard?: string | null
   bookingBoard?: string | null
@@ -153,7 +178,7 @@ export function LaunchFormula({ dark, label, scope, value, disabled, change, iss
   </div>
 }
 
-export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookingBoard, literalControl, ...props }: Props) {
+export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookingBoard, literalControl, rejected, ...props }: Props) {
   const { kind } = field
   const board = useBoardResources(bookingBoard ?? undefined, csrfToken)
   const { t, i18n } = useLabels(props.dark)
@@ -217,13 +242,38 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   const records = typeof value === 'object' && !Array.isArray(value) ? value.rows : []
   const empty = Array.isArray(value) && !rows.length
   const columns = Object.entries(field.columns ?? {})
+  // Bind to the submitted row objects, never to the visual slot. Changes
+  // replace row objects, and deleting a row cannot transfer its explanation.
+  const cells = new Map<Row, Map<string, string>>()
+  function bind(row: Row, key: string, line: string) {
+    const reasons = cells.get(row) ?? new Map<string, string>()
+    const previous = reasons.get(key)
+    reasons.set(key, previous ? previous + '\n' + line : line)
+    cells.set(row, reasons)
+  }
+  let collectionIssue = props.issue
+  if (records.length && columns.length) {
+    const w = (key: string) => i18n._('workflows.' + key)
+    if (rejected?.error && props.issue) {
+      const issues = workflowFeedback(rejected.error, { [rejected.name]: field }, feedback, w, (_, index, key, line) => {
+        if (!records[index]) return false
+        bind(records[index], key, line)
+        return true
+      })
+      if (cells.size) collectionIssue = issues[rejected.name]
+    } else if (props.issue !== undefined) {
+      // Recheck siblings after correction, including a pending, partially filled row.
+      readWorkflowValue(field, value, timeZone, feedback, w, bind)
+      if (cells.size) collectionIssue = undefined
+    }
+  }
   const collectionControl = (control: FieldControl) => columns.length ?
     <CollectionControl<Row> {...control} blank={{}} initial={records}
       filled={row => Object.values(row).some(Boolean)} checkCount={count => countIssue(count, feedback)}
       addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
       onValuesChange={rows => change(rows.length ? { rows } : '')}>
       {row => <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
-        {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone
+        {columns.map(([key, column]) => <CrmField key={key} dark={props.dark} standalone issue={cells.get(row.value)?.get(key)}
           label={parameterTitle(key, column, key => i18n._('workflows.' + key))}
           widthUnits="full" required={column.required} disabled={control.disabled} fieldType={column.kind}>
           {cell => entry(cell, row.value[key] ?? '', next => row.onValueChange({ ...row.value, [key]: next }), column)}
@@ -234,14 +284,14 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
       addLabel={i18n._('workflows.add') + ' · ' + props.label} removeLabel={i18n._('workflows.remove')}
       checkCount={count => countIssue(count, feedback)}
       prepareItem={(raw, index) => parseItem(item, raw, timeZone, field.component) == null
-        ? { issue: feedback('rowMessage', { row: index + 1, message: feedback('invalid_value') }) } : { value: raw }}
+        ? { issue: feedback('rowMessage', { row: index + 1, message: invalidItem(field, feedback) }) } : { value: raw }}
       onValuesChange={values => change(values.length ? values : '')}>
       {row => entry({ ...control, label: row.label }, row.value, row.onValueChange, field, row.ref)}
     </CollectionControl>
   return <div className="grid min-w-0 flex-1 gap-1">
     {/* CollectionControl commits a pending item through its own field session.
         In the step editor the expression field already provides the label. */}
-    <CrmField {...props} widthUnits="full" disabled={props.disabled || empty} fieldType={kind}
+    <CrmField {...props} issue={collectionIssue} widthUnits="full" disabled={props.disabled || empty} fieldType={kind}
       hideLabel={!!literalControl} description={literalControl ? undefined : i18n._('flow.array')}>
       {collectionControl}
     </CrmField>

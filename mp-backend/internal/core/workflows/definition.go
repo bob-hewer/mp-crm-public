@@ -390,8 +390,14 @@ type Answer struct {
 }
 
 type Issue struct {
-	Node  string `json:"node,omitempty"`
-	Input string `json:"input"`
+	// Keep the legacy first-issue shape. Detailed reasons belong to the event.
+	Code       string `json:"-"`
+	Row        int    `json:"-"`
+	Column     string `json:"-"`
+	Label      string `json:"-"`
+	Additional int    `json:"-"`
+	Node       string `json:"node,omitempty"`
+	Input      string `json:"input"`
 }
 
 func (i *Issue) Error() string { return fmt.Sprintf("invalid workflow input %s.%s", i.Node, i.Input) }

@@ -1,3 +1,4 @@
+import { RetireCard } from './card-navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
@@ -25,6 +26,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   onDismiss?: () => void
 }) {
   const { t, problem, action, primary, i18n } = useLabels(dark)
+  const retire = useContext(RetireCard)
   const path = 'records/' + schema.object + '/' + row.id
   const [fields, show] = useState<string[]>([])
   const [values, edit] = useState<RecordValues>({})
@@ -64,14 +66,18 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   }
   const submit = useMutation({
     ...quiet,
-    mutationFn: async () => {
+    mutationFn: async (_retire: typeof retire) => {
       const { body, key: idempotencyKey } = preview.data!
       if (operation === 'delete') return request(path + '?version=' + body.version, { method: 'DELETE', csrfToken, idempotencyKey })
       return request(operation === 'restore' ? 'records/' + schema.object + '/trash/' + row.id + '/restore' : path + '/archive',
         { method: 'POST', csrfToken, idempotencyKey, body })
     },
     onError(error) { preview.reset(); repair(error) },
-    onSuccess() { reset(); done() },
+    onSuccess(_, retireAtSubmission) {
+      reset()
+      if (operation !== 'restore') retireAtSubmission(schema.object, row.id, true)
+      done()
+    },
   })
   const error = submit.error ?? preview.error
   const started = useRef(false)
@@ -134,7 +140,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     </Modal>}
     {preview.data && <MessageDialog open dark={dark} tone={restoring ? 'warning' : 'error'} title={t(operation)}
       description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join(' × ')).join(', ') + ')'}
-      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate() } }}
+      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate(retire) } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
     {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {onDismiss && !correcting && !!error && <ButtonControl label={t('close')} appearance={action} onClick={cancel} />}

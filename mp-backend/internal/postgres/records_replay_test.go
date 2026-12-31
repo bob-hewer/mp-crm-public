@@ -48,6 +48,9 @@ func (h replayHTTP) execute(t *testing.T, method, path, body, key string, prefer
 	}
 	w := httptest.NewRecorder()
 	result, err := h.handler.Execute(w, r, h.actor, route)
+	if method == "PATCH" && err == nil && result.Status == 204 && w.Header().Get("Preference-Applied") != "return=minimal" {
+		t.Fatal("unmarked minimal receipt")
+	}
 	if len(prefer) > 0 && method == "DELETE" && err == nil && result.Status == 200 && w.Header().Get("Preference-Applied") != "return=representation" {
 		t.Fatal("missing confirmation on unlink")
 	}
@@ -351,6 +354,9 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	}
 	setType("api")
 	h.actor = actor
+	if _, _, err := h.execute(t, "PATCH", path, humanBody, "human-edit", "return=minimal"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("API inherited a browser receipt", err)
+	}
 	if _, result, err := h.execute(t, "PATCH", path, humanBody, "human-edit"); !errors.Is(err, records.ErrForbidden) || result != "" {
 		t.Fatal("integration credential inherited a browser projection after retyping", result, err)
 	}
@@ -597,4 +603,57 @@ func TestRecordRetrySharesIndexPreferenceOnlyDuringSerializationRetries(t *testi
 			t.Fatal(err, retries.Load())
 		}
 	})
+}
+
+func TestBrowserPatchReceiptAfterRevocation(t *testing.T) {
+	ctx := t.Context()
+	f, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	actor := discussionMember(t, f, admin, "writer@example.com")
+	other := discussionMember(t, f, admin, "reader@example.com")
+	role := fCreate(t, f, admin, "Role", map[string]any{"key": "writer", "name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "update", Scope: "all"}}
+	if err := f.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	note := fCreate(t, f, admin, "Note", map[string]any{"name": "before"})
+	h := replayHTTP{recordhttp.Handler{Repository: f, Snapshot: f.snapshot}, actor}
+	path := "/records/Note/" + note.ID
+	const body = `{"version":1,"values":{"name":"private"}}`
+	const prefer = "return=minimal"
+	status, original, err := h.execute(t, "PATCH", path, body, "save")
+	if status != 200 || err != nil || !strings.Contains(original, "private") {
+		t.Fatal(status, original, err)
+	}
+	if status, got, err := h.execute(t, "PATCH", path, body, "save", prefer); status != 200 || got != original || err != nil {
+		t.Fatal(status, got, err)
+	}
+	if err := f.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.execute(t, "PATCH", path, body, "save"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE "+recordReplays+" SET body=NULL WHERE actor=$1 AND replay_key='save'", actor.SubjectID); err != nil {
+		t.Fatal(err)
+	}
+	if status, got, err := h.execute(t, "PATCH", path, body, "save", prefer); status != 204 || got != "" || err != nil {
+		t.Fatal(status, got, err)
+	}
+	for _, tc := range []struct {
+		p         iam.Principal
+		key, body string
+	}{{actor, "new", body}, {actor, "save", strings.Replace(body, "private", "different", 1)}, {other, "save", body}} {
+		h.actor = tc.p
+		if status, got, err := h.execute(t, "PATCH", path, tc.body, tc.key, prefer); err == nil || got != "" {
+			t.Fatal(status, got, err)
+		}
+	}
+
+	h.actor = actor
+	if _, err := pool.Exec(ctx, "INSERT INTO "+pendingRoleACL+" (role_id,actor,replay_key) VALUES ($1,$2,'save')", role.ID, actor.SubjectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.execute(t, "PATCH", path, body, "save", prefer); err == nil {
+		t.Fatal("confirmed a pending publication")
+	}
 }

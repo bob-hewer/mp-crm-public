@@ -4256,7 +4256,7 @@ test('A form keeps its draft on failure and stops accepting answers when access 
   const send = dialog.getByRole('button', { name: 'Send answer' })
   await field.fill('Entrance 4')
   await send.click()
-  await expect(dialog.getByText('Could not complete the request')).toBeVisible()
+  await expect(dialog.getByText('Service unavailable. Check the result when the service recovers.')).toBeVisible()
   await expect(field).toHaveValue('Entrance 4')
   await send.click()
   await expect(dialog.getByText('This task no longer needs your answer.')).toBeVisible()

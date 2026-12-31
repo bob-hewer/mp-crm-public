@@ -220,7 +220,7 @@ test('local rejection cancels the original close, even after correction', async 
 })
 
 for (const [status, message] of [
-  [400, 'Fill in this field'], [403, 'Access denied or the item is no longer available'], [409, 'The data has changed. Check the latest version before trying again.'], [500, 'Could not complete the request'],
+  [400, 'Fill in this field'], [403, 'You do not have permission for this action'], [409, 'The data has changed. Check the latest version before trying again.'], [500, 'Service unavailable. Check the result when the service recovers.'],
 ] as const) {
   test('a rejected save (' + status + ') drops the requested row and keeps the input', async ({ page }) => {
     const { title, card, row } = await openOrders(page)
@@ -322,4 +322,29 @@ test('reloading while focused leaves the record and draft collection untouched',
   await page.reload()
   await expect(title).toHaveValue('First')
   expect(writes).toEqual([])
+})
+
+test('a minimal receipt after a lost PATCH confirms success and leaves a revoked card', async ({ page }) => {
+  const { title, card } = await openOrders(page)
+  const writes: { key: string; body: unknown }[] = []
+  let checks = 0
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    if (route.request().postDataJSON().ids.includes(id)) checks++
+    return route.fulfill({ json: { revision: 'r', items: [] } })
+  })
+  await page.route('**' + path, route => {
+    const req = route.request()
+    expect(req.method()).toBe('PATCH')
+    writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
+    if (writes.length === 1) return route.abort()
+    expect(req.headers().prefer).toBe('return=minimal')
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await title.fill('Accepted')
+  await title.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(card).toHaveCount(0)
+  expect(checks).toBe(1)
+  expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { name: 'Accepted' } } }, writes[0]])
 })

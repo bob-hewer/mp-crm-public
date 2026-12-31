@@ -95,7 +95,7 @@ export class RecordRequestError extends Error {
   }
 }
 
-class UnconfirmedWrite extends Error {}
+export class UnconfirmedWrite extends Error {}
 
 export function recordNeedsReload(reason: unknown) {
   if (reason instanceof UnconfirmedWrite) return true
@@ -160,7 +160,7 @@ export async function searchSnapshot(terms: SearchTerms, csrfToken: string, sign
 
 type RequestOptions =
   | { method: 'GET' }
-  | { method: 'PATCH'; body: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string }
+  | { method: 'PATCH'; body: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string; minimalReceipt?: boolean }
   | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string }
   | { method: 'POST'; body: Blob; contentType: 'application/zip'; rawJSON?: never; csrfToken: string; idempotencyKey?: never }
   | { method: 'POST'; rawJSON: string; body?: never; csrfToken: string; idempotencyKey?: never }
@@ -175,6 +175,7 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
   const payload: RequestInit = {}
   if (options.method !== 'GET') {
     payload.headers = { 'X-CSRF-Token': options.csrfToken }
+    if (options.method === 'PATCH' && options.minimalReceipt) payload.headers.Prefer = 'return=minimal'
     if (options.idempotencyKey) payload.headers['Idempotency-Key'] = options.idempotencyKey
     if (options.body instanceof Blob) {
       payload.headers['Content-Type'] = 'contentType' in options ? options.contentType : 'application/octet-stream'
@@ -326,7 +327,8 @@ export class RecordEditCancelled extends Error {}
 
 // Share one patcher across all fields of the loaded record. Each field supplies
 // only its writable attributes, including explicit nulls for a cleared value.
-export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal, resolveRebooking?: ResolveRebooking) {
+export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal, resolveRebooking?: ResolveRebooking,
+  onReceipt?: () => void) {
   const { object, id, csrfToken, version: initialVersion } = record.parse(source)
   const acknowledgement = recordRow.extend({ id: z.literal(id) })
   const path = `records/${object}/${id}`
@@ -337,6 +339,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   let paused: Promise<void> | undefined
   let resume: (() => void) | undefined
   let writable = true
+  let receiptVersion: number | undefined
 
   function setPaused(value: boolean, allowed = true) {
     writable = allowed
@@ -368,6 +371,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
     const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
+    const alreadyQueued = pendingKey !== undefined
     pendingKey = key
 
     async function send() {
@@ -375,7 +379,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       // the replacement snapshot before dispatching any queued edits.
       while (paused && !signal?.aborted) await paused
       signal?.throwIfAborted()
-      if (!writable) throw new RecordRequestError(403)
+      if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
       if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       // Capture values at submission but use the version at the head of the queue.
@@ -384,11 +388,23 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const finish = beginWrite(object, id, body.version, fields)
       let confirmed: RecordRow | undefined
       try {
+        const receipt = Symbol()
         const submit = () => request(url, { method, body, csrfToken, idempotencyKey }, signal)
         const response = await submit().catch(async error => {
           // A lost response can follow a committed graph. Replay once with the
           // exact command before treating the acknowledgement as uncertain.
-          if ('related' in changes && error instanceof TypeError && !signal?.aborted) return submit()
+          if (error instanceof TypeError && !signal?.aborted) {
+            try {
+              if (method !== 'PATCH') return await submit()
+              const replay = await requestRaw(url, { method, body, csrfToken, idempotencyKey, minimalReceipt: true }, signal)
+              if (replay.status !== 204) return await replay.json()
+              if (replay.headers.get('Preference-Applied') === 'return=minimal') return receipt
+              throw new Error('Missing receipt marker')
+            } catch (cause) {
+              // Access to a receipt can be revoked after the first commit.
+              throw new UnconfirmedWrite('Unable to confirm the original write', { cause })
+            }
+          }
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
@@ -396,11 +412,18 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           // Keep the original version while the user is choosing a role.
           while (paused && !signal?.aborted) await paused
           signal?.throwIfAborted()
-          if (!writable) throw new RecordRequestError(403)
+          if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
           if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
           return request(url, { method, body: { ...body, rebook }, csrfToken, idempotencyKey: crypto.randomUUID() }, signal)
         })
         signal?.throwIfAborted()
+        if (response === receipt) {
+          // The submitted version is obsolete. Only an authorized live row
+          // can supply a new version for subsequent edits.
+          receiptVersion = body.version
+          onReceipt?.()
+          return
+        }
         const saved = acknowledgement.parse(response)
         confirmed = saved
         // Related names, visibility and thumbnails may change without bumping the
@@ -424,6 +447,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     }
 
     const queued = pending.then(send, error => {
+      if (!alreadyQueued && error instanceof RecordRequestError && error.status === 403) return send()
       if (recordNeedsReload(error)) throw error
       return send()
     }).finally(() => {

@@ -77,6 +77,27 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const content = issue || warning || description
   const managed = pinMessage && !!(issue || warning)
   const { button, open } = useExplanation(gap, managed ? content : undefined)
+  const [tapped, tap] = useState(false)
+  useEffect(() => {
+    if (!tapped) return
+    const action = button.current
+    function outside(event: PointerEvent) {
+      if (!action?.contains(event.target as Node)) tap(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        tap(false)
+      }
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape, true)
+    }
+  }, [button, tapped])
+  useEffect(() => tap(false), [content])
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle
@@ -85,7 +106,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
   const help = (
-    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned}
+    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned || tapped}
       placement={!pinned ? undefined : beside ? {
         anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
       } : {
@@ -93,6 +114,12 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
       }}
       trigger={
         <Button ref={button} type="button" tabIndex={tone === 'neutral' && !focusable ? -1 : undefined}
+          onPointerDown={event => {
+            if (managed || event.pointerType !== 'touch') return
+            event.preventDefault()
+            tap(value => !value)
+          }}
+          onClick={event => event.stopPropagation()}
           data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
           className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
           <Icon aria-hidden className="size-icon-xs" />

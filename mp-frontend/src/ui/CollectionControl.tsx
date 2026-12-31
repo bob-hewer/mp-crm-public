@@ -74,12 +74,17 @@ export function CollectionControl<T>({
       if (issue) return { issue }
       let warning: string | undefined
       if (prepareItem) {
+        const issues: string[] = []
         for (const [index, item] of items.entries()) {
           const result = prepareItem(item.value, index)
-          if ('issue' in result) return result
+          if ('issue' in result) {
+            issues.push(result.issue)
+            continue
+          }
           warning ??= result.warning
           items[index] = { ...item, value: result.value }
         }
+        if (issues.length) return { issue: issues.join('\n') }
       }
       return { warning, value: { rows: items, pending: { id: pending.id + 1, value: blank } } }
     },

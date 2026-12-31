@@ -1,5 +1,11 @@
 package postgres
 
+import (
+	"fmt"
+
+	"mpcrm/internal/core/expressions/formula"
+)
+
 // Duration fields use integer seconds, not PostgreSQL calendar intervals.
 func durationCallSQL(values []string) string {
 	unit := "btrim((" + values[1] + ")::text,'\"')"
@@ -20,13 +26,21 @@ func dateDiffCallSQL(values, kinds []string) string {
 }
 
 func dateArithmeticCallSQL(name string, values []string, kind string) string {
-	seconds := "(" + values[1] + ")::bigint"
 	sign := "+"
 	if name == "DATE_SUBTRACT" {
 		sign = "-"
 	}
+	// Compute the admissible interval in numeric before narrowing. Keep
+	// timestamps in UTC even when the SQL session uses a different zone.
+	origin := "((" + values[0] + ")::timestamptz AT TIME ZONE 'UTC')"
+	condition := ""
+	result := "(start_at " + sign + " offset_seconds * interval '1 second') AT TIME ZONE 'UTC'"
 	if kind == "date" {
-		return "(CASE WHEN (" + seconds + ") % 86400 = 0 AND (" + values[0] + ") IS NOT NULL THEN (" + values[0] + ")::date " + sign + " ((" + seconds + ") / 86400)::integer ELSE NULL END)"
+		origin = "(" + values[0] + ")::date::timestamp"
+		condition = " AND mod(offset_seconds,86400)=0"
+		result = "start_at::date " + sign + " div(offset_seconds,86400)::integer"
 	}
-	return "(CASE WHEN (" + values[0] + ") IS NULL OR (" + seconds + ") IS NULL THEN NULL ELSE (" + values[0] + ")::timestamptz " + sign + " (" + seconds + "||' seconds')::interval END)"
+	return fmt.Sprintf(`(SELECT CASE WHEN extract(epoch FROM (start_at - timestamp '0001-01-01')) %s offset_seconds
+ BETWEEN 0 AND %d.999999%s THEN %s END
+ FROM (VALUES (%s,(%s)::numeric)) AS inputs(start_at,offset_seconds))`, sign, formula.MaxDateOffset, condition, result, origin, values[1])
 }

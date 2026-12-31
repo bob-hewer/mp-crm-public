@@ -876,7 +876,7 @@ test('a global webhook previews explicit inputs and launches from the rail witho
     ? [{ key: command.key, version: 1, ...settings, disabled: !active, outgoing: true }] : [] } }))
   await page.route('**/api/web/actions/syncNow/*', route => {
     expect(route.request().postDataJSON()).toEqual({ values: { region: 'north' } })
-    if (route.request().url().endsWith('/preview')) return route.fulfill({ json: { version: 1 } })
+    expect(route.request().url()).toMatch(/\/run$/)
     expect(route.request().headers()['idempotency-key']).toBeTruthy()
     return route.fulfill({ status: 202, json: { id: item.id, version: 1 } })
   })
@@ -905,8 +905,7 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   await bolt.click()
   await dialog.getByRole('button', { name: settings.label }).click()
   await region.fill('north')
-  await dialog.getByRole('button', { name: 'Check inputs' }).click()
-  await dialog.getByRole('button', { name: 'Send webhook' }).click()
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(dialog).toContainText('Webhook queued')
   await expect(dialog.getByRole('button', { name: 'Check status' })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close' }).click()
@@ -918,4 +917,85 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   await expect(inactive).toBeDisabled()
   await inactive.hover()
   await expect(page.getByRole('tooltip')).toContainText('No active automation or webhook uses this action.')
+})
+
+test('webhook withdrawal recovery keeps focus, blocks competing writes and confirms a lost retry', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  await outgoingCatalog(page)
+  const { id } = subscription
+  const origin = 'https://receiver.example.test'
+  const rule = { id, label: 'Dispatch', active: true, revision: 1, workingVersion: 1, object: 'Order', scope: 'record',
+    http: { method: 'POST', origin }, keepURL: true, trigger: { events: ['create'] } }
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/outgoing**', async route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? rule : { items: [rule], more: false, origins: [origin] } })
+    writes.push(req.postDataJSON())
+    if (req.method() === 'PATCH') {
+      if (writes.length === 1) {
+        await gate
+        return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      }
+      rule.active = false
+      rule.revision++
+      return route.abort()
+    }
+    return route.fulfill({ json: { ...rule, revision: 3 } })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  const field = dialog.getByRole('textbox', { name: /Webhook name/ })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  const publish = dialog.getByRole('button', { name: 'Publish', exact: true })
+  const before = await publish.boundingBox()
+  await field.fill('Changed')
+  await field.pressSequentially(' again')
+  await expect(field).toBeFocused()
+  await expect(save).toBeDisabled()
+  await expect(publish).toHaveAttribute('aria-busy', 'true')
+  expect(await publish.boundingBox()).toEqual(before)
+  expect(writes).toEqual([{ revision: 1, active: false }])
+  release()
+  const retry = dialog.getByRole('button', { name: 'Retry' })
+  await retry.click()
+  await expect(save).toBeEnabled()
+  await expect(field).toHaveValue('Changed again')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([{ revision: 1, active: false }, { revision: 1, active: false },
+    expect.objectContaining({ revision: 2, label: 'Changed again', draft: true })])
+})
+
+test('a concurrent webhook edit cannot become the base for a stale withdrawal', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  await outgoingCatalog(page)
+  const { id } = subscription
+  const origin = 'https://receiver.example.test'
+  const rule = { id, label: 'Dispatch', active: true, revision: 5, workingVersion: 3, activeVersion: 2,
+    object: 'Order', scope: 'record', http: { method: 'POST', origin }, keepURL: true, trigger: { events: ['create'] } }
+  const writes: string[] = []
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? rule : { items: [rule], more: false, origins: [origin] } })
+    writes.push(req.method())
+    Object.assign(rule, { label: 'Concurrent', active: false, revision: 6, activeVersion: 0 })
+    return route.fulfill({ status: 409, json: { error: 'conflict' } })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit webhook' })
+  const field = dialog.getByRole('textbox', { name: /Webhook name/ })
+  await field.fill('Mine')
+  await expect(dialog.getByRole('alert')).toContainText(/data has changed/i)
+  await expect(field).toHaveValue('Mine')
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(field).toHaveValue('Concurrent')
+  expect(writes).toEqual(['PATCH'])
 })

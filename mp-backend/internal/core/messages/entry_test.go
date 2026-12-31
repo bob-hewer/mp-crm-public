@@ -27,3 +27,15 @@ func TestEntryOverrides(t *testing.T) {
 		t.Fatalf("public messages = %v", got)
 	}
 }
+
+func TestValidOverridesProtectsEntryReferences(t *testing.T) {
+	for _, target := range []string{"auth.signIn", "app.name"} {
+		edits := map[string]string{"auth.signIn": "{@app.name}", target: "{@workflows.actions}"}
+		if ValidOverrides("en", nil, edits) {
+			t.Fatalf("accepted private reference via %s", target)
+		}
+	}
+	if !ValidOverrides("en", nil, map[string]string{"auth.signIn": "{@app.name}"}) {
+		t.Fatal("rejected public reference")
+	}
+}

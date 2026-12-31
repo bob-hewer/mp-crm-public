@@ -244,7 +244,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
-            {diagnostics && <Alert tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
+            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
               description={diagnostics.issues?.map(item => [fieldLabel(item.field), describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>
@@ -330,14 +330,17 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                     </div>
                     }}
                   </RecordList>
-                  <p>{text('count', { rows: report.rows, invalid: report.invalidRows })}</p>
+                  {!report.errors.length && <p>{text('count', { rows: report.rows, invalid: report.invalidRows })}</p>}
                   {mapping.some(item => item.newField) && <Alert tone="warning" dark={dark} title={t('confirmFields')}
                     description={mapping.flatMap(item => item.newField ? [item.newField.label] : []).join(', ')} />}
                   {Object.values(report.matches).some(Boolean) && <p>{text('matches', report.matches)}</p>}
                   <DiagnosticReport dark={dark} event={report.diagnostic} explained={!!report.errors.length} />
-                  {report.errors.map((item, index) => <Alert key={index} tone="error" dark={dark}
-                    title={[text('row', { row: item.row }), fieldLabel(item.field)].filter(Boolean).join(' · ')}
-                    description={describeIssue(item, messages)} />)}
+                  {!!report.errors.length && <Alert inline tone="error" dark={dark}
+                    title={text('count', { rows: report.rows, invalid: report.invalidRows })}
+                    description={<>{report.errors.map((item, index) => <span key={index} className="block">
+                      <strong>{[text('row', { row: item.row }), fieldLabel(item.field)].filter(Boolean).join(' · ')}</strong>
+                      {' · '}{describeIssue(item, messages)}
+                    </span>)}</>} />}
                 </>}
                 <ButtonControl appearance={main} disabled={busy || !!report && (!mapping.length || invalidMapping)}
                   label={text(!report ? 'read' : report.digest ? 'startImport' : 'validate')}

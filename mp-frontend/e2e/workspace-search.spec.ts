@@ -406,10 +406,8 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
       member = false
       await suggestion.click()
     }
-    await expect(page).toHaveURL(path)
-    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
-    await expect(card.locator('[data-card-title]')).toHaveCount(0)
-    await card.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.getByText(/Record unavailable. Opened/)).toBeVisible()
+    await expect(card).toHaveCount(0)
     if (mode !== 'suggestion') {
       await expect(page).toHaveURL('/crm/search')
       if (mode === 'tag') await expect(page.getByRole('heading', { name: 'Search by tag · Time zone' })).toBeVisible()

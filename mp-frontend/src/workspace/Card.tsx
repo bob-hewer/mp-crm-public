@@ -8,7 +8,7 @@ import { useLiveRecords } from '../record-live'
 import { useLiveHighlight } from '../ui/live-highlight'
 import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
-  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, taskPage, type RecordRow, type RecordValues, type SearchSnapshot,
+  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, UnconfirmedWrite, request, taskPage, type RecordRow, type RecordValues, type SearchSnapshot,
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -42,7 +42,7 @@ import { useCardActions } from './Actions'
 import { LaunchButton } from './WorkflowButton'
 import { useIdentitySlots } from './Identity'
 import { PreferencesContext } from './preferences'
-import { useLinkedCard, type recordOpening } from './card-navigation'
+import { PatchConfirmed, RetireCard, useLinkedCard, type recordOpening } from './card-navigation'
 import { useFavoriteCommand } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
@@ -275,6 +275,17 @@ function CardSession(props: Props & {
       }
     },
   })
+  const retireCard = useContext(RetireCard)
+  const confirmPatch = useContext(PatchConfirmed)
+  // A receipt can arrive while the list's optimistic panel is still becoming
+  // the active route. Keep the denial in this record session so the committed
+  // route can handle it, just like a live revocation.
+  const [receiptDenied, setReceiptDenied] = useState(false)
+  useEffect(() => {
+    if (!draft && !props.covered && !retiring && (receiptDenied || live.status === 'revoked' || live.status === 'ready' && !live.rows.length)) {
+      retireCard(object, id)
+    }
+  }, [draft, props.covered, retiring, receiptDenied, live.status, live.rows.length, retireCard, object, id])
   const memberVersions = useCardRelations(schema, live)
   const highlight = useLiveHighlight(editing ? undefined : live, object, memberVersions)
   const stage = schema.pipelines?.[0]?.field
@@ -304,7 +315,21 @@ function CardSession(props: Props & {
   const waiting = !draft && presented !== 'ready' && (live.status === 'connecting' || !!snapshot && rights.isPending)
   const source = useCardLayoutSource({ schema, csrfToken, id, draft, version: snapshot?.version, editing })
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
+  function writeProblem(reason: unknown) {
+    if (reason instanceof RecordRequestError && reason.status === 403) return t('actionDenied')
+    return reason instanceof UnconfirmedWrite ? t('unconfirmed') : problem(reason)
+  }
+  function receivedWithoutProjection() {
+    setFailure(undefined)
+    confirmPatch()
+    // The save is final. Check only whether this screen is still available.
+    void rights.refetch({ cancelRefetch: false }).then(result => {
+      if (result.isSuccess ? !result.data.some(row => row.id === id && row.actions.includes('read'))
+        : result.error instanceof RecordRequestError && [403, 404].includes(result.error.status)) setReceiptDenied(true)
+    })
+  }
   function refreshAfterSave() {
+    setFailure(undefined)
     if (object === 'User') {
       for (const key of ['memberships', 'administrator', 'rights', 'catalog']) {
         void client.invalidateQueries({ queryKey: ['crm', key] })
@@ -562,14 +587,14 @@ function CardSession(props: Props & {
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
       {launches.controls}
       {!draft && !paused && snapshot && operation && removing === snapshot.version &&
-        <Lifecycle {...props} row={snapshot} operation={operation} done={onClose} onDismiss={() => remove(undefined)} />}
+        <Lifecycle {...props} row={snapshot} operation={operation} done={() => remove(undefined)} onDismiss={() => remove(undefined)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {draft && object === 'Task' && busyBookingTask(save.error) === id
         ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />
         : object === 'Task' && !draft && error === save.error && save.error && inputIssues.some(issue => issue.code === 'task_dependency')
           ? <TaskTransitionAlert id={id} status={typeof edits.status === 'string' ? edits.status : undefined}
               dark={dark} csrfToken={csrfToken} error={save.error} />
-        : !!error && <Alert dark={dark} tone="error" title={problem(error)}
+        : !!error && <Alert dark={dark} tone="error" title={error === failure ? writeProblem(error) : problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}
       {(failed || !!error) && <ButtonControl appearance={action} label={t('reload')} onClick={() => requestLeave(() => {
@@ -603,7 +628,7 @@ function CardSession(props: Props & {
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   const body = <>
     <FieldSet usage="card" locale={locale}>
-      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave}
+      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave} onReceipt={receivedWithoutProjection}
         resolveRebooking={object === 'Task' ? rebooking.resolveRebooking : undefined} previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
@@ -615,7 +640,7 @@ function CardSession(props: Props & {
           if (recordNeedsReload(reason)) setFailure(reason)
         }}
         paused={retiring || !snapshot || paused} access={checking ? 'checking' : membership || currentGrants?.includes('update') ? 'granted' : 'denied'}
-        error={t('error')} conflict={t('conflict')} problem={problem} /> : render(waiting ? undefined : row)}
+        error={t('error')} conflict={t('conflict')} problem={writeProblem} /> : render(waiting ? undefined : row)}
     </FieldSet>
     {draft && <footer className="flex shrink-0 justify-end px-2.5 py-1.25">
       <ButtonControl label={card('saveRecord')} appearance={{ ...primary, size: 'md' }}

@@ -421,13 +421,13 @@ func metadataError(w http.ResponseWriter, err error, submitted map[string]json.R
 			issues = append(issues, issue)
 			event.Reasons = append(event.Reasons, diagnostics.Reason{
 				Code: issue.Code, Severity: "error", Target: messages.TargetRef{Scope: "metadata", ObjectKey: issue.Object, Path: issue.Address()},
-				Message: messages.MessageRef{Key: issue.Code},
+				Message: messages.MessageRef{Key: issue.Code, Params: issue.Params},
 			})
 		}
 		if len(issues) == 0 {
 			event.Reasons = append(event.Reasons, diagnostics.Reason{Code: code, Severity: "error", Target: messages.TargetRef{Scope: "metadata", Path: []string{}}, Message: messages.MessageRef{Key: code}})
 		}
-		log.Printf("metadata validation: request=%s reasons=%d", event.EventID, len(event.Reasons))
+		recordhttp.LogDiagnostic(log.Default(), "metadata validation: request=%s reasons=%d", event.EventID, len(event.Reasons))
 		w.Header().Set(recordhttp.EventHeader, event.EventID)
 		reply(w, http.StatusBadRequest, struct {
 			Error      string                 `json:"error"`

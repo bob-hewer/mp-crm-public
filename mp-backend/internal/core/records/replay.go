@@ -13,6 +13,7 @@ import (
 type ReplayCommand struct {
 	Key, Object, Action string
 	ReadRequired        bool
+	MinimalPatchReceipt bool
 	Fingerprint         [32]byte
 }
 

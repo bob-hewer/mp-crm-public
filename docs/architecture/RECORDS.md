@@ -203,6 +203,8 @@ PostgreSQL commits the key, request fingerprint, HTTP status and projected respo
 
 A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. PostgreSQL retains the receipt key, fingerprint and status for the lifetime of the actor. A [maintenance job](../../mp-backend/internal/postgres/maintenance.go) can discard the response body after an ACL revision invalidates it. The key stays reserved.
 
+After a transport failure, the browser retries a record PATCH once with the same key and command and adds `Prefer: return=minimal`. An authorized replay still returns the saved row. If access or the projection has changed, the server can instead confirm a committed HTTP 200 for the same human subject, key and fingerprint with HTTP 204 and `Preference-Applied: return=minimal`. It returns no record data. This fallback excludes integration credentials and pending role publication. The card confirms the save, refreshes its permissions and leaves if read access was lost. Further edits require a newer authorized version. A bare 204 does not confirm a retry.
+
 ### Editing a server-side draft
 
 Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Closing the [creation card](RECORD_CARDS.md#editing-and-leaving) sends DELETE with the draft revision after any required confirmation. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
@@ -308,7 +310,12 @@ operation. Its UUID `eventId` matches the server validation log's request ID
 and `X-CRM-Event-ID` when field validation was logged. Retain that ID when
 projecting the event into a report or retry history. A second delivery of the
 same ID must not generate another notification. The ID grants no access.
-Recheck permissions for the current reader before exposing stored details.
+Server reports check the current reader’s permissions. A recipient can
+reread an already delivered [personal explanation](CLIENT_RUNTIME.md) without
+another server request. The server assigns the event ID. Client identifiers
+cannot override it. The validation logger reports an occurrence once with
+the total and at most 16 reason addresses. A logging failure leaves the
+response unchanged.
 
 Keep the operation `action` and `code` separate from each entry in `reasons`.
 Each reason includes a stable code, target and [portable message](LOCALIZATION.md#portable-messages).
@@ -317,6 +324,13 @@ as the issue. Preserve existing code-specific formatting and fallback when a
 translation is missing. A record target uses the decoded JSON Pointer segments
 (including zero-based indices), falling back to the field key. An empty path
 addresses the record. A workflow target identifies a node and input.
+Collection input paths use `[input, "0", column]` for a first-row cell.
+The optional `label` is a literal authorized caption. Independent cells and
+parameters are checked against the same initial frame. Any failure leaves
+the frame unchanged. The first 100 workflow input reasons are returned with
+the exact count omitted. Legacy clients can read the first `issue`.
+Environment settings use the same event with scope `environment` and
+a declared setting name. Rejected batches never reveal submitted values.
 `attribute` preserves a separate storage key. `causedBy` links authorized
 targets and actions. `row` is one-based. A producer omitting reasons sets
 `truncated` and includes positive `additional` only when the exact omitted

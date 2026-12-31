@@ -2,6 +2,7 @@ package config
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +55,7 @@ var oauthProviders = [...]struct{ name, id, secret string }{
 var oauthToken = regexp.MustCompile(`^[!-~]+$`)
 
 func (s *startup) oauthClients() (map[string]oauthClient, error) {
+	var invalid []error
 	clients := make(map[string]oauthClient)
 	for _, provider := range oauthProviders {
 		start := len(s.rows)
@@ -64,7 +66,7 @@ func (s *startup) oauthClients() (map[string]oauthClient, error) {
 				continue
 			}
 			if len(setting.value) > 1024 || !oauthToken.MatchString(setting.value) {
-				return nil, &InvalidSetting{Name: setting.name, Code: "invalid_oauth_credential"}
+				invalid = append(invalid, &InvalidSetting{Name: setting.name, Code: "invalid_oauth_credential"})
 			}
 		}
 		clients[provider.name] = client
@@ -72,6 +74,9 @@ func (s *startup) oauthClients() (map[string]oauthClient, error) {
 		for i := start; i < len(s.rows); i++ {
 			s.rows[i].OAuthReady = &ready
 		}
+	}
+	if len(invalid) > 0 {
+		return nil, errors.Join(invalid...)
 	}
 	return clients, nil
 }

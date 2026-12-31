@@ -27,7 +27,8 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   </Modal>
 }
 
-export function SortDialog({ dark, schema, order, available, apply, close }: Props & Screen & {
+export function SortDialog({ dark, schema, order, available, apply, close, focusDialog }: Props & Screen & {
+  focusDialog?: boolean
   order: LiveQuery['sort']
   available: string[]
   apply: (next: LiveQuery['sort']) => void
@@ -46,7 +47,7 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
     next.splice(index + step, 0, ...next.splice(index, 1))
     change(next)
   }
-  return <Modal open onClose={close} title={t('sortOrder')}>
+  return <Modal open onClose={close} title={t('sortOrder')} initialFocus={focusDialog ? "dialog" : undefined}>
     <FieldSet usage="admin">
       <div className="grid w-[34rem] max-w-full grid-cols-1 gap-3 p-3">
         <h2 className="font-semibold">{t('sortOrder')}</h2>

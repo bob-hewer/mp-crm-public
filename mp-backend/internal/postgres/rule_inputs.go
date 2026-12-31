@@ -17,15 +17,16 @@ import (
 type ruleInputs struct {
 	// Detail pages can omit a hint on one row without losing the hints on
 	// other rows. A mutation or draft still requires complete inputs.
-	page       bool
-	batchLinks bool
-	t          *recordTx
-	draft      *records.Graph
-	values     map[records.Ref]map[string]any
-	members    map[endpoint][]records.Ref
-	masks      map[records.Ref]metadata.RowScopes
-	computed   map[endpoint]map[string]any
-	numbers    map[endpoint]int64
+	page                bool
+	batchLinks          bool
+	t                   *recordTx
+	draft               *records.Graph
+	values              map[records.Ref]map[string]any
+	members             map[endpoint][]records.Ref
+	masks               map[records.Ref]metadata.RowScopes
+	computed            map[endpoint]map[string]any
+	calculationFailures map[endpoint]error
+	numbers             map[endpoint]int64
 }
 
 func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
@@ -87,6 +88,28 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 				}
 			}
 			in.values[ref] = row.Values
+			// A historical computation warning is already access-filtered. Preserve
+			// it separately from omitted (unreadable) attributes until a draft
+			// actually selects this member.
+			if in.draft != nil {
+				for _, warning := range row.Warnings {
+					var failure error
+					switch warning.Code {
+					case "calculation_failed":
+						failure = records.ErrInvalid
+					case "calculation_division_by_zero":
+						failure = expressions.ErrDivisionByZero
+					case "calculation_overflow":
+						failure = expressions.ErrCalculationOverflow
+					default:
+						continue
+					}
+					if in.calculationFailures == nil {
+						in.calculationFailures = map[endpoint]error{}
+					}
+					in.calculationFailures[endpoint{ref, warning.Field}] = failure
+				}
+			}
 		}
 	}
 	return nil

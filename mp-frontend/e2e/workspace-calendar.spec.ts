@@ -261,6 +261,16 @@ for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
       workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
       canManage: false, adminActions: Object.fromEntries(modules.map(key => [key, ['read']])),
     } }))
+    if (tasks) {
+      await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+      await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: [] } }))
+    }
+    if (crm) {
+      await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting' } }))
+      await page.route('**/api/web/records/Meeting/views', route => route.fulfill({ json: {
+        items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+      } }))
+    }
     // Even a previously loaded catalog cannot authorize disabled modules.
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Task', navigation: false, serviceOnly: true, actions },
@@ -298,16 +308,24 @@ for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
       { object: 'Task', navigation: false, serviceOnly: true, actions: [...actions, 'create'] },
       { object: 'Meeting', navigation: true, label: 'Meetings', actions, tasksEnabled: true },
     ] } }))
+    const scopes: string[] = []
+    await page.route('**/api/web/tasks/query', route => {
+      scopes.push(route.request().postDataJSON().scope)
+      return route.fulfill({ json: { items: [] } })
+    })
     await page.goto('/crm/tasks/crm-Meeting')
+    await expect(page).toHaveURL('/crm/tasks/all')
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     await expect(page.locator('[data-shell=menu]')).not.toContainText('Meetings')
-    await expect(page.getByRole('textbox', { name: 'Add task' })).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: 'Add task' })).toBeVisible()
+    expect(scopes).toEqual(['all'])
   })
   for (const [key, path] of [['crm', '/crm/Meeting'], ['tasks', '/crm/tasks']]) {
     if (modules.includes(key)) continue
     test('module grants reject a direct link to ' + path + ' · ' + label, async ({ page }) => {
       await workspace(page)
       await page.goto(path)
+      await expect(page).toHaveURL(crm ? '/crm/Meeting' : tasks ? '/crm/tasks' : '/crm/profile')
       await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     })
   }

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   IconArrowDown, IconArrowUp, IconPalette, IconCheck, IconChevronRight, IconLayoutGridAdd, IconEyeOff, IconPencil, IconTrash,
 } from '@tabler/icons-react'
-import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { colorIconLabels } from '../ui/ColorIconField'
@@ -118,11 +118,32 @@ type ColumnOptionsProps = Screen & {
   change: (next: RelationTable, resized?: boolean) => void
 }
 
+const TableDialog = createContext<(dialog: ReactNode) => void>(() => {})
+
+// Render the dialog outside the menu tree so its keyboard events cannot
+// reach a highlighted checkbox while the popup is closing.
+function TableDialogHost({ children }: { children: ReactNode }) {
+  const [dialog, present] = useState<ReactNode>()
+  return <TableDialog value={present}>{children}{dialog}</TableDialog>
+}
+
 function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, change }: ColumnOptionsProps) {
   const { t } = useLabels(dark)
-  const [editing, configure] = useState<'filter' | 'sort'>()
+  const present = useContext(TableDialog)
+  function configure(editing: 'filter' | 'sort') {
+    const close = () => present(null)
+    present(<>
+      {editing === 'filter' && <Filter focusDialog dark={dark} csrfToken={csrfToken} schema={schema} value={settings?.filter}
+        onClose={close} onApply={filter => {
+          change({ ...settings, filter: filter && z.record(z.string(), z.json()).parse(filter) })
+          close()
+        }} />}
+      {editing === 'sort' && <SortDialog focusDialog dark={dark} csrfToken={csrfToken} schema={schema}
+        available={valueFields(schema)} order={settings?.sort}
+        close={close} apply={sort => { change({ ...settings, sort: sort && [...sort] }); close() }} />}
+    </>)
+  }
   const columns = useRelationColumns(schema, settings, expanded)
-  const close = () => configure(undefined)
   if (!columns || columns.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   const source = { ...schema, fields: columns.fields }
   return <>
@@ -133,16 +154,8 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
       <Menu.Item className={row} closeOnClick={false} onClick={columns.retry}>{t('retry')}</Menu.Item>
     </>}
     {!expanded && !personal && <>
-      <Menu.Item className={row} closeOnClick={false} onClick={() => configure('filter')}>{t('filter')}</Menu.Item>
-      <Menu.Item className={row} closeOnClick={false} onClick={() => configure('sort')}>{t('sortOrder')}</Menu.Item>
-      {editing === 'filter' && <Filter dark={dark} csrfToken={csrfToken} schema={schema} value={settings?.filter}
-        onClose={close} onApply={filter => {
-          change({ ...settings, filter: filter && z.record(z.string(), z.json()).parse(filter) })
-          close()
-        }} />}
-      {editing === 'sort' && <SortDialog dark={dark} csrfToken={csrfToken} schema={schema}
-        available={valueFields(schema)} order={settings?.sort}
-        close={close} apply={sort => { change({ ...settings, sort: sort && [...sort] }); close() }} />}
+      <Menu.Item className={row} onClick={() => configure('filter')}>{t('filter')}</Menu.Item>
+      <Menu.Item className={row} onClick={() => configure('sort')}>{t('sortOrder')}</Menu.Item>
     </>}
   </>
 }
@@ -150,9 +163,9 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
 export function RelationTableMenu(props: ColumnOptionsProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('relatedTableOptions')
-  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label}
+  return <TableDialogHost><ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label}
     className={props.expanded ? undefined : 'h-control-sm rounded-md relation-heading-action'} />}
-    items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} />
+    items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} /></TableDialogHost>
 }
 
 export function PersonalRelationMenu({ subject, preference, settings, ...props }: Omit<ColumnOptionsProps, 'change' | 'personal'> & {
@@ -199,7 +212,7 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
   const target = targets.includes(selected) ? selected : targets[0] ?? ''
   const table = toMany(field.relation) && view === 'table'
   const available = objectKey.safeParse(target).success
-  const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available })
+  const source = useQuery({ ...schemaQuery(useSubject(), target, i18n.locale), enabled: table && available, gcTime: 15000, staleTime: 15000 })
   function applyTable(next: RelationTable) {
     const tables = { ...options.tables }
     if (Object.values(next).some(value => value !== undefined)) tables[target] = next
@@ -302,7 +315,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       'group-hover/placement:pointer-events-auto group-hover/placement:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 ' +
       'has-[[data-popup-open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 ' +
       (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>
-      <Menu.Root modal={false}>
+      <TableDialogHost><Menu.Root modal={false}>
         <Menu.Trigger render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
           className="h-control-xs w-icon-md" />} />
         <Menu.Portal container={portal}>
@@ -328,7 +341,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
-      </Menu.Root>
+      </Menu.Root></TableDialogHost>
     </div>
     {target && createPortal(
       <input ref={editor} autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
@@ -429,7 +442,7 @@ export function LayoutTools(props: LayoutToolsProps) {
   }
 
   return <>
-    <Menu.Root modal={false} open={open} onOpenChange={show}>
+    <TableDialogHost><Menu.Root modal={false} open={open} onOpenChange={show}>
       <Menu.Trigger render={<MoreButton aria-label={caption} data-layout-menu={kind}
         className={'h-control-sm me-1' + (table ? ' rounded-md relation-heading-action' : '')} />} />
       <Menu.Portal container={portal}>
@@ -544,7 +557,7 @@ export function LayoutTools(props: LayoutToolsProps) {
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
-    </Menu.Root>
+    </Menu.Root></TableDialogHost>
     {analytics && (catalog.isError ? <>
       <Alert dark={dark} tone="error" title={problem(catalog.error)} />
       <ButtonControl label={t('retry')} appearance={input} onClick={() => void catalog.refetch()} />

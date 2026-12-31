@@ -41,7 +41,11 @@ The editor groups visible factory options by object and field. Task status, stag
 
 The P1 checks in [translation-editor.test.ts](../../mp-frontend/src/workspace/translation-editor.test.ts) cover grouping, option identity and caption projection. [Browser checks](../../mp-frontend/e2e/workspace-builder-board.spec.ts) exercise search and focus across option and type sections.
 
+The entry editor checks public messages against the same restricted graph used at sign-in. Run `go generate ./internal/core/messages` from `mp-backend` after changing entry keys or catalog signatures. The generator writes the client entry key manifest and Go parameter signatures. Publication checks public references again, including nested links. Currency names and relative-day labels are installation messages. Number formatting, currency symbols and calendar formatting retain locale conventions.
+
 ## Portable messages
+
+Use the catalog entries `crm.listPair`, `crm.listLast` and `crm.listSeparator` for two-item, final and intermediate separators. Preserve spaces around the connector when editing these entries.
 
 [Go messages](../../mp-backend/internal/core/messages/messages.go) and the
 [client formatter](../../mp-frontend/src/message-ref.ts) share the
@@ -72,8 +76,10 @@ an em dash unless the resolver supplies a generic translation. In
 the current field only for the same record through the visible schema.
 The [editor](../../mp-frontend/src/ui/field-edit.tsx) retains rejected
 issues for each record session and resolves the current caption on render.
-Do not persist the resolved caption or send historical arguments without
-rechecking access. The import worker's internal row error retains the
+The [personal diagnostic snapshot](CLIENT_RUNTIME.md) preserves
+the explanation already given to its recipient. Only the authorized captions
+and public arguments for that occurrence may survive reload. Apply the reader’s
+current grants when requesting any new server report. The import worker's internal row error retains the
 wrapped cause. Never expose that diagnostic directly.
 
 - `{name}` inserts a scalar, explicit message, label or flat list of those

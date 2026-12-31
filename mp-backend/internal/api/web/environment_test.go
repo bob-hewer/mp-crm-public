@@ -87,6 +87,16 @@ func TestAdministratorAppliesOnlyValidatedOAuthChanges(t *testing.T) {
 	for _, name := range []string{"HTTP_PORT", "COMPOSE_FILE", "POSTGRES_PORT"} {
 		request("PUT", "session-csrf", strings.Replace(batch, "GOOGLE_OAUTH_CLIENT_ID", name, 1), 400)
 	}
+	_, rejected := request("PUT", "session-csrf", strings.NewReplacer("new-private", "invalid private", "updated", "bad id").Replace(batch), 400)
+	var event struct {
+		Diagnostic struct {
+			EventID string
+			Reasons []struct{ Label string }
+		}
+	}
+	if json.Unmarshal([]byte(rejected), &event) != nil || event.Diagnostic.EventID == "" || len(event.Diagnostic.Reasons) != 2 || event.Diagnostic.Reasons[0].Label != "GOOGLE_OAUTH_CLIENT_ID" || event.Diagnostic.Reasons[1].Label != "GOOGLE_OAUTH_CLIENT_SECRET" || strings.Contains(rejected, "bad id") {
+		t.Fatal("expected two safe OAuth issues")
+	}
 	_, problem := request("PUT", "session-csrf", strings.Replace(batch, "new-private", "invalid private", 1), 400)
 	if !strings.Contains(problem, "GOOGLE_OAUTH_CLIENT_SECRET") {
 		t.Fatal("missing safe field diagnostic")

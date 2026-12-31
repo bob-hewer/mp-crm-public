@@ -380,7 +380,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   deny()
   await table.getByRole('cell', { name: 'Updated' }).dblclick()
-  await expect.poll(capabilities).toBe(4)
+  await expect.poll(capabilities).toBe(3)
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(input).toHaveCount(0)
   expect(writes).toHaveLength(2)
@@ -1531,7 +1531,7 @@ test('grouped List aligns nested fields, retains selection and respects grants w
   })
   await page.route('**/api/web/records/Order/query', route => {
     expect(route.request().postDataJSON()).toMatchObject({ cursor: 'tail', includeRuleStates: true })
-    return route.fulfill({ json: { items: orders.slice(29) } })
+    return route.fulfill({ json: { items: [{ ...orders[29], version: 2 }, ...orders.slice(30)] } })
   })
   await page.route('**/api/web/records/Order/capabilities', route => {
     const { ids } = route.request().postDataJSON()
@@ -1985,7 +1985,7 @@ test('a pending search cannot select records from the previous table result', as
   await expect(all).not.toBeChecked()
 })
 
-test('table actions check a window on demand and target one record independently of selection', async ({ page }) => {
+test('table actions check each version once on demand and target one record independently of selection', async ({ page }) => {
   const second = 'c7361842-725b-4871-9e03-bcffb9e188ef'
   const run = '4efac0b4-a9bf-4c2b-9e5e-838bb27d3771'
   const first = { id, version: 5, values: { name: 'First', stage: 'new' } }
@@ -2115,7 +2115,7 @@ test('table actions check a window on demand and target one record independently
   await expect(page.getByText('Process started', { exact: true })).toHaveCount(0)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toHaveCount(0)
-  expect(submitted).toEqual([{ id }, { id }])
+  expect(submitted).toEqual([{ id }])
   await expect(checked).toBeChecked()
   await firstMenu.press('ArrowDown')
   await expect(remove).toBeVisible()
@@ -2132,7 +2132,7 @@ test('table actions check a window on demand and target one record independently
   await expect(firstMenu).toHaveCount(0)
   await expect(checked).toBeChecked()
   await expect(page).toHaveURL('/crm/Order')
-  expect(checks).toEqual(Array(4).fill({ ids: [id, second] }))
+  expect(checks).toEqual([{ ids: [second] }, { ids: [id] }])
 })
 
 test('opens authorized views in parallel with a slow schema and keeps the shell mounted on return', async ({ page }) => {
@@ -2531,12 +2531,12 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   expect(await measure(6)).toEqual(initial)
 })
 
-test('CSV validation shows retained reasons with their sheet positions and omitted count', async ({ page }) => {
+test('CSV validation shows retained reasons with their sheet positions and omitted count', async ({ page, iam, context }) => {
   const preview = { headers: ['Subject'], sample: [['Trial']], rows: 21, invalidRows: 0, errors: [],
     matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
   const errors = Array.from({ length: 20 }, (_, i) => ({ row: i + 2, field: 'name', code: 'required' }))
   const diagnostic = { eventId: id, code: 'invalid_sheet', truncated: true, additional: 1,
-    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', path: ['name'] }, message: { key: code } })) }
+    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', objectKey: 'Order', path: ['name'] }, message: { key: code } })) }
   let read = false
   await page.route('**/api/web/jobs/imports/preview', route => {
     const json = read ? { ...preview, invalidRows: 21, errors, diagnostic } : preview
@@ -2553,6 +2553,32 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
   await expect(modal.getByText('Row 21 · Subject')).toBeVisible()
   await expect(modal.getByRole('button', { name: 'Copy safe details' })).toBeVisible()
   await expect(modal.getByRole('button', { name: 'Start import' })).toHaveCount(0)
+  await page.route(/\/api\/web\/notifications(?:\?limit=20)?$/, route => route.fulfill({ json: { items: [], unread: 0 } }))
+  // Reload outside the object after access is withdrawn. History belongs to
+  // the recipient and must not dereference any record or field.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.route('**/api/web/records/Order/**', route => route.fulfill({ status: 403, json: { error: 'forbidden' } }))
+  // The default landing page may open Order itself. Use an unrelated
+  // destination and observe the entire reload, including history hydration.
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'revoked', items: [] } }))
+  const reads: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/records/Order/')) reads.push(request.url())
+  })
+  iam.preferences = { locale: 'ru' }
+  await page.goto('/crm/profile')
+  const bell = page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' })
+  await expect(bell).toBeVisible()
+  await bell.click()
+  const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(history.getByText(/Строка источника 21 · Subject · Заполните/)).toBeVisible()
+  await history.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied).toContain(id)
+  expect(copied).toContain('Subject')
+  expect(copied).toContain('Строка источника 21')
+  expect(copied).not.toContain('Trial')
+  expect(reads).toEqual([])
 })
 
 for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying · ' + locale, async ({ page, iam }) => {

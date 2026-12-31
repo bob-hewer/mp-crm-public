@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -190,6 +191,13 @@ type page struct {
 	Offset int           `json:"offset"`
 }
 
+// LogDiagnostic isolates failures of the configured output writer from the
+// response. Do not try to report a failed logger through the same sink.
+func LogDiagnostic(logger *log.Logger, format string, args ...any) {
+	defer func() { _ = recover() }()
+	logger.Printf(format, args...)
+}
+
 // A generated correlation ID groups multiple failures without logging the
 // request path, row IDs, submitted values, private messages or SQL diagnostics.
 func logValidation(logger *log.Logger, method string, route Route, revision string, failure error) string {
@@ -202,26 +210,28 @@ func logValidation(logger *log.Logger, method string, route Route, revision stri
 		var input *workflows.Issue
 		if errors.As(failure, &input) || errors.Is(failure, records.ErrInvalid) && strings.HasPrefix(route.operation, "outgoing_") {
 			id := records.NewID()
-			logger.Printf("workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
+			LogDiagnostic(logger, "workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
 			return id
 		}
 		return ""
 	}
 	request := records.NewID()
-	for _, issue := range issues {
+	var details strings.Builder
+	for _, issue := range issues[:min(16, len(issues))] {
 		object := issue.Object
 		if !metadata.ValidObjectKey(object) {
 			object = route.Object
 		}
-		if !fieldKey.MatchString(issue.Field) {
+		if issue.Code == "unknown_attribute" || !fieldKey.MatchString(issue.Field) {
 			issue.Field = ""
 		}
 		reason := issue.DiagnosticCode
 		if reason == "" {
 			reason = issue.Code
 		}
-		logger.Printf("record validation: request=%s method=%s action=%s revision=%s object=%q field=%q reason=%q", request, method, route.Action(method), revision, object, issue.Field, reason)
+		fmt.Fprintf(&details, " object=%q field=%q reason=%q", object, issue.Field, reason)
 	}
+	LogDiagnostic(logger, "record validation: request=%s method=%s action=%s revision=%s reasons=%d%s", request, method, route.Action(method), revision, len(issues), details.String())
 	return request
 }
 
@@ -344,7 +354,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !ok || version == 0 {
 			return Result{}, records.ErrInvalid
 		}
-		if r.Method == http.MethodDelete && route.Target.ID != "" && prefersRepresentation(r.Header) {
+		if r.Method == http.MethodDelete && route.Target.ID != "" && prefersReturn(r.Header, "representation") {
 			route.returnRepresentation = true
 			// The receipt stores the status and JSON body only. Confirm the
 			// preference on both the original success and a matching replay.
@@ -404,9 +414,16 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
-	return h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
+	// A browser retry can accept proof of completion without a now-private row.
+	// This fallback preference does not change the submitted command.
+	replay.MinimalPatchReceipt = p.KeyID == "" && r.Method == http.MethodPatch && route.ID != "" && route.Field == "" && prefersReturn(r.Header, "minimal")
+	result, failure = h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
 		return pinned.dispatch(r.Context(), p, route, r.Method, version, cmd)
 	})
+	if replay.MinimalPatchReceipt && failure == nil && result.Status == http.StatusNoContent {
+		w.Header().Set("Preference-Applied", "return=minimal")
+	}
+	return result, failure
 }
 
 func (h *Handler) executeReplay(ctx context.Context, p iam.Principal, replay records.ReplayCommand, perform func(*Handler) (Result, error)) (Result, error) {

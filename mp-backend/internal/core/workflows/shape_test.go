@@ -45,7 +45,9 @@ func TestWorkflowParameterComponents(t *testing.T) {
 		if !validParams(Parameters{"field": p}) || p.Equal(Parameter{Kind: p.Kind, Required: true}) {
 			t.Errorf("invalid component %s", tc.component)
 		}
-		got, ok := p.normalize(tc.input)
+		frame := Frame{}
+		err := (Parameters{"field": p}).Bind(frame, "input", map[string]any{"field": tc.input})
+		got, ok := frame["input.field"].Data, err == nil
 		if !ok || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s normalized to %#v (ok %v)", tc.component, got, ok)
 		}

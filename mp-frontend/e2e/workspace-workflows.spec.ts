@@ -333,6 +333,45 @@ test('a delegated monitor finds jobs and follows the old automation inbox link t
   expect(answered).toBe(true)
 })
 
+test('invalid assignment cells keep every reason and follow rows after deletion', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: [{
+    id: run, object, node: 'enter', waitRevision: 1, process: 'review', status: 'waiting',
+    form: { lines: { kind: 'json[]', label: 'Lines', columns: {
+      count: { label: 'Count', kind: 'integer', required: true }, contact: { label: 'Contact', kind: 'text', component: 'email', required: true },
+    } } },
+  }] } }))
+  const writes: unknown[] = []
+  await page.route('**/api/web/workflow-runs/' + run + '/answer', route => {
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/tasks/inbox/' + run)
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const dialog = page.getByRole('dialog')
+  const counts = dialog.getByRole('textbox', { name: 'Count' })
+  const contacts = dialog.getByRole('textbox', { name: 'Contact' })
+  await counts.first().fill('wrong')
+  await contacts.first().fill('bad')
+  await dialog.getByRole('button', { name: 'Add · Lines' }).click()
+  await counts.last().fill('other')
+  await dialog.getByRole('button', { name: 'Send answer' }).click()
+  const errors = dialog.locator('[data-field-help=issue]')
+  await expect(errors).toHaveCount(4)
+  await expect(counts.first()).toHaveAccessibleDescription(/Row 1.*whole number/)
+  await expect(contacts.first()).toHaveAccessibleDescription(/Row 1.*email/)
+  await expect(counts.nth(1)).toHaveAccessibleDescription(/Row 2.*whole number/)
+  await expect(contacts.nth(1)).toHaveAccessibleDescription(/Row 2.*Fill in this field/)
+  await dialog.getByRole('button', { name: /Remove.*Lines 1/ }).click()
+  await expect(counts.first()).toHaveValue('other')
+  await expect(contacts.first()).toHaveAccessibleDescription(/Row 1.*Fill in this field/)
+  await expect(errors).toHaveCount(2)
+  expect(writes).toEqual([])
+})
+
 test('a task move asks for a compatible type, an outcome or a person to book', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
@@ -446,10 +485,10 @@ test('manual phone input in a workflow limits the menu and accepts other interna
     { key: 'call', label: 'Call customer', object, scope: 'object', placements: ['button'], version: 1,
       parameters: { number: { kind: 'text', component: 'phone', label: 'Mobile' } } },
   ] } }))
-  let preview: unknown
-  await page.route('**/api/web/actions/call/preview', route => {
-    preview = route.request().postDataJSON()
-    return route.fulfill({ json: { version: 1 } })
+  let command: unknown
+  await page.route('**/api/web/actions/call/run', route => {
+    command = route.request().postDataJSON()
+    return route.fulfill({ json: { id: run, version: 1 } })
   })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'Call customer' }).click()
@@ -460,8 +499,8 @@ test('manual phone input in a workflow limits the menu and accepts other interna
   await page.keyboard.press('Escape')
   await page.getByRole('textbox', { name: 'Mobile' }).fill('+33123456789')
   await expect(country).toHaveAccessibleDescription('France +33')
-  await page.getByRole('button', { name: 'Check inputs' }).click()
-  await expect.poll(() => preview).toEqual({ values: { number: '+33123456789' } })
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect.poll(() => command).toEqual({ values: { number: '+33123456789' } })
 })
 
 test('manual currency input in a workflow uses the shared list and can clear an optional amount', async ({ page, iam }) => {
@@ -475,10 +514,10 @@ test('manual currency input in a workflow uses the shared list and can clear an 
     { key: 'charge', label: 'Charge order', object, scope: 'object', placements: ['button'], version: 1,
       parameters: { price: { kind: 'json', component: 'currency', label: 'Price' } } },
   ] } }))
-  const previews: unknown[] = []
-  await page.route('**/api/web/actions/charge/preview', route => {
-    previews.push(route.request().postDataJSON())
-    return route.fulfill({ json: { version: 1 } })
+  const commands: unknown[] = []
+  await page.route('**/api/web/actions/charge/run', route => {
+    commands.push(route.request().postDataJSON())
+    return route.fulfill({ json: { id: run, version: 1 } })
   })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'Charge order' }).click()
@@ -489,11 +528,14 @@ test('manual currency input in a workflow uses the shared list and can clear an 
   await expect(page.getByRole('option')).toHaveCount(2)
   await page.getByRole('option', { name: /USD/ }).click()
   await amount.fill('6.50')
-  await page.getByRole('button', { name: 'Check inputs' }).click()
-  await expect.poll(() => previews).toEqual([{ values: { price: { value: '6.50', currency: 'USD' } } }])
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect.poll(() => commands).toEqual([{ values: { price: { value: '6.50', currency: 'USD' } } }])
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'Charge order' }).click()
+  await amount.fill('6.50')
   await amount.clear()
-  await page.getByRole('button', { name: 'Check inputs' }).click()
-  await expect.poll(() => previews.at(1)).toEqual({})
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect.poll(() => commands.at(1)).toEqual({})
 })
 
 test('a task move prompts the initiator for the destination list and stage, then reports its pinned step name', async ({ page, iam }) => {
@@ -532,8 +574,6 @@ test('a task move prompts the initiator for the destination list and stage, then
   }
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'Forward to finance' }).click()
-  await page.getByRole('button', { name: 'Check inputs' }).click()
-  await page.getByRole('button', { name: 'Run process' }).click()
   for (const step of steps) {
     const dialog = page.getByRole('dialog', { name: /Choose .+ for the move/ })
     await dialog.getByRole('combobox', { name: step.label }).click()
@@ -545,7 +585,7 @@ test('a task move prompts the initiator for the destination list and stage, then
   expect(answers).toEqual(steps.map(step => ({ node: 'step4', values: { [step.field]: step.id } })))
 })
 
-test('a manual editor launch previews and executes only the selected input expression', async ({ page, iam }) => {
+test('a manual editor launch executes only the selected input expression', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
   await configureOrders(page)
@@ -570,11 +610,10 @@ test('a manual editor launch previews and executes only the selected input expre
   await dialog.getByRole('button', { name: 'Expression mode', exact: true }).click()
   await expect(dialog.getByRole('textbox', { name: 'Message' })).toHaveValue('Literal')
   await fx.click()
-  await dialog.getByRole('button', { name: 'Check inputs' }).click()
-  await dialog.getByRole('button', { name: 'Run process' }).click()
+  await dialog.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(dialog).toContainText('Process started')
   const payload = { inputBindings: { comment: { expression: '"Call first"' } } }
-  expect(sent).toEqual([payload, payload])
+  expect(sent).toEqual([payload])
 })
 
 test('saved card orders record launches with system commands and blocks a repeat while running', async ({ page, iam }) => {
@@ -631,7 +670,7 @@ test('saved card orders record launches with system commands and blocks a repeat
   await expect(check).toBeEnabled()
   await expect(card.getByText('Process started')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
-  expect(requests).toEqual(['/api/web/actions/first/preview', '/api/web/actions/first/run'])
+  expect(requests).toEqual(['/api/web/actions/first/run'])
 })
 
 test('global actions run from settings and over an open card without inheriting its record', async ({ page, iam }) => {
@@ -650,9 +689,9 @@ test('global actions run from settings and over an open card without inheriting 
     const request = route.request()
     expect(request.postDataJSON()).toEqual({ values: { message: 'Refresh now' } })
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    const preview = request.url().endsWith('/preview')
-    if (!preview) requests.push(request.headers()['idempotency-key'])
-    return route.fulfill(preview ? { json: { version: 1 } } : { status: 202, json: { version: 1, id: run } })
+    expect(request.url()).toMatch(/\/run$/)
+    requests.push(request.headers()['idempotency-key'])
+    return route.fulfill({ status: 202, json: { version: 1, id: run } })
   })
   const bolt = page.locator('[data-shell=rail]').getByRole('button', { name: 'Global actions' })
   async function launch() {
@@ -663,8 +702,7 @@ test('global actions run from settings and over an open card without inheriting 
     const dialog = page.getByRole('dialog', { name: 'Refresh catalog' })
     await expect(dialog.getByRole('combobox')).toHaveCount(0)
     await dialog.getByRole('textbox', { name: 'Message' }).fill('Refresh now')
-    await dialog.getByRole('button', { name: 'Check inputs' }).click()
-    await dialog.getByRole('button', { name: 'Run process' }).click()
+    await dialog.getByRole('button', { name: 'Run', exact: true }).click()
     await expect(dialog).toContainText('Process started')
     await dialog.getByRole('button', { name: 'Close' }).click()
     await expect(dialog).toHaveCount(0)
@@ -709,13 +747,12 @@ test('an object action from the list checks its input before starting the proces
   await page.getByRole('button', { name: 'Prepare shipment' }).click()
   const dialog = page.getByRole('dialog', { name: 'Prepare shipment' })
   await dialog.getByRole('textbox', { name: 'Message' }).fill('Call first')
-  await dialog.getByRole('button', { name: 'Check inputs' }).click()
-  await dialog.getByRole('button', { name: 'Run process' }).click()
+  await dialog.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(dialog).toContainText('Process started')
-  expect(called).toEqual(['/api/web/actions/ship/preview', '/api/web/actions/ship/run'])
+  expect(called).toEqual(['/api/web/actions/ship/run'])
 })
 
-test('previews exactly the checked records, invalidates a changed input and launches the reviewed selection', async ({ page, iam }) => {
+test('launches exactly the checked records with the final input', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const ids = ['f289157c-7c50-4aeb-8e61-d1894a33a676', 'f289157c-7c50-4aeb-8e61-d1894a33a677',
     'f289157c-7c50-4aeb-8e61-d1894a33a678']
@@ -728,10 +765,6 @@ test('previews exactly the checked records, invalidates a changed input and laun
     const body = request.postDataJSON()
     submitted.push(body)
     expect(body.ids).toEqual([ids[0], ids[2]])
-    if (new URL(request.url()).pathname.endsWith('/preview')) {
-      expect(request.headers()['idempotency-key']).toBeUndefined()
-      return route.fulfill({ json: { version: 1 } })
-    }
     expect(request.headers()['idempotency-key']).toBeTruthy()
     return route.fulfill({ status: 202, json: { version: 1, id: run } })
   })
@@ -761,20 +794,13 @@ test('previews exactly the checked records, invalidates a changed input and laun
   await ship.click()
   const dialog = page.getByRole('dialog', { name: 'Prepare shipment' })
   await expect(dialog).toContainText('Selected records · 2')
-  const check = dialog.getByRole('button', { name: 'Check inputs' })
-  const start = dialog.getByRole('button', { name: 'Run process' })
+  const start = dialog.getByRole('button', { name: 'Run', exact: true })
   const note = dialog.getByRole('textbox', { name: 'Message' })
-  await check.click()
-  expect(submitted).toHaveLength(0)
   await note.fill('Morning')
-  await check.click()
-  await expect(start).toBeVisible()
   await note.fill('Evening')
-  await expect(start).toHaveCount(0)
-  await check.click()
   await start.click()
   await expect(dialog).toContainText('Process started')
-  expect(submitted).toEqual(['Morning', 'Evening', 'Evening'].map(comment => ({ ids: [ids[0], ids[2]], values: { comment } })))
+  expect(submitted).toEqual([{ ids: [ids[0], ids[2]], values: { comment: 'Evening' } }])
 })
 
 test('the workflow palette drops a step at the cursor after zoom and pan and saves its position in graph coordinates', async ({ page, iam }) => {
@@ -2567,7 +2593,7 @@ test('one record action handles two forms in turn and retries only the failed su
   await expect(details).toContainText('Failed · Ship order')
   await details.getByRole('button', { name: 'Retry failed step' }).click()
   await expect(details).toContainText('Running · Ship order')
-  expect(commands).toEqual(['preview', 'run', run, delivery, 'retry'])
+  expect(commands).toEqual(['run', run, delivery, 'retry'])
 })
 
 test('a rejected launch updates the form and keeps compatible input without resubmitting', async ({ page, iam }) => {
@@ -2582,7 +2608,6 @@ test('a rejected launch updates the form and keeps compatible input without resu
   }] } }))
   await page.route('**/api/web/actions/ship/*', route => {
     requests.push(route.request().url().split('/').at(-1)!)
-    if (requests.length === 1) return route.fulfill({ json: { version } })
     version = 2
     return route.fulfill({ status: 400, json: { error: 'invalid_workflow' } })
   })
@@ -2591,11 +2616,100 @@ test('a rejected launch updates the form and keeps compatible input without resu
   const dialog = page.getByRole('dialog')
   const input = dialog.getByRole('textbox', { name: 'Message' })
   await input.fill('Morning')
-  await dialog.getByRole('button', { name: 'Check inputs' }).click()
-  await dialog.getByRole('button', { name: 'Run process' }).click()
+  await dialog.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(dialog.getByRole('textbox', { name: 'Reason' })).toBeEditable()
   await expect(input).toHaveValue('Morning')
   await expect(dialog).toContainText('The action form changed')
-  await dialog.getByRole('button', { name: 'Check inputs' }).click()
-  expect(requests).toEqual(['preview', 'run'])
+  expect(requests).toEqual(['run'])
+})
+
+test('workflow withdrawal recovery confirms the new revision without replacing local edits', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Review', scope: 'object', object, start: 'later',
+    nodes: { end: { kind: 'end' }, later: { kind: 'wait', seconds: 60, next: 'end' } } }
+  let revision = 1, published = 1
+  const changes: unknown[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/review', route => {
+    if (route.request().method() === 'PUT') changes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { definition, revision, published, workingVersion: 1 } })
+  })
+  await page.route('**/api/web/admin/workflows/review/publish', async route => {
+    changes.push(route.request().postDataJSON())
+    await gate
+    revision++
+    published = 0
+    return route.abort()
+  })
+  await page.goto('/crm/workflows/review')
+  const seconds = page.getByLabel('Seconds', { exact: true })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  const before = await publish.boundingBox()
+  await seconds.fill('65')
+  await seconds.fill('66')
+  await expect(seconds).toBeFocused()
+  await expect(save).toBeDisabled()
+  await expect(publish).toHaveAttribute('aria-busy', 'true')
+  expect(await publish.boundingBox()).toEqual(before)
+  release()
+  await expect(save).toBeEnabled()
+  await expect(seconds).toHaveValue('66')
+  await save.click()
+  await expect(save).toBeDisabled()
+  expect(changes).toEqual([{ revision: 1, published: 1, active: false }, { revision: 2, published: 0,
+    definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 66 }) }) }) }])
+})
+
+test('an obsolete required field cannot block a compatible launch or duplicate a retry', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await configureOrders(page)
+  const requests: { path: string; key: string; body: unknown }[] = []
+  await page.route('**/api/web/actions/ship/*', route => {
+    const req = route.request()
+    requests.push({ path: new URL(req.url()).pathname, key: req.headers()['idempotency-key'], body: req.postDataJSON() })
+    return requests.length === 1 ? route.abort() : route.fulfill({ status: 202, json: { id: run, version: 2 } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Prepare shipment' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Prepare shipment' })
+  const start = dialog.getByRole('button', { name: 'Run', exact: true })
+  await expect(dialog.getByRole('button', { name: 'Check inputs' })).toHaveCount(0)
+  await start.click()
+  await expect(dialog).toContainText('Launch result unknown')
+  await expect(dialog.getByRole('textbox', { name: 'Message' })).toBeDisabled()
+  await start.click()
+  await expect(dialog).toContainText('Process started')
+  expect(requests).toEqual([{ path: '/api/web/actions/ship/run', key: expect.any(String), body: {} }, requests[0]])
+})
+
+test('one click on a global command without parameters starts it and reports withdrawal', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const action = { key: 'sync', scope: 'global', object: '', label: 'Sync', placements: ['button'], version: 1 }
+  const requests: string[] = []
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: requests.length > 1 ? [] : [action] } }))
+  await page.route('**/api/web/actions/sync/*', route => {
+    const req = route.request()
+    expect(req.postDataJSON()).toEqual({})
+    requests.push(new URL(req.url()).pathname)
+    return requests.length === 1 ? route.fulfill({ status: 202, json: { id: run, version: 1 } })
+      : route.fulfill({ status: 404, json: { error: 'not_found' } })
+  })
+  await page.goto('/crm/profile')
+  const bolt = page.getByRole('button', { name: 'Global actions' })
+  const sync = page.getByRole('button', { name: 'Sync', exact: true })
+  await bolt.click()
+  await sync.click()
+  const dialog = page.getByRole('dialog', { name: 'Sync' })
+  await expect(dialog).toContainText('Process started')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await bolt.click()
+  await sync.click()
+  await expect(page.getByText('This action is no longer available.')).toBeVisible()
+  await expect(bolt).toHaveCount(0)
+  expect(requests).toEqual(['/api/web/actions/sync/run', '/api/web/actions/sync/run'])
 })

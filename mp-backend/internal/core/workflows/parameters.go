@@ -94,60 +94,108 @@ func (params Parameters) declare(f Frame, prefix string) {
 	}
 }
 
-func (p Parameter) normalize(value any) (any, bool) {
+func (p Parameter) checked(value any, address Issue, issues *inputIssues) any {
+	reject := func(code string) any {
+		address.Code = code
+		issues.add(address)
+		return nil
+	}
 	if value == nil {
-		return nil, !p.Required
+		if p.Required {
+			return reject("required")
+		}
+		return nil
 	}
-	v, ok := normalize(p.Kind, value)
+	item, list := strings.CutSuffix(p.Kind, "[]")
+	if !list {
+		v, ok := records.QueryScalar(p.Kind, value)
+		if !ok {
+			return reject("invalid_" + p.Kind)
+		}
+		if len(p.Options) > 0 && !slices.Contains(p.Options, v.(string)) {
+			return reject("invalid_choice")
+		}
+		if p.Component == "" {
+			return v
+		}
+		if p.Required && records.MissingRequiredInput(p.Component, v) {
+			return reject("required")
+		}
+		result, ok := p.normalizeComponent(v)
+		if ok {
+			return result
+		}
+		switch p.Component {
+		case "currency":
+			return reject("invalid_money")
+		case "duration":
+			return reject("duration_range")
+		case "short_text", "long_text":
+			return reject("invalid_text")
+		default:
+			return reject("invalid_" + p.Component)
+		}
+	}
+	items, ok := value.([]any)
 	if !ok {
-		return nil, false
+		return reject("expected_array")
 	}
-	if p.Component != "" {
-		return p.normalizeComponent(v)
+	if len(items) > MaxIterations {
+		return reject("max_items")
 	}
-	if p.Target != "" && p.Kind == "uuid[]" && p.Required && len(v.([]any)) == 0 {
-		return nil, false
+	if len(items) == 0 && p.Required && (p.Target != "" || p.Component != "" || len(p.Options) > 0 || len(p.Columns) > 0) {
+		return reject("required")
 	}
-	if len(p.Options) > 0 {
-		items, list := v.([]any)
-		if !list {
-			items = []any{v}
+	result := make([]any, len(items))
+	columns := slices.Sorted(maps.Keys(p.Columns))
+	for i, raw := range items {
+		row := address
+		if row.Row == 0 {
+			row.Row = i + 1
 		}
-		if p.Required && len(items) == 0 {
-			return nil, false
+		v, ok := records.QueryScalar(item, raw)
+		if !ok || raw == nil {
+			row.Code = "invalid_" + item
+			issues.add(row)
+			continue
 		}
-		for _, item := range items {
-			s, _ := item.(string)
-			if !slices.Contains(p.Options, s) {
-				return nil, false
-			}
-		}
-	}
-	if len(p.Columns) > 0 {
-		rows, ok := v.([]any)
-		if !ok || p.Required && len(rows) == 0 {
-			return nil, false
-		}
-		for _, item := range rows {
-			row, ok := item.(map[string]any)
+		if len(columns) > 0 {
+			cells, ok := v.(map[string]any)
 			if !ok {
-				return nil, false
+				row.Code = "invalid_row"
+				issues.add(row)
+				continue
 			}
-			for name := range row {
-				if _, ok := p.Columns[name]; !ok {
-					return nil, false
+			for key := range cells {
+				if _, known := p.Columns[key]; !known {
+					row.Code = "unknown_property"
+					issues.add(row)
+					break
 				}
 			}
-			for name, col := range p.Columns {
-				cell, ok := col.normalize(row[name])
-				if !ok {
-					return nil, false
+			for _, key := range columns {
+				col := p.Columns[key]
+				cell := row
+				cell.Column = key
+				cell.Label = strings.Trim(strings.Join([]string{address.Label, col.Label}, " · "), " ·")
+				cells[key] = col.checked(cells[key], cell, issues)
+			}
+		} else if len(p.Options) > 0 && !slices.Contains(p.Options, v.(string)) {
+			row.Code = "invalid_choice"
+			issues.add(row)
+		} else if p.Component != "" {
+			v, ok = records.NormalizeFieldAtom(p.Component, item, v)
+			if !ok {
+				row.Code = "invalid_" + strings.TrimPrefix(p.Component, "multi_")
+				if p.Component == "string_array" {
+					row.Code = "invalid_text"
 				}
-				row[name] = cell
+				issues.add(row)
 			}
 		}
+		result[i] = v
 	}
-	return v, true
+	return result
 }
 
 func (p Parameter) normalizeComponent(v any) (any, bool) {
@@ -163,19 +211,6 @@ func (p Parameter) normalizeComponent(v any) (any, bool) {
 		amount, _ := money["value"].(string)
 		code, _ := money["currency"].(string)
 		return money, fieldtypes.ValidDecimal(amount) && fieldtypes.ValidCurrency(code)
-	}
-	if p.Required && records.MissingRequiredInput(p.Component, v) {
-		return nil, false
-	}
-	if items, list := v.([]any); list {
-		for i, item := range items {
-			normalized, ok := records.NormalizeFieldAtom(p.Component, "text", item)
-			if !ok {
-				return nil, false
-			}
-			items[i] = normalized
-		}
-		return items, true
 	}
 	return records.NormalizeFieldAtom(p.Component, p.Kind, v)
 }

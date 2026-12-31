@@ -169,6 +169,8 @@ func (in *ruleInputs) computedAttribute(ref records.Ref, field, attr string) (an
 		if err != nil {
 			return nil, err
 		}
+	} else if err := in.calculationFailures[endpoint{ref, field}]; err != nil {
+		return nil, err
 	}
 	value, ok := values[attr]
 	if !ok {
