@@ -32,7 +32,7 @@ const codes = [
   'unknown_member', 'unknown_operation', 'unsupported_format', 'unsupported_shape',
   'value_out_of_range',
   'invalid_date', 'invalid_datetime', 'invalid_uuid', 'invalid_row', 'invalid_json', 'invalid_rich_text',
-  'calculation_overflow', 'invalid_contact_kind', 'unsupported_option_source',
+  'calculation_division_by_zero', 'calculation_failed', 'calculation_overflow', 'invalid_contact_kind', 'unsupported_option_source',
   'invalid_item', 'invalid_document', 'unknown_attribute', 'invalid_role_key', 'unique_conflict', 'invalid_configuration',
   'invalid_binding', 'invalid_money', 'unique',
   'unknown_property', 'invalid_package_value', 'invalid_catalog_name', 'invalid_catalog_key',

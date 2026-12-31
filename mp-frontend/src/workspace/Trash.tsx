@@ -66,16 +66,16 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   }
   const submit = useMutation({
     ...quiet,
-    mutationFn: async () => {
+    mutationFn: async (_retire: typeof retire) => {
       const { body, key: idempotencyKey } = preview.data!
       if (operation === 'delete') return request(path + '?version=' + body.version, { method: 'DELETE', csrfToken, idempotencyKey })
       return request(operation === 'restore' ? 'records/' + schema.object + '/trash/' + row.id + '/restore' : path + '/archive',
         { method: 'POST', csrfToken, idempotencyKey, body })
     },
     onError(error) { preview.reset(); repair(error) },
-    onSuccess() {
+    onSuccess(_, retireAtSubmission) {
       reset()
-      if (operation !== 'restore') retire(schema.object, row.id, true)
+      if (operation !== 'restore') retireAtSubmission(schema.object, row.id, true)
       done()
     },
   })
@@ -140,7 +140,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     </Modal>}
     {preview.data && <MessageDialog open dark={dark} tone={restoring ? 'warning' : 'error'} title={t(operation)}
       description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join(' × ')).join(', ') + ')'}
-      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate() } }}
+      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate(retire) } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
     {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {onDismiss && !correcting && !!error && <ButtonControl label={t('close')} appearance={action} onClick={cancel} />}

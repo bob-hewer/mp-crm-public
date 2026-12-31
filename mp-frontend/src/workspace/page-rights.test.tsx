@@ -125,3 +125,19 @@ it('shares pending and completed page grants with editors and requests only miss
   }
   expect(requests).toEqual([[a.id, b.id], [c.id]])
 })
+
+it('retries every row of a failed batch together without reporting a denial', async () => {
+  const client = new QueryClient()
+  const rows = [row(), row()]
+  const read = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(grants(rows.map(item => item.id)))
+  vi.stubGlobal('fetch', read)
+  const { result } = renderHook(() => useBoardRights(schema, rows, 'csrf', 1), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(result.current.rights.every(query => query.isError)).toBe(true))
+  expect(rows.map(result.current.access)).toEqual(['checking', 'checking'])
+  await Promise.all(result.current.rights.map(query => query.refetch()))
+  await waitFor(() => expect(rows.map(result.current.access)).toEqual(['granted', 'granted']))
+  expect(read).toHaveBeenCalledTimes(2)
+})

@@ -16,7 +16,7 @@ import type { ShellLabels } from '../ui/shell/shell-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
-import { parameterTitle } from './workflow-labels'
+import { parameterTitle, workflowFeedback } from './workflow-labels'
 import { actionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, compatibleInput, projectInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
@@ -180,7 +180,7 @@ export function useDirectAction(dark: boolean, csrfToken: string, allowExpressio
   return {
     launch, busy: run.isPending,
     feedback: updated && run.variables ? <WorkflowDialog allowExpressions={allowExpressions} dark={dark} csrfToken={csrfToken} ids={run.variables.ids.length ? run.variables.ids : undefined}
-      picked={{ action: updated, title: updated.button?.label || updated.label }} updated
+      picked={{ action: updated, title: updated.button?.label || updated.label }} updated initialError={run.error}
       close={() => { setUpdated(undefined); reset() }} /> : <>
       {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
         {run.isError && <span role="alert">{!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404 ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
@@ -383,9 +383,27 @@ function LaunchForms({ dark, csrfToken, launches, close }: LaunchProps) {
     picked={{ title: workflowTaskTitle(task, key => i18n._('workflows.' + key)), task }} onAnswer={() => resume(value => value + 1)} />
 }
 
-export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withdrawn, updated, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
+// CollectionControl preserves row references on removal and reorder. An edit
+// replaces only its own row, so keep errors on unchanged sibling cells too.
+function retainCellIssues(error: RecordRequestError, input: string, before: Record<string, string>[], after: Record<string, string>[]) {
+  if (!error.diagnostic) return error
+  const reasons = error.diagnostic.reasons.flatMap(reason => {
+    const [name, , column] = reason.target.path
+    if (reason.target.scope !== 'workflow' || name !== input) return [reason]
+    if (!reason.row || !column) return []
+    const original = before[reason.row - 1]
+    if (!original) return []
+    let index = after.indexOf(original)
+    if (index < 0 && after.length === before.length) index = reason.row - 1
+    if (index < 0 || original[column] !== after[index][column]) return []
+    return [{ ...reason, row: index + 1, target: { ...reason.target, path: [name, String(index), column] } }]
+  })
+  return new RecordRequestError(error.status, error.code, error.issues, error.current, error.action, undefined, { ...error.diagnostic, reasons })
+}
+
+export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withdrawn, updated, initialError, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
   allowExpressions?: boolean; id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean
-  updated?: boolean; withdrawn?: boolean; close: () => void; onAnswer?: () => void
+  initialError?: unknown; updated?: boolean; withdrawn?: boolean; close: () => void; onAnswer?: () => void
 }) {
   const { t, i18n, input, primary, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
@@ -417,6 +435,14 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const invalidTargets = action?.scope === 'record' ? targets.length !== 1 :
     action?.scope === 'selection' && (!targets.length || targets.length > 200)
 
+  // Keep the rejection for untouched controls even after a sibling changes.
+  // Reformat on render so that switching language never freezes old labels.
+  const [rejection, rejectInput] = useState(initialError)
+  const [corrected, correct] = useState<Set<string>>(new Set())
+  const reasons = workflowFeedback(rejection, Object.fromEntries(fields), feedbackLabels(i18n.locale === 'en' ? 'en' : 'ru'), w)
+  if (rejection instanceof RecordRequestError && !rejection.diagnostic?.reasons.length && rejection.workflowIssue) {
+    reasons[rejection.workflowIssue.input] = text('invalid')
+  }
   async function refreshForm(action: PublishedAction) {
     const catalog = await publishedActions().catch(() => undefined)
     if (catalog) {
@@ -438,6 +464,14 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => compatibleInput(previous[name], current[name]))))
         inform(true)
         replace(next)
+        // Removed rows can shift indices. Keep the form-level explanation,
+        // but never pin an old index to a different row.
+        correct(new Set(Object.keys(draft).filter(name => {
+          const old = draft[name]
+          const next = retained[name]
+          return typeof old === 'object' && !Array.isArray(old) &&
+            (typeof next !== 'object' || Array.isArray(next) || next.rows.length !== old.rows.length)
+        })))
         setIssues({})
         return true
       }
@@ -448,6 +482,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
     ...quiet,
     mutationFn: async (decision: boolean | undefined) => {
       inform(false)
+      rejectInput(undefined)
+      correct(new Set())
       if (retry && action) {
         setStarted(await startAction(action, csrfToken, retry.body, retry.key))
         return
@@ -503,6 +539,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
       }
     },
     onError: async error => {
+      rejectInput(error)
       // Keep submission blocked until the card has checked whether this question still exists.
       if (task && (controlDenied(error) || error instanceof RecordRequestError && error.status === 409)) {
         await refreshAssignments()
@@ -517,8 +554,6 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         }
         if (error instanceof RecordRequestError && [400, 409, 422].includes(error.status) && await refreshForm(action)) return
       }
-      const field = error instanceof RecordRequestError && error.workflowIssue?.input
-      if (field && fields.some(([name]) => name === field)) setIssues({ [field]: text('invalid') })
     },
   })
   const pending = submit.isPending
@@ -565,22 +600,29 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
                 ? w({ outcome: 'taskMoveOutcome', taskTypeId: 'taskMoveType', stageId: 'targetStage', listId: 'targetList' }[task.taskMove.field])
                 : approval && name === 'comment' ? w('approvalComment') : parameterTitle(name, field, w)
               function invalidate() {
-                setIssues(previous => ({ ...previous, [name]: '' }))
+                correct(previous => new Set(previous).add(name))
+                setIssues(previous => Object.hasOwn(previous, name) || reasons[name] ? { ...previous, [name]: '' } : previous)
                 submit.reset()
               }
               function update(value: WorkflowValue) {
                 setDraft(previous => ({ ...previous, [name]: value }))
-                invalidate()
+                const previous = draft[name]
+                if (rejection instanceof RecordRequestError && rejection.diagnostic &&
+                    typeof previous === 'object' && !Array.isArray(previous) && typeof value === 'object' && !Array.isArray(value)) {
+                  rejectInput(retainCellIssues(rejection, name, previous.rows, value.rows))
+                  submit.reset()
+                } else invalidate()
               }
               function formula(active: boolean, source = formulas[name]?.source ?? '') {
                 setFormulas(previous => ({ ...previous, [name]: { active, source } }))
                 invalidate()
               }
-              const issue = Object.hasOwn(issues, name) ? issues[name] : undefined
+              const rejected = !corrected.has(name) && reasons[name] ? { error: rejection, name } : undefined
+              const issue = rejected ? reasons[name] : Object.hasOwn(issues, name) ? issues[name] : undefined
               if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
                 disabled={locked} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
               // Collection editors initialize local rows from the projected draft on publication.
-              const entry = <WorkflowInput key={name + ':' + action?.version} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
+              const entry = <WorkflowInput rejected={rejected} key={name + ':' + action?.version} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
                   ? task.taskMove.boardId ?? null : undefined}
                 bookingBoard={task?.taskMove?.field === 'resourceId' ? task.taskMove.boardId ?? null : undefined}
@@ -602,7 +644,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}
-        {changed && <Alert tone="warning" dark={dark} title={text('updated')} />}
+        {changed && <Alert tone="warning" dark={dark} title={text('updated')}
+          description={rejection instanceof RecordRequestError && rejection.diagnostic ? problem(rejection) : undefined} />}
         {error && !withdrawn && !changed && !unavailable && <Alert tone="error" dark={dark} title={retry ? text('uncertain') : error instanceof RecordRequestError && error.status === 409
           ? text('changed') : problem(error)} description={approval && submit.isError ? (submit.variables ? approve : reject) : undefined} />}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={dismiss} disabled={pending} />

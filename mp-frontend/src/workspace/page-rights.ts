@@ -1,6 +1,6 @@
 import { useContext } from 'react'
 import { useQueries } from '@tanstack/react-query'
-import type { RecordRow } from '../records'
+import { RecordRequestError, type RecordRow } from '../records'
 import { quiet, readCapabilities, RightsRevision, rightsKey, useSubject } from './runtime'
 import type { Schema } from './schema'
 
@@ -11,7 +11,7 @@ export function useBoardRights(schema: Schema | undefined, rows: RecordRow[], cs
   const pages = [{ items: rows }]
   const subject = useSubject()
   const { rights, grants, rowsByQuery } = usePageRights(schema, pages, csrfToken, { subject, acl, backlogAcl })
-  const checking = new Set(rights.flatMap((page, index) => page.isFetching ? [rowsByQuery[index].id] : []))
+  const checking = new Set(rights.flatMap((page, index) => page.isFetching || page.isError && !(page.error instanceof RecordRequestError && page.error.status === 403) ? [rowsByQuery[index].id] : []))
   return {
     rights, grants,
     access(row: RecordRow): 'checking' | 'granted' | 'denied' {

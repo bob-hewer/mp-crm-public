@@ -1,4 +1,6 @@
 {
+  "calculation_division_by_zero": "Division by zero. Choose a nonzero divisor.",
+  "calculation_failed": "Calculation failed. Check the field values and formula.",
   "division_by_zero": "Choose a nonzero divisor.",
   "non_integral": "Enter a whole number without a fractional part.",
   "duplicate_image_field": "Keep only one active image field.",

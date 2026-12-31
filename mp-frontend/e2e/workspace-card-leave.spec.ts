@@ -220,7 +220,7 @@ test('local rejection cancels the original close, even after correction', async 
 })
 
 for (const [status, message] of [
-  [400, 'Fill in this field'], [403, 'Access denied or the item is no longer available'], [409, 'The data has changed. Check the latest version before trying again.'], [500, 'Could not complete the request'],
+  [400, 'Fill in this field'], [403, 'You do not have permission for this action'], [409, 'The data has changed. Check the latest version before trying again.'], [500, 'Service unavailable. Check the result when the service recovers.'],
 ] as const) {
   test('a rejected save (' + status + ') drops the requested row and keeps the input', async ({ page }) => {
     const { title, card, row } = await openOrders(page)

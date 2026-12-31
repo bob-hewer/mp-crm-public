@@ -296,18 +296,20 @@ function WorkspaceContent({ session, appearance }: Props) {
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
   const [recovered, explainRecovery] = useState<string>()
-  const retire = useRef<(object: string, id: string, removed?: boolean) => void>(() => {})
-  const retireCard = useCallback((object: string, id: string, removed?: boolean) => retire.current(object, id, removed), [])
+  const retire = useRef<(key: string, object: string, id: string, removed?: boolean) => void>(() => {})
+  const retireCard = useCallback((object: string, id: string, removed?: boolean) => retire.current(location.key, object, id, removed), [location.key])
   const retired = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    retire.current = (name, id, removed) => {
+    retire.current = (entry, name, id, removed) => {
+      if (entry !== location.key) return
       if (route.object !== name || route.key !== id || route.section !== 'record' || retired.current === location.key) return
       retired.current = location.key
       const next = recoveryRoute(route, state, key =>
         items.some(item => item.object === key && item.actions.includes('read')) ||
-        key === 'tasks' && tasksEnabled || key === 'search' && !!global.results, service, home)
-      explainRecovery(removed ? undefined : next.path)
-      void navigate(next.path, { replace: true, state: next.state })
+        key === 'tasks' && tasksEnabled || key === 'calendar' && available.includes('calendar') || key === 'search' && !!global.results, service, home)
+      const recovery = removed ? undefined : crypto.randomUUID()
+      explainRecovery(recovery)
+      void navigate(next.path, { replace: true, state: { ...next.state, recovery } })
     }
     return () => { retire.current = () => {} }
   })
@@ -315,6 +317,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (route.object && route.key && route.section === 'record' && result.isSuccess && preferences.read.isSuccess &&
       !items.some(item => item.object === route.object)) retireCard(route.object, route.key)
   }, [route, result.isSuccess, preferences.read.isSuccess, items, retireCard])
+
+  useEffect(() => {
+    if (recovered && state?.recovery !== recovered && retired.current !== location.key) explainRecovery(undefined)
+  }, [location.key, state, recovered])
 
   function leaveCard(proceed: () => void) {
     if (requestLeave.current) requestLeave.current(proceed)
@@ -574,7 +580,7 @@ function WorkspaceContent({ session, appearance }: Props) {
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
-      {recovered === pathname && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
+      {recovered && recovered === state?.recovery && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
         title={i18n._('crm.returned', { destination: pageTitle })} />}
       {object !== 'search' && <h1 className="sr-only" aria-current="page">{pageTitle}</h1>}
       {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&

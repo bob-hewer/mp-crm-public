@@ -375,3 +375,19 @@ it('discards incompatible cells without reordering rows or submitting empty reco
     { qty: '3', color: 'red', note: 'old' }, { color: 'red' }, { qty: '2', color: 'blue' },
   ] })).toEqual({ rows: [{ qty: '3' }, { qty: '2', color: 'blue' }] })
 })
+
+it('binds every rejected action parameter and preserves the other explanation during correction', async () => {
+  const reasons = [['quantity', 'invalid_integer'], ['quantity', 'required'], ['amount', 'required']].map(([name, code]) => ({
+    target: { scope: 'workflow', path: [name] }, code, message: { key: 'feedback.' + code },
+  }))
+  await open(() => Response.json({ error: 'invalid_workflow', diagnostic: {
+    eventId: processId, code: 'invalid_workflow', reasons,
+  } }, { status: 400 }))
+  await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Run' }))
+  const quantity = await screen.findByRole('button', { name: /Enter a whole number.\s+Fill in this field./ })
+  const amount = screen.getByRole('button', { name: 'Fill in this field.' })
+  await userEvent.type(screen.getByLabelText('Quantity'), '5')
+  expect(quantity).not.toBeInTheDocument()
+  expect(amount).toBeVisible()
+})

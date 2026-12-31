@@ -246,7 +246,7 @@ function Columns(props: Props & {
   const dates = props.extra.some(key => schema.fields[key]?.schedule)
   const { grants, rights, access } = useBoardRights(canMove && (taskStatus || tagEdit || dates) ? schema : undefined,
     current?.columns.flatMap(column => column.items) ?? [], csrfToken, current?.scope.acl)
-  const denied = rights.find(page => page.isError)
+  const rightsFailure = rights.find(page => page.isError)
   const reload = () => void result.refetch()
   const refreshTotals = () => { if (total) void totals.refetch() }
   useDatasetUpdates(current?.scope, csrfToken, reload)
@@ -381,7 +381,9 @@ function Columns(props: Props & {
       close={() => { ask(undefined); project(undefined); move.reset() }} submit={values => submit({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
-    {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
+    {rightsFailure && <LoadError error={rightsFailure.error} dark={dark} reload={() => {
+      for (const result of rights) if (result.isError) void result.refetch()
+    }} />}
     {move.isError && !prompt && <TransitionFailure dark={dark} error={move.error}
       fallback={move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')}
       onClick={() => open(move.variables.row.id)} />}
