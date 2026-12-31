@@ -183,20 +183,27 @@ func (r *renderer) argument(arg any, depth int) (string, bool) {
 	if len(list) > 32 {
 		return "", false
 	}
+	// Charge each separator template once per list, including any nested links.
+	var separator, last string
+	if len(list) == 2 {
+		last, ok = r.message(MessageRef{Key: "crm.listPair"}, depth+1)
+	} else if len(list) > 2 {
+		separator, ok = r.message(MessageRef{Key: "crm.listSeparator"}, depth+1)
+		if ok {
+			last, ok = r.message(MessageRef{Key: "crm.listLast"}, depth+1)
+		}
+	}
+	if !ok {
+		return "", false
+	}
 	var out strings.Builder
 	for i, a := range list {
 		if i > 0 {
-			key := "crm.listSeparator"
-			if len(list) == 2 {
-				key = "crm.listPair"
-			} else if i == len(list)-1 {
-				key = "crm.listLast"
+			if i == len(list)-1 {
+				out.WriteString(last)
+			} else {
+				out.WriteString(separator)
 			}
-			join, ok := r.message(MessageRef{Key: key}, depth+1)
-			if !ok {
-				return "", false
-			}
-			out.WriteString(join)
 		}
 		s, ok := r.atom(a, depth)
 		if !ok || len(s)+out.Len() > limit {

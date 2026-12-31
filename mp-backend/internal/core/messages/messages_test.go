@@ -85,3 +85,15 @@ func TestLimits(t *testing.T) {
 		t.Fatal(len(got))
 	}
 }
+
+func TestPairBudget(t *testing.T) {
+	ctx := Context{Factory: map[string]string{"crm.listPair": " and ", "pair": strings.Repeat("{p}", 252)}}
+	ref := MessageRef{Key: "pair", Params: map[string]any{"p": []any{"A", "B"}}}
+	if got := RenderMessage(ref, ctx); got != strings.Repeat("A and B", 252) {
+		t.Fatal(got)
+	}
+	ctx.Factory["pair"] += "{p}"
+	if got := RenderMessage(ref, ctx); got != "—" {
+		t.Fatal(got)
+	}
+}
