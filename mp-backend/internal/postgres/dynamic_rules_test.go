@@ -361,3 +361,37 @@ func TestRelationCreationCondition(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRelatedCreationBetweenPeers(t *testing.T) {
+	ctx := t.Context()
+	repo, _, actor := recordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{
+			"fields":{"items":{"type":"relation_many"}},
+			"relations":{"items":{"targets":["Item"]}}
+		}`)},
+		"definition/objects/Item.json": {Data: []byte(`{
+			"fields":{"peer":{"type":"relation","settings":{"allowCreateRelation":false}}},
+			"relations":{"peer":{"targets":["Item"]}}
+		}`)},
+	})
+	type values = map[string]any
+	first, second := records.NewID(), records.NewID()
+	cmd := records.Change{
+		Values: values{"name": "order", "items": []any{values{"id": first}}},
+		Related: []records.Node{
+			{Object: "Item", ID: first, Values: values{"name": "first", "peerId": second}},
+			{Object: "Item", ID: second, Values: values{"name": "second"}},
+		},
+	}
+	if _, err := repo.Create(ctx, actor, "Order", cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("creation through a restricted peer field: %v", err)
+	}
+	cmd.Values["items"] = []any{values{"id": first}, values{"id": second}}
+	if _, err := repo.Create(ctx, actor, "Order", cmd); err != nil {
+		t.Fatal(err)
+	}
+	row, err := repo.Get(ctx, actor, "Item", first)
+	if err != nil || row.Values["peerId"] != second {
+		t.Fatalf("independently created items lost their link: %v %v", row.Values, err)
+	}
+}
