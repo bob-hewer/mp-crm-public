@@ -96,6 +96,19 @@ func readSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, model schem
 	data.Factory = l.Factory.Fingerprint()
 	data.Custom = l.Custom
 	data.Tables = systemTables{}
+	data.Retired = model.Retired
+	data.Archives = map[string]map[string]string{}
+	for key := range c.Definitions().Objects {
+		columns := map[string]string{}
+		for column, kind := range model.Tables[schema.ObjectTable(key)] {
+			if strings.HasPrefix(column, "archive_") {
+				columns[column] = kind
+			}
+		}
+		if len(columns) > 0 {
+			data.Archives[key] = columns
+		}
+	}
 	size := 0
 	for _, name := range systemNames(model) {
 		rows, err := tx.Query(ctx, systemSelect(name))
@@ -331,4 +344,27 @@ func (s systemSnapshot) initialInstallation() bool {
 		}
 	}
 	return true
+}
+
+// A package can only supplement the locally projected model with inert
+// columns on known objects. Validate identifiers and storage kinds against
+// the ordinary schema vocabulary before the migration planner sees them.
+func (s systemSnapshot) includeHistory(model *schema.Model) error {
+	model.Retired = s.Retired
+	for object, columns := range s.Archives {
+		table := model.Tables[schema.ObjectTable(object)]
+		if !metadata.ValidObjectKey(object) || table == nil {
+			return systemError("incompatible")
+		}
+		for name, kind := range columns {
+			if !strings.HasPrefix(name, "archive_") || table[name] != "" {
+				return systemError("incompatible")
+			}
+			table[name] = kind
+		}
+	}
+	if model.Validate() != nil {
+		return systemError("incompatible")
+	}
+	return nil
 }

@@ -88,7 +88,7 @@ func (r *RecordRepository) ImportSystem(ctx context.Context, p access.Principal,
 		if _, err = r.publishSystem(ctx, p, in, publisher, data, false); err != nil {
 			return review, err
 		}
-		if err = r.stageSystemFiles(ctx, p, data, &claims); err != nil {
+		if err = r.stageSystemFiles(ctx, p, data, in.Choices, &claims); err != nil {
 			return review, err
 		}
 	}
@@ -145,6 +145,9 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 			if err != nil {
 				return err
 			}
+			if err = data.includeHistory(&original); err != nil {
+				return err
+			}
 			if err = data.validate(original); err != nil {
 				return err
 			}
@@ -174,12 +177,17 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 			if local.initialInstallation() {
 				review.Differences = nil
 			} else {
-				systemDifferences(active, next, local, data, &transfer.NativeReview{Losses: review.Losses})
+				effective := &transfer.NativeReview{Losses: review.Losses}
+				systemDifferences(active, next, local, data, effective)
+				systemSettings(local, data, effective)
 			}
 			if in.Digest != "" && in.Digest != review.Digest {
 				return records.ErrConflict
 			}
 			err = schema.Publish(ctx, next, active.Digest(), func(ctx context.Context, pub schema.Publication) (string, error) {
+				if err := data.includeHistory(&pub.Model); err != nil || pub.Model.CheckRetired(pub.Definition) != nil {
+					return "", systemError("incompatible")
+				}
 				if err := data.validate(pub.Model); err != nil {
 					return "", err
 				}
@@ -193,6 +201,14 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 			}
 			if err = r.verifySystemWebhooks(t, next, data.Tables); err != nil {
 				return err
+			}
+			// The final graph can combine a formula or an input with values
+			// from the other installation. Rebuild in dependency order using
+			// the publication path, which preserves existing snapshot identity.
+			if len(in.Choices) > 0 {
+				if err = rebuildComputations(ctx, tx, next, changedComputations(next, nil)); err != nil {
+					return systemError("dependency")
+				}
 			}
 			if err = validateSystem(ctx, tx, next); err != nil {
 				return err
@@ -254,6 +270,7 @@ func systemReview(active, next *metadata.Catalog, local, incoming systemSnapshot
 		Conflicts: []transfer.Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}, Records: len(incoming.Tables[systemIdentityTable]),
 		Losses: &transfer.Losses{Objects: []string{}, Fields: []string{}, Records: map[string][]string{}}}
 	systemDifferences(active, next, local, incoming, &out)
+	systemSettings(local, incoming, &out)
 
 	h := sha256.New()
 	if err := json.NewEncoder(h).Encode([]any{p.SubjectID, active.Digest(), in.Package.Archive, in.Choices, local}); err != nil {

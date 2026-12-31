@@ -146,6 +146,9 @@ func fieldColumns(c *metadata.Catalog, key string) map[string]string {
 	columns := map[string]string{}
 	for _, attr := range c.Attributes(key) {
 		columns[schema.AttributeColumn(attr.Key)] = attr.Field
+		if calc, ok := c.Computation(key, attr.Field); ok && calc.Stored && calc.Mode != "sync" {
+			columns[schema.SnapshotColumn(attr.Field)] = attr.Field
+		}
 	}
 	return columns
 }
@@ -204,16 +207,23 @@ func (data *systemSnapshot) chooseRows(active *metadata.Catalog, local systemSna
 			data.Tables[name] = changed
 		}
 	}
-	byID := map[string][]string{
-		"id":        {systemIdentityTable, lifecycle, taskState},
-		"user_id":   {administrators, accountCredentials, recordKeys, preferenceStore, viewPreferences},
-		"record_id": {boardPositions, recordComments, commentChanges, commentUploads, recordFavorites, recordInbox, recordChanges, recordNumbers, pipelineVisits},
-		"task_id":   {taskContexts}, "stage_id": {taskColumnRules}, "bound_to": {recordUploads},
+	localOwners, incomingOwners := systemOwners(rowsByID(local.Tables[systemIdentityTable])), systemOwners(rowsByID(data.Tables[systemIdentityTable]))
+	for _, name := range []string{systemIdentityTable, lifecycle} {
+		data.Tables[name] = retainRows(local.Tables[name], data.Tables[name], func(row systemRow) bool { return keep[row.text("id")] })
 	}
-	for key, names := range byID {
-		for _, name := range names {
-			data.Tables[name] = retainRows(local.Tables[name], data.Tables[name], func(row systemRow) bool { return keep[row.text(key)] })
+	for _, name := range systemPrivateTables {
+		if name == lifecycle || name == transferHistory {
+			continue
 		}
+		retain := func(snapshot systemSnapshot, owners systemOwners, keep bool, result []systemRow) []systemRow {
+			for _, row := range snapshot.Tables[name] {
+				if choices.Keep(owners.setting(name, row).path()) == keep {
+					result = append(result, row)
+				}
+			}
+			return result
+		}
+		data.Tables[name] = retain(local, localOwners, true, retain(*data, incomingOwners, false, []systemRow{}))
 	}
 	for name := range local.Tables {
 		if !strings.HasPrefix(name, "mpcrm_data.rel_") {
@@ -235,6 +245,18 @@ func (s *systemSnapshot) alignModel(c *metadata.Catalog, local systemSnapshot, c
 	}
 	model, err := schema.Project(c)
 	if err != nil {
+		return err
+	}
+	s.Archives = maps.Clone(s.Archives)
+	if s.Archives == nil {
+		s.Archives = map[string]map[string]string{}
+	}
+	for object, columns := range local.Archives {
+		if choices.Keep("/objects/" + object) {
+			s.Archives[object] = columns
+		}
+	}
+	if err := s.includeHistory(&model); err != nil {
 		return err
 	}
 	for table, columns := range model.Tables {

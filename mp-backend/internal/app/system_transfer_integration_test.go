@@ -251,19 +251,34 @@ func TestSystemTransferAttachments(t *testing.T) {
 	// Apply performs a transactional preflight and then stages the package.
 	// A local attachment retained by the review never becomes package input.
 	web = restored
+	added := upload("$comment&recordId="+row.ID, "local discussion")
+	web.call("POST", thread, obj{"id": records.NewID(), "attachments": []string{added.ID}}, 201, nil)
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if !slices.Equal(review.Losses.Records["Evidence"], []string{row.ID}) {
+		t.Fatal("missing discussion warning", review.Losses)
+	}
+	newFile := upload("files&recordId="+row.ID, "new version")
+	web.call("PATCH", path+"/"+row.ID, obj{"version": row.Version, "values": obj{"name": "Changed", "files": []string{newFile.ID}}}, 200, nil)
 	extra := upload("files", "retained locally")
 	var local records.Row
 	web.call("POST", path, obj{"values": obj{"name": "Local evidence", "files": []string{extra.ID}}}, 201, &local)
-	body["choices"] = obj{"/objects/Evidence/records/" + local.ID: "keep"}
+	body["choices"] = obj{"/objects/Evidence/records/" + local.ID: "keep", "/objects/Evidence/records/" + row.ID + "/settings/comments": "keep", "/objects/Evidence/records/" + row.ID + "/fields/files": "keep"}
 	review = transfer.NativeReview{}
 	web.call("POST", systemRoute+"preview", body, 200, &review)
-	if len(review.Losses.Records["Evidence"]) != 0 {
+	if !slices.Equal(review.Losses.Records["Evidence"], []string{row.ID}) {
 		t.Fatal("kept row reported as lost")
 	}
 	body["digest"] = review.Digest
 	web.call("POST", systemRoute+"apply", body, 200, nil)
 	web = loginAfterTransfer(t, web, source.credentials)
 	web.get("Evidence", local.ID)
+	if got := web.get("Evidence", row.ID); got.Values["name"] != "Evidence" || string(transferSystemFile(t, web, "GET", "/"+newFile.ID, "", 200)) != "new version" {
+		t.Fatal("lost file after retaining only its field")
+	}
+	web.call("GET", thread, nil, 200, &page)
+	if len(page.Items) != 2 || string(transferSystemFile(t, web, "GET", "/"+added.ID, "", 200)) != "local discussion" {
+		t.Fatal("lost retained discussion")
+	}
 	if string(transferSystemFile(t, web, "GET", "/"+extra.ID, "", 200)) != "retained locally" {
 		t.Fatal("lost retained file")
 	}
@@ -453,4 +468,142 @@ func TestSystemTransferAccess(t *testing.T) {
 	if theme.Personal.Values["mode"] != "dark" {
 		t.Fatal("lost personal preferences")
 	}
+}
+
+func TestSystemTransferPersonalSettings(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	web.call("POST", web.recordsPath("Group"), obj{"values": obj{"name": "Existing"}}, 201, nil)
+	var user struct{ SubjectID string }
+	web.call("GET", "/api/web/iam/session", nil, 200, &user)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	web.call("PUT", "/api/web/theme/preferences", obj{"themeRevision": 0, "revision": 0, "values": obj{"mode": "dark"}}, 200, nil)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Differences) != 1 || review.Differences[0].Path != "/objects/User" || len(review.Differences[0].Children) != 1 {
+		t.Fatal("missing personal setting warning", review.Differences)
+	}
+	check := func() {
+		t.Helper()
+		var theme struct {
+			Personal struct{ Values map[string]any }
+		}
+		web.call("GET", "/api/web/theme", nil, 200, &theme)
+		if theme.Personal.Values["mode"] != "dark" {
+			t.Fatal("lost personal preference")
+		}
+	}
+	check()
+	owner := review.Differences[0].Children[0]
+	if owner.Path != "/objects/User/records/"+user.SubjectID || len(owner.Children) != 1 {
+		t.Fatal("missing setting choice", owner)
+	}
+	body["choices"] = obj{owner.Children[0].Path: "keep"}
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	web = srv.login(t)
+	check()
+}
+
+func TestSystemTransferSavedViews(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	path := web.recordsPath("Group")
+	web.call("POST", path, obj{"values": obj{"name": "Existing"}}, 201, nil)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	var view struct{ ID string }
+	web.call("POST", path+"/views", obj{"scope": "personal", "name": "Mine", "columns": []obj{{"field": "name", "width": 240}}}, 201, &view)
+	web.call("PUT", path+"/views/preferences", obj{"version": 0, "favorites": []string{view.ID}, "defaultId": view.ID}, 200, nil)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Differences) != 1 || review.Differences[0].Path != "/objects/Group" {
+		t.Fatal("missing view warning", review.Differences)
+	}
+	body["choices"] = obj{"/objects/Group": "keep"}
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	web = srv.login(t)
+	var views records.ViewList
+	web.call("GET", path+"/views", nil, 200, &views)
+	if len(views.Items) != 1 || views.Preferences.DefaultID != view.ID {
+		t.Fatal("lost personal view", views)
+	}
+}
+
+func TestSystemTransferRecomputesMergedRows(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	var current struct{ Revision string }
+	web.call("GET", "/api/web/admin/metadata", nil, 200, &current)
+	web.call("POST", "/api/web/admin/metadata", obj{"revision": current.Revision, "objects": obj{"Offer": obj{"fields": obj{
+		"qty": obj{"type": "integer"}, "price": obj{"type": "decimal"},
+		"total": obj{"type": "expression", "settings": obj{"materialized": true, "expressionTemplate": obj{"source": "{qty} * {price}"}}},
+	}}}}, 200, nil)
+	var row records.Row
+	path := web.recordsPath("Offer")
+	web.call("POST", path, obj{"values": obj{"name": "Existing", "qty": 2, "price": "4"}}, 201, &row)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	web.call("PATCH", path+"/"+row.ID, obj{"version": row.Version, "values": obj{"qty": 3, "price": "5"}}, 200, nil)
+	body := obj{"package": pack, "password": password, "choices": obj{"/objects/Offer/records/" + row.ID + "/fields/qty": "keep"}}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	if got := srv.login(t).get("Offer", row.ID); got.Values["total"] != "12" {
+		t.Fatal("stale calculation", got.Values)
+	}
+}
+
+func TestSystemTransferSchemaHistory(t *testing.T) {
+	type obj = map[string]any
+	srv, target := newRecordTestServer(t), newRecordTestServer(t)
+	web := srv.web
+	const manager = "/api/web/admin/metadata"
+	formula := func(source string) obj {
+		return obj{"type": "expression", "settings": obj{"materialized": true, "expressionTemplate": obj{"source": source}}}
+	}
+	fields := obj{"total": formula("1 + 2"), "previous": obj{"type": "integer"}}
+	body := obj{"revision": srv.store.Snapshot().Digest(), "objects": obj{"Offer": obj{"fields": fields}}}
+	web.call("POST", manager, body, 200, nil)
+	var row records.Row
+	web.call("POST", web.recordsPath("Offer"), obj{"values": obj{"name": "First"}}, 201, &row)
+	fields["total"] = formula("Sum {{ 1 + 2 }}")
+	fields["previous"] = obj{"type": "integer", "settings": obj{"archived": true}}
+	body["revision"] = srv.store.Snapshot().Digest()
+	body["retypes"] = []metadata.RetypeConfirmation{{Object: "Offer", Field: "total", From: "decimal", To: "text", Irreversible: true}}
+	web.call("POST", manager, body, 200, nil)
+	if _, err := srv.store.Purge(srv.ctx, srv.store.Snapshot().Digest(), metadata.PurgeTarget{Object: "Offer", Field: "previous"}, true); err != nil {
+		t.Fatal(err)
+	}
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	body = obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	target.web.call("POST", systemRoute+"apply", body, 200, nil)
+	if err := target.store.LoadAccepted(target.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var retained bool
+	if err := target.pool.QueryRow(target.ctx, `SELECT EXISTS (SELECT FROM mpcrm_data.obj_offer o, jsonb_each(to_jsonb(o)) WHERE key LIKE 'archive_%' AND value='3'::jsonb)`).Scan(&retained); err != nil || !retained {
+		t.Fatal("lost archive", err)
+	}
+	restored := loginAfterTransfer(t, target.web, srv.credentials)
+	fields["previous"] = obj{"type": "integer"}
+	restored.call("POST", manager, obj{"revision": target.store.Snapshot().Digest(), "objects": obj{"Offer": obj{"fields": fields}}}, 400, nil)
 }

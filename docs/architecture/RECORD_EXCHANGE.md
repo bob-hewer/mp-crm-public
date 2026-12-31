@@ -128,6 +128,10 @@ Post the package, password and optional `choices` to `/preview`. The [system rep
 
 Send the same body and the digest to `/apply`. A new review is required if the destination changed. With no explicit exceptions the destination receives the entire snapshot. Required dependencies still apply to retained members. The server stages [verified attachments](../../mp-backend/internal/postgres/system_attachments.go) before switching database bindings. A failure leaves the previous revision and its data active. Success invalidates destination sessions. The original administrator receives a local receipt only if that identity survives. The browser signs in again using the restored accounts.
 
+A changed preference belongs to its user. Layouts and saved views (including defaults) belong to their object. Discussions include their attachments and replies. Each of these can be kept from the difference tree even when the owner itself is unchanged. A file field decision covers the file IDs and image variants together. Preview verifies both directions of that binding. Mixed selections rebuild stored calculations in dependency order, preserving captured lookup identities. Invalid dependencies reject the whole selection.
+
+The encrypted snapshot includes reserved names and archived result columns from prior type changes. The destination only accepts archive columns on locally projected object tables and checks names, storage kinds and retired members against the schema rules before planning a replacement. Earlier packages without schema history remain readable when their rows fit the projected model.
+
 ### Operation history
 
 `GET /api/web/admin/configuration/history` returns the current administrator’s receipts, newest first. The [handler](../../mp-backend/internal/api/web/transfer_history.go) and [repository](../../mp-backend/internal/postgres/transfer_history.go) require the same live administrator and metadata update permissions as the commands. The session selects the owner. The reader accepts only `limit` (1–100, default 50) and `offset` (0–1,000,000, default 0). It reads a dedicated journal, separate from background jobs and workflow runs.
