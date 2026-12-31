@@ -378,6 +378,7 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 }
 
 type recordTestServer struct {
+	credentials      map[string]string
 	ctx              context.Context
 	pool             *pgxpool.Pool
 	db               *postgres.Service
@@ -447,7 +448,8 @@ func newRecordTestServer(t *testing.T) recordTestServer {
 		return web
 	}
 	return recordTestServer{
-		ctx: ctx, pool: pool, db: db, directory: directory, state: state,
+		credentials: credentials,
+		ctx:         ctx, pool: pool, db: db, directory: directory, state: state,
 		store: store, serve: serve, web: login(t, true),
 		login: func(t *testing.T) recordHTTPFixture { return login(t, false) },
 	}

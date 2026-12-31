@@ -151,6 +151,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	system           *Service
 	httpClock        func(*recordTx) (time.Time, error)
 	outgoing         *integrations.Outbound
 	workflowHTTP     workflows.Transport
@@ -298,7 +299,7 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 			s.recordModel.CompareAndSwap(nil, s.buildRecordModel(c))
 		}
 	}
-	return &RecordRepository{httpClock: databaseTime, pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
+	return &RecordRepository{system: s, httpClock: databaseTime, pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
 }
 
 // WithRolePublication binds the installation's publisher. Without it a Role
