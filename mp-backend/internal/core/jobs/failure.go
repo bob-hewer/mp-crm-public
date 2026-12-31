@@ -17,6 +17,9 @@ type Failure struct {
 // RowFailure is retained in owner-only import status after source input has
 // been discarded. Row counts from one across all pages.
 type RowFailure struct {
+	// SourceRow includes the worksheet header. Only the diagnostic exposes
+	// this position. Row remains the data ordinal for all import formats.
+	SourceRow  int64                `json:"sourceRow,omitempty"`
 	Additional int                  `json:"additional,omitempty"`
 	Row        int64                `json:"row"`
 	Issues     []records.FieldError `json:"issues,omitempty"`

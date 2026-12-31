@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/records"
 	wf "mpcrm/internal/core/workflows"
 )
@@ -241,6 +242,11 @@ func TestWorkflowApprovalFieldsAndAllowedDecision(t *testing.T) {
 		if !errors.Is(bad, records.ErrInvalid) {
 			t.Fatal("approval validation", bad)
 		}
+	}
+	issues := diagnostics.Collect[*wf.Issue](answer(true, strings.Repeat("я", 4001), "C"))
+	if len(issues) != 2 || issues[0].Input != "comment" || issues[0].Code != "max_length" ||
+		issues[1].Input != "rows" || issues[1].Column != "choice" {
+		t.Fatal("expected comment and table errors", issues)
 	}
 	if err := answer(true, "OK", "B"); err != nil {
 		t.Fatal(err)

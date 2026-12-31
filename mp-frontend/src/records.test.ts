@@ -546,3 +546,72 @@ it('keeps a lost write uncertain when a retry lacks the receipt marker', async (
   await expect(patch({ name: 'West' })).rejects.toBeInstanceOf(UnconfirmedWrite)
   expect(confirm).not.toHaveBeenCalled()
 })
+
+it('replays the final rebooking without another confirmation when its receipt is lost', async () => {
+  const values = { assigneeId: '160305a4-7c2f-4858-a90e-1615afca8b6b' }
+  const rebook = { booking: { id: 'e8fabc04-75ac-4168-9273-4483cbce7eee', version: 6 },
+    performer: { id: 'c758b98a-8e0c-442d-8c6f-37e0bb859772', version: 4 } }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'INVALID_RECORD',
+    issues: [{ object: 'Task', id: record.id, field: 'assignee', code: 'task_rebook' }] }, { status: 400 }))
+    .mockRejectedValueOnce(new TypeError('lost')).mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn(async () => rebook)
+  const patch = createRecordPatcher({ ...record, object: 'Task' }, undefined, choose)
+  await expect(patch(values)).resolves.toMatchObject({ version: 4 })
+  expect(choose).toHaveBeenCalledOnce()
+  const [first, final, replay] = fetch.mock.calls.map(call => call[1])
+  expect(JSON.parse(final.body)).toEqual({ version: 3, values, rebook })
+  expect(first.headers['Idempotency-Key']).not.toBe(final.headers['Idempotency-Key'])
+  expect(replay).toEqual({ ...final, headers: { ...final.headers, Prefer: 'return=minimal' } })
+})
+
+it('rebases a compound field once after an independent edit and keeps the accepted version', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Colleague', amount: '10', currency: 'RUB' } }
+  const values = { amount: '20', currency: 'RUB' }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict', current }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ ...current, version: 5, values: { ...current.values, ...values } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn()
+  const patch = createRecordPatcher(record)
+  await expect(patch(values, { base: { amount: '10', currency: 'RUB' }, choose })).resolves.toMatchObject({
+    version: 5, values: { ...values, name: 'Colleague' },
+  })
+  expect(fetch.mock.calls.map(call => JSON.parse(call[1].body))).toEqual([{ version: 3, values }, { version: 4, values }])
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('asks again only for changed conflicts and accepts an identical final value without writing', async () => {
+  const patch = createRecordPatcher(record)
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const publish = (version: number, amount: string) =>
+    patch.observe({ id: record.id, version, values: { amount, currency: 'USD', name: String(version) } })
+  publish(4, '10')
+  const choose = vi.fn().mockImplementationOnce(() => { publish(5, '12'); return 'local' })
+    .mockImplementationOnce(() => { publish(6, '20'); return 'local' })
+  const local = { amount: '20', currency: 'USD' }
+  const base = { amount: '10', currency: 'RUB' }
+  await expect(patch(local, { base, choose })).resolves.toMatchObject({ version: 6, values: local })
+  expect(choose.mock.calls.map(([choice]) => choice)).toEqual([
+    { local, remote: { amount: '10', currency: 'USD' } },
+    { local, remote: { amount: '12', currency: 'USD' } },
+  ])
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('compares the next queued edit with the accepted row after a rebase without a socket update', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Remote', amount: '10' } }
+  const saved = { ...current, version: 5, values: { ...current.values, amount: '20' } }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict', current }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(saved))
+    .mockResolvedValueOnce(Response.json({ ...saved, version: 6, values: { ...saved.values, name: 'Local' } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn().mockResolvedValue('remote')
+  const patch = createRecordPatcher(record)
+  const first = patch({ amount: '20' }, { base: { amount: '10' }, choose })
+  const next = patch({ name: 'Local' }, { base: { name: 'Original' }, choose })
+  await expect(first).resolves.toMatchObject(saved)
+  await expect(next).resolves.toMatchObject(saved)
+  expect(choose).toHaveBeenCalledWith({ local: { name: 'Local' }, remote: { name: 'Remote' } })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

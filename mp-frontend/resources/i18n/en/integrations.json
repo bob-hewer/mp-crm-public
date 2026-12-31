@@ -48,6 +48,7 @@
   "integrations.emptyWebhooks": "No webhook subscriptions",
   "integrations.object": "Object",
   "integrations.endpoint": "Destination URL",
+  "integrations.invalidAddress": "Use a path starting with / or a URL on the selected server. Omit spaces, backslashes, the query and fragment.",
   "integrations.urlHint": "HTTPS with a public domain. Omit the port, credentials, query and fragment.",
   "integrations.actions": "Events",
   "integrations.createRecord": "Creation",

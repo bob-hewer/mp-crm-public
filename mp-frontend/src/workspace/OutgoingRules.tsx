@@ -1,7 +1,7 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useState, type ReactNode } from 'react'
-import { diagnosticEvent } from '../diagnostics'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
@@ -133,12 +133,12 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
         <Alert tone="warning" dark={dark} title={remove.label} description={text('removeRuleHint')} />
         {update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
       </SettingsDialog>}
-      {selected && <DeliveryHistory dark={dark} rule={selected} close={() => show(undefined)} />}
+      {selected && <DeliveryHistory csrfToken={csrfToken} dark={dark} rule={selected} close={() => show(undefined)} />}
     </section>
   </FieldSet>
 }
 
-function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; close: () => void }) {
+function DeliveryHistory({ dark, rule, close, csrfToken }: Props & { rule: Rule; close: () => void }) {
   const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
@@ -149,6 +149,12 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
     ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
     queryFn: async ({ signal }) => history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal)),
   })
+  useEffect(() => {
+    if (!result.data) return
+    const events = result.data.items.flatMap(row =>
+      [row, ...row.attempts ?? []].flatMap(item => item.diagnostic ? [item.diagnostic] : []))
+    reportDiagnostic(csrfToken, ...events)
+  }, [csrfToken, result.data])
   return <SettingsDialog dark={dark} title={text('deliveryHistory') + ' · ' + rule.label} onClose={close} footerClose
     actions={<ButtonControl label={t('reload')} appearance={action} leading={<IconRefresh />} disabled={result.isFetching}
       onClick={() => void result.refetch()} />}>

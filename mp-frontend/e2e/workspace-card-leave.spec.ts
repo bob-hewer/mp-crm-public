@@ -46,6 +46,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
     revision: 'r', items: records.map(({ id, version }) => ({ id, version, actions })),
   } }))
   let refresh!: () => void
+  let revoke!: () => void
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
     let cursor = 0
@@ -60,6 +61,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
       if (!body.query) return
       record ??= body.id
       if (!record) refresh = send
+      else revoke = () => socket.send(JSON.stringify({ type: 'revoked' }))
       selection++
       send()
     })
@@ -74,7 +76,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
   const card = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
   const title = card.getByRole('textbox', { name: 'Subject' })
   const close = page.locator('[data-card-canvas] > header button[aria-label=Close]')
-  return { card, title, close, row, first, next, hideSecond() {
+  return { card, title, close, row, first, next, revoke: () => revoke(), hideSecond() {
     rows.splice(1, 1)
     refresh()
   }, reorder() {
@@ -324,20 +326,24 @@ test('reloading while focused leaves the record and draft collection untouched',
   expect(writes).toEqual([])
 })
 
-test('a minimal receipt after a lost PATCH confirms success and leaves a revoked card', async ({ page }) => {
-  const { title, card } = await openOrders(page)
+for (const early of [true, false]) test('a minimal receipt confirms a revoked card save, early revocation: ' + early, async ({ page }) => {
+  const { title, card, revoke } = await openOrders(page)
   const writes: { key: string; body: unknown }[] = []
   let checks = 0
   await page.route('**/api/web/records/Order/capabilities', route => {
     if (route.request().postDataJSON().ids.includes(id)) checks++
     return route.fulfill({ json: { revision: 'r', items: [] } })
   })
-  await page.route('**' + path, route => {
+  await page.route('**' + path, async route => {
     const req = route.request()
     expect(req.method()).toBe('PATCH')
     writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
     if (writes.length === 1) return route.abort()
     expect(req.headers().prefer).toBe('return=minimal')
+    if (early) {
+      revoke()
+      await expect(card).toHaveCount(0)
+    }
     return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
   })
   await title.fill('Accepted')
@@ -345,6 +351,8 @@ test('a minimal receipt after a lost PATCH confirms success and leaves a revoked
   await expect(page.getByText(/Changes saved/)).toBeVisible()
   await expect(page).toHaveURL('/crm/Order')
   await expect(card).toHaveCount(0)
-  expect(checks).toBe(1)
+  // Live revocation may refresh the workspace before the receipt arrives.
+  if (early) expect(checks).toBeLessThanOrEqual(1)
+  else expect(checks).toBe(1)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { name: 'Accepted' } } }, writes[0]])
 })

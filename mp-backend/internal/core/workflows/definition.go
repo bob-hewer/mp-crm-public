@@ -330,6 +330,7 @@ type ActionLaunch struct {
 }
 
 type Receipt struct {
+	Inline   bool            `json:"inline,omitempty"`
 	ID       string          `json:"id,omitempty"`
 	Version  int64           `json:"version"`
 	Launches *[]ActionLaunch `json:"launches,omitempty"`
@@ -382,6 +383,8 @@ type Run struct {
 	History      []Entry       `json:"history"`
 	Result       any           `json:"result,omitempty"`
 }
+
+const MaxApprovalComment = 4000
 
 type Answer struct {
 	WaitRevision int64          `json:"waitRevision,omitempty"`
