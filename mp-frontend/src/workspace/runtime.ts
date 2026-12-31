@@ -1,5 +1,5 @@
 import { useLingui } from '@lingui/react'
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryClientContext, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
@@ -78,8 +78,8 @@ export function useLabels(dark: boolean) {
   const input = { ...defaultAppearance, dark }
   const action = { ...input, size: 'sm', variant: 'ghost', tone: 'content' } as const
   const primary = { ...action, variant: 'solid', tone: 'accent' } as const
-  const client = useQueryClient()
-  const subject = useSubject()
+  const client = useContext(QueryClientContext)
+  const subject = client?.getQueryData<BrowserSession>(authKey)?.subjectId
   function problem(reason: unknown) {
     const locale = i18n.locale === 'ru' ? 'ru' : 'en'
     const feedback = feedbackLabels(locale)
@@ -90,7 +90,7 @@ export function useLabels(dark: boolean) {
       if (reason.status >= 500) return feedback('serviceFailure')
       if (reason.status === 400 || reason.status === 422) {
         const event = reason.diagnostic
-        const report = event && (client.getQueryData<Report[]>(['crm', 'diagnostics', subject])?.find(item => item.eventId === event.eventId) ??
+        const report = event && (client?.getQueryData<Report[]>(['crm', 'diagnostics', subject])?.find(item => item.eventId === event.eventId) ??
           snapshot(event, client, subject))
         const lines = report?.reasons.map(({ code, params, row, labels, environment }) => {
           const message = [labels?.[locale], explainReason({ code, params, environment }, locale, id => i18n._(id))].filter(Boolean).join(' · ')

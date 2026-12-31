@@ -259,7 +259,7 @@ it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving',
   await userEvent.click(await screen.findByRole('combobox', { name: 'Download · Logs' }))
   await userEvent.click(await screen.findByRole('option', { name: 'Yes' }))
   await click('Save')
-  expect(await screen.findByRole('alert')).toHaveTextContent(status === 409 ? /data has changed/ : /Could not complete/)
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 409 ? /data has changed/ : /Service unavailable. Check the result when the service recovers./)
   const save = screen.getByRole('button', { name: 'Save' })
   if (status === 409) expect(save).toBeDisabled()
   else expect(save).toBeEnabled()

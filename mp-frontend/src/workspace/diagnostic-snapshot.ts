@@ -49,11 +49,11 @@ function parameters({ code, message: { params } }: Reason): z.infer<typeof store
       (code === 'currency' ? /^[A-Z]{3}$/.test(value) : /^-?\d+(\.\d+)?$/.test(value))) return { [key]: value }
 }
 
-function captions(reason: Reason, client: QueryClient, subject?: string) {
+function captions(reason: Reason, client: QueryClient | undefined, subject?: string) {
   if (reason.label) return { en: reason.label, ru: reason.label }
   const { scope, objectKey, path: [key] } = reason.target
   if (scope !== 'record' || !objectKey || !key || !subject) return
-  const schema = client.getQueryData<Schema>(['crm', 'schema', subject, objectKey])
+  const schema = client?.getQueryData<Schema>(['crm', 'schema', subject, objectKey])
   if (!schema || !Object.hasOwn(schema.fields, key)) return
   const settings = schema.fields[key].settings
   const translations = settings?.translations
@@ -66,7 +66,7 @@ function captions(reason: Reason, client: QueryClient, subject?: string) {
   return { en: caption('en'), ru: caption('ru') }
 }
 
-export function snapshot(event: DiagnosticEvent, client: QueryClient, subject?: string): Report {
+export function snapshot(event: DiagnosticEvent, client: QueryClient | undefined, subject?: string): Report {
   return {
     eventId: event.eventId, truncated: event.truncated, additional: event.additional,
     reasons: event.reasons.map(reason => {

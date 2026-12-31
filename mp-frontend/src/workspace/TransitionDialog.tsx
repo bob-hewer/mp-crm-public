@@ -74,6 +74,19 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const issues = error instanceof RecordRequestError ? error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const fieldIssues = new Map<string, Set<string>>()
+  for (const issue of issues) {
+    const key = issue.field
+    if (!key || !required.includes(key) || !schema.fields[key] || issue.id && issue.id !== row.id ||
+      issue.object && issue.object !== schema.object) continue
+    const reasons = fieldIssues.get(key) ?? new Set<string>()
+    reasons.add(describeIssue(issue, labels))
+    fieldIssues.set(key, reasons)
+  }
+  // A single rejected input already announces its explanation through the field.
+  const explained = error instanceof RecordRequestError && [400, 422].includes(error.status) &&
+    !error.diagnostic && issues.length === 1 && fieldIssues.size === 1 &&
+    !['pipeline_entry', 'pipeline_exit', 'task_parent', 'task_open_subtasks'].includes(issues[0].code)
   const entered = draftRevision ? { ...row.values, ...values } : values
   const incomplete = required.some(key => missingInput(schema.fields[key], key, entered))
   return <Modal open onClose={() => { if (!pending) close() }} title={title}>
@@ -82,16 +95,16 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
       <div className="grid min-h-0 gap-3 overflow-y-auto">
       {denied ? <Alert dark={dark} tone="warning" title={t('denied')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
         {required.map(key => {
-          const issue = issues.find(item => item.field === key && (!item.id || item.id === row.id))
+          const reasons = fieldIssues.get(key)
           return schema.fields[key] && <RecordInput key={key} name={key} mode={draftRevision ? 'create' : 'transition'} revision={draftRevision}
             row={{ ...row, ruleStates: { ...row.ruleStates, [key]: { ...row.ruleStates?.[key], required: true } }, values: { ...row.values, ...values } }}
-            issue={invalid[key] ?? (issue && describeIssue(issue, labels))}
+            issue={invalid[key] ?? (reasons && [...reasons].join(' '))}
             field={fieldFor?.(key) ?? schema.fields[key]} disabled={pending} csrfToken={csrfToken} dark={dark}
             onChange={patch => { clear(); onDraftChange?.(patch); setValues(prev => ({ ...prev, ...patch })) }}
             onInvalid={(k, v) => setInvalid(prev => ({ ...prev, [k]: v }))} />
         })}
       </fieldset>}
-      {!denied && (notice ?? <TransitionFailure dark={dark} error={error} />)}
+      {!denied && (notice ?? (!explained && <TransitionFailure dark={dark} error={error} />))}
       </div>
       <div className="flex shrink-0 justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
