@@ -3105,28 +3105,62 @@ it('opens a policy-enabled factory field, writes a sparse override and can reset
   })
 })
 
+it('publishes the inventoried object permissions and task feature switches', async () => {
+  const keys = inventory.filter(row => row.control === 'capability').flatMap(row => row.properties)
+  const item = { ...custom, properties: [...custom.properties, ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: authored },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order', { admin: true })
+  const i18n = createI18n(['en'])
+  for (const key of keys) {
+    const control = await screen.findByRole('switch', { name: i18n._('builder.' + key) })
+    expect(control).toBeEnabled()
+    fireEvent.click(control)
+  }
+  expect((await latestObject(calls)).settings).toMatchObject({
+    allowCreateManual: false, allowCreateRelation: false, historyEnabled: false,
+    assigneeEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
+  })
+})
+
 it('sets board defaults without configuring a pipeline or changing a board tab', async () => {
+  const keys = inventory.filter(row => row.control === 'board').flatMap(row => row.properties)
   const item = { ...custom, properties: [...custom.properties,
-    ...['kanbanEnabled', 'kanbanField', 'kanbanColorColumns'].map(key => ({ path: '/settings/' + key, editable: true }))] }
+    ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
   const { calls } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
-        fields: { ...authored.fields, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
+        fields: { ...authored.fields, amount: { type: 'decimal', settings: { label: 'Amount' } }, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
     })
     return Response.json({ revision: candidate })
   }, 'Order')
   fireEvent.click(await screen.findByRole('button', { name: 'Kanban settings' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Kanban field' }))
+  await user.click(await screen.findByRole('option', { name: /stage/i }))
+  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
+  await user.click(await screen.findByRole('option', { name: 'new' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('combobox', { name: 'Column total field' }))
+  await user.click(await screen.findByRole('option', { name: /Amount/ }))
+  await user.click(screen.getByRole('combobox', { name: 'Operation' }))
+  await user.click(await screen.findByRole('option', { name: 'Average' }))
   expect((await latestObject(calls)).settings).toEqual({
     ...authored.settings, kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
+    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg',
   })
 })
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default']).optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'board', 'capability']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
