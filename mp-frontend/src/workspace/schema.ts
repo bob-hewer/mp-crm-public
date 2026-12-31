@@ -531,24 +531,30 @@ function rawCaptions(object: string, locale: string, keys: boolean) {
   }
 }
 
-export function factoryFieldCaption(object: string, key: string, locale: string) {
+export function factoryFieldCaption(object: string, key: string, locale: string, factoryOnly = false) {
   if (isAuditField(key)) {
-    return translatedOverride(locale, 'identity.' + key) ?? (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
+    return (factoryOnly ? undefined : translatedOverride(locale, 'identity.' + key)) ?? (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
   }
-  return factoryCaptions(object, locale)?.field(key)
+  return (factoryOnly ? rawCaptions(object, locale, false) : factoryCaptions(object, locale))?.field(key)
 }
 
 // The manager and record schema receive installation translations in different
 // places. Resolve them before applying any built-in caption or authored label.
 export function localizedFieldCaption(object: string, key: string, locale: string, label: unknown, translated: unknown,
-  tags = false, description = false) {
-  if (typeof translated === 'string' && translated) return translated
-  const tasks = locale === 'ru' ? ruTasks : enTasks
-  if (tags) return tasks['tasks.field.tags']
-  const builtin = (language: string) => factoryFieldCaption(object, key, language) ??
-    (key === 'name' || key === 'status' || description && key === 'description'
-      ? (language === 'ru' ? ruTasks : enTasks)[`tasks.field.${key}`] : undefined)
-  if (!label || label === key || label === builtin('en') || label === builtin('ru')) return builtin(locale)
+  tags = false, description = false, factoryOnly = false) {
+  if (!factoryOnly && typeof translated === 'string' && translated) return translated
+  function builtin(language: string, original: boolean) {
+    const caption = factoryFieldCaption(object, key, language, original)
+    if (caption && !tags) return caption
+    if (!tags && key === 'tags') return
+    const name = tags ? 'tags' : key
+    if (name !== 'tags' && name !== 'name' && name !== 'status' && !(description && name === 'description')) return
+    const id = `tasks.field.${name}` as const
+    return (original ? undefined : translatedOverride(language, id)) ?? (language === 'ru' ? ruTasks : enTasks)[id]
+  }
+  // Compare persisted defaults with the original text, even after publication.
+  if (tags || !label || label === key || label === builtin('en', true) || label === builtin('ru', true))
+    return builtin(locale, factoryOnly)
 }
 
 export function localizedObjectCaptions(item: Pick<CatalogItem, 'object' | 'label' | 'pluralLabel' | 'translations'>, locale: string) {

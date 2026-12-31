@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from 'react'
 import { I18n, type MessageDescriptor, type MessageId, type MessageOptions, type Values } from '@lingui/core'
-import { renderMessage, type MessageRef } from './message-ref'
+import { renderMessage, type LocaleContext, type MessageRef } from './message-ref'
 import { compileCatalog } from './i18n-catalog'
 import en from '../resources/i18n/en/app.json'
 import ru from '../resources/i18n/ru/app.json'
@@ -94,16 +95,75 @@ export function createI18n(languages: readonly string[]) {
 }
 
 // Schema selectors use the active browser installation, outside React.
-export function translatedOverride(locale: string, key: string) {
-  return published(locale, installed, key)
+export function installationMessage(locale: 'en' | 'ru', ref: MessageRef, label?: LocaleContext['label']) {
+  return renderMessage(ref, { locale, factory: factoryMessages[locale], overrides: installed?.[locale], label })
+}
+
+export function translatedOverride(locale: string, key: string, values?: Values) {
+  return published(locale, installed, key, values)
 }
 
 export function applyTranslations(i18n: Localized, overrides?: Overrides) {
   const previous = i18n[installation]
   if (previous === overrides || JSON.stringify(previous) === JSON.stringify(overrides)) return
   installed = overrides
+  revision++
   if (overrides) i18n[installation] = overrides
   else delete i18n[installation]
   // Notify subscribers once after the entire installation catalog changes.
   i18n.load(i18n.locale, {})
+  for (const notify of listeners) notify()
+}
+
+let revision = 0
+const listeners = new Set<() => void>()
+function subscribe(notify: () => void) {
+  listeners.add(notify)
+  return () => { listeners.delete(notify) }
+}
+const currentRevision = () => revision
+
+export function useTranslationRevision() {
+  return useSyncExternalStore(subscribe, currentRevision, currentRevision)
+}
+
+// Local keys may occur in more than one layer. The last source wins for
+// both factory text and overrides, exactly as in the merged dictionary.
+class ComponentI18n extends I18n {
+  private readonly ids: Map<string, string>
+
+  constructor(locale: 'ru' | 'en', sources: string[]) {
+    const ids = new Map<string, string>()
+    const defaults: Messages = {}
+    for (const source of sources) {
+      const entries = files['../resources/i18n/' + locale + '/' + source + '.json']
+      if (!entries) throw new Error('Missing component catalog ' + source)
+      const shared = Object.keys(entries).every(key => Object.hasOwn(interfaceMessages[locale], key))
+      for (const [key, value] of Object.entries(entries)) {
+        ids.set(key, shared ? key : source + '.' + key)
+        defaults[key] = value
+      }
+    }
+    super({ locale, messages: { [locale]: compileCatalog(defaults) } })
+    this.ids = ids
+  }
+
+  override _(message: MessageId | MessageDescriptor, values?: Values, options?: MessageOptions) {
+    const descriptor = typeof message !== 'string'
+    const key = this.ids.get(descriptor ? message.id : message)
+    const result = key ? translatedOverride(this.locale, key, descriptor ? message.values : values) : undefined
+    return result ?? (descriptor ? super._(message) : super._(message, values, options))
+  }
+}
+
+const components = new Map<string, I18n>()
+export function componentI18n(locale: string, ...sources: string[]): I18n {
+  const language = locale === 'ru' ? 'ru' : 'en'
+  const key = [language, ...sources].join('/')
+  let current = components.get(key)
+  if (!current) {
+    current = new ComponentI18n(language, sources)
+    components.set(key, current)
+  }
+  return current
 }

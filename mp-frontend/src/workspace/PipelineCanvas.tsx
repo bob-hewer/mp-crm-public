@@ -5,7 +5,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { useId, useState } from 'react'
 import { useDiagramEdge } from './diagram-edge'
-import { GraphControls } from './GraphControls'
+import { graphAccessibility, GraphControls } from './GraphControls'
 import { stageIcons } from './PipelineSettings'
 import { canLink, terminal, type Graph, type Stage } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
@@ -65,8 +65,10 @@ function diagram({ graph, name, color }: Props) {
 function Diagram(props: Props & { reset: () => void }) {
   const { dark, graph, stage, edge, reset } = props
   const id = useId()
+  const { t, locale } = usePipelineLabels(dark)
   const [{ nodes, edges }] = useState(() => diagram(props))
   return <ReactFlow id={id} defaultNodes={nodes} defaultEdges={edges} fitView minZoom={0.25} maxZoom={2}
+    aria-label={t('canvasLabel')} ariaLabelConfig={graphAccessibility(locale, t('nodeHelp'), t('moved'))}
     nodeTypes={nodeTypes} edgeTypes={edgeTypes} className={dark ? 'dark' : 'light'} deleteKeyCode={null}
     onNodeClick={(_, node) => stage(node.id)} onEdgeClick={(_, item) => edge(Number(item.id))}
     isValidConnection={({ source, target }) => graph.transitions.length < 2000 && canLink(graph, source, target)}

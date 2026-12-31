@@ -48,6 +48,7 @@ func (t *recordTx) queueStep(id, node string, iteration int, due time.Time) erro
 }
 
 type acceptedWorkflow struct {
+	frame    []byte
 	dispatch *acceptedAction
 	action   *workflows.ActionSettings
 	workflows.Receipt
@@ -62,8 +63,8 @@ func (a acceptedWorkflow) matches(key string, fingerprint []byte) bool {
 
 func (t *recordTx) workflowReceipt(request string) (acceptedWorkflow, error) {
 	var a acceptedWorkflow
-	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings,'',action_settings->'dispatch' FROM "+workflowRuns+
-		" WHERE actor=$1 AND request_key=$2 UNION ALL SELECT id::text,version,'',fingerprint,settings,rule_id::text,settings->'dispatch' FROM "+outgoingLaunches+" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action, &a.outgoingID, &a.dispatch)
+	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings,'',action_settings->'dispatch',frame FROM "+workflowRuns+
+		" WHERE actor=$1 AND request_key=$2 UNION ALL SELECT id::text,version,'',fingerprint,settings,rule_id::text,settings->'dispatch',frame FROM "+outgoingLaunches+" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action, &a.outgoingID, &a.dispatch, &a.frame)
 	return a, err
 }
 
@@ -142,7 +143,15 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 		var target actionSubscriber
 		var settings *workflows.ActionSettings
 		var version int64
-		if previous.ID != "" && bytes.Equal(previous.fingerprint, fp[:]) {
+		if previous.ID != "" {
+			if !bytes.Equal(previous.fingerprint, fp[:]) {
+				return records.ErrReplayKeyConflict
+			}
+			// Replay must authorize the accepted targets, even if input formulas
+			// would now evaluate differently against a changed record.
+			if err := decodeWorkflow(previous.frame, &call.accepted); err != nil {
+				return err
+			}
 			if previous.dispatch != nil {
 				return r.replaySubscribers(t, previous, &call, &out)
 			}
@@ -157,9 +166,6 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 					return err
 				}
 				if err == nil && target.process == "" && target.outgoingID == "" {
-					if previous.ID != "" {
-						return records.ErrReplayKeyConflict
-					}
 					return r.dispatchAction(t, key, revision, *settings, &call, &out)
 				}
 			}
@@ -167,9 +173,6 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 		dst, err := r.launchDestination(t, target, version, settings, false, mode == "webhook")
 		if err != nil {
 			return err
-		}
-		if previous.ID != "" && !previous.matches(dst.graph.Key, fp[:]) {
-			return records.ErrReplayKeyConflict
 		}
 		out = previous.Receipt
 		return call.execute(t, dst, request, &out)
@@ -252,6 +255,7 @@ type workflowRequest struct {
 	mode, key   string
 	fingerprint []byte
 	selection   []records.Row
+	accepted    workflows.Frame
 }
 
 func (call *workflowRequest) execute(t *recordTx, dst workflowDestination, request string, out *workflows.Receipt) error {
@@ -307,6 +311,9 @@ func (call *workflowRequest) execute(t *recordTx, dst workflowDestination, reque
 		d.Parameters.DeclareInputs(f)
 		params = settings.Parameters
 	}
+	if out.ID != "" {
+		return t.checkWorkflowTargets(params, call.accepted, "input")
+	}
 	if err := params.BindInput(f, input); err != nil {
 		return err
 	}
@@ -315,9 +322,6 @@ func (call *workflowRequest) execute(t *recordTx, dst workflowDestination, reque
 	}
 	if call.mode == "preview" {
 		*out = workflows.Receipt{Version: d.Version}
-		return nil
-	}
-	if out.ID != "" {
 		return nil
 	}
 	if dst.rule.ID != "" {

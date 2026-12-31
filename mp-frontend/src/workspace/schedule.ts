@@ -1,14 +1,13 @@
 import { Temporal } from 'temporal-polyfill'
 import { calendarFormats, rangeSeparator } from '../ui/calendar-values'
-import enTasks from '../../resources/i18n/en/tasks.json'
-import ruTasks from '../../resources/i18n/ru/tasks.json'
+import { componentI18n } from '../i18n'
 import type { ScheduleParts } from './schema'
 
 // Calendar dates include their end day. All-day instants use an exclusive
 // boundary in the user's zone, so subtract a calendar day, never 24 hours.
 export function scheduleText(parts: ScheduleParts, values: Record<string, unknown>, locale: string, zone: string) {
   const language = locale === 'ru' ? 'ru' : 'en'
-  const text = language === 'ru' ? ruTasks : enTasks
+  const text = componentI18n(language, 'tasks')
   const allDay = !!parts.allDay && values[parts.allDay] === true
   const milestone = parts.start && parts.end && values[parts.start] === values[parts.end]
   function date(role: 'start' | 'end' | 'deadline') {
@@ -35,8 +34,8 @@ export function scheduleText(parts: ScheduleParts, values: Record<string, unknow
     const last = time && start.startsWith(day + ', ') ? time : end
     result.push(start === end ? start : start + rangeSeparator + last)
   } else {
-    if (start) result.push(text['tasks.field.start'] + ' ' + start)
-    if (end) result.push(text['tasks.field.end'] + ' ' + end)
+    if (start) result.push(text._('tasks.field.start') + ' ' + start)
+    if (end) result.push(text._('tasks.field.end') + ' ' + end)
     const seconds = parts.duration && values[parts.duration]
     if (typeof seconds === 'number' && seconds > 0) {
       const units = [[3600, 'hour'], [60, 'minute'], [1, 'second']] as const
@@ -44,10 +43,10 @@ export function scheduleText(parts: ScheduleParts, values: Record<string, unknow
       result.push(units.flatMap(([n, unit]) => {
         const count = Math.floor(left / n)
         left %= n
-        return count ? [new Intl.NumberFormat(language, { style: 'unit', unit }).format(count)] : []
+        return count ? [text._('tasks.duration.' + unit, { count: count.toLocaleString(language) })] : []
       }).join(' '))
     }
   }
-  if (deadline) result.push(text['tasks.field.deadline'] + ' ' + deadline)
+  if (deadline) result.push(text._('tasks.field.deadline') + ' ' + deadline)
   return result.join(' · ')
 }

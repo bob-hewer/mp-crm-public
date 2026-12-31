@@ -1,13 +1,10 @@
-import { setupI18n } from '@lingui/core'
-import { useMemo } from 'react'
-import en from '../../resources/i18n/en/shell-settings.json'
-import ru from '../../resources/i18n/ru/shell-settings.json'
-import { primitiveMessages } from '../ui/primitive-preview'
+import type en from '../../resources/i18n/en/shell-settings.json'
+import type primitives from '../../resources/i18n/en/primitives.json'
+import type scale from '../../resources/i18n/en/type-scale.json'
+import { useComponentLabels } from '../ui/component-labels'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
 
-const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMessages.ru, ...ru satisfies typeof en } }
-
 export function useAppearanceLabels(locale: InterfaceLocale) {
-  const labels = useMemo(() => setupI18n({ locale, messages }), [locale])
-  return (key: keyof typeof messages.en) => labels._(key)
+  return useComponentLabels<keyof typeof en | keyof typeof primitives | keyof typeof scale>(
+    locale, 'type-scale', 'primitives', 'shell-settings')
 }

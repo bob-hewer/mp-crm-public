@@ -1,8 +1,7 @@
 import type { ControlScale } from './control-size'
-import { setupI18n } from '@lingui/core'
-import { useMemo, useState } from 'react'
-import en from '../../resources/i18n/en/type-scale.json'
-import ru from '../../resources/i18n/ru/type-scale.json'
+import { useComponentLabels } from './component-labels'
+import { useState } from 'react'
+import type en from '../../resources/i18n/en/type-scale.json'
 import {
   defaultGap, gaps, letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight,
   type TextRole as Role, type TextStyle,
@@ -62,8 +61,7 @@ export function useTypePreview(locale: 'ru' | 'en', extraSettings = '') {
   const [family, setFamily] = useState(defaultFamily)
   const [height, setHeight] = useState<number>(lowercaseAxis.default)
   const lowercaseHeight = family === lowercaseAxis.family ? height : undefined
-  const i18n = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
-  const t = (id: keyof typeof en) => i18n._(id)
+  const t = useComponentLabels<keyof typeof en>(locale, 'type-scale')
   const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
   const [gap, setGap] = useState<keyof typeof gaps>(defaultGap)
   const [copy, setCopy] = useState<{ value: string; state: 'copied' | 'manual' }>()

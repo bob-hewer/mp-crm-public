@@ -45,7 +45,7 @@ export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pi
           className={`data-anchor-hidden:invisible ${pinned || !hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
             ${placement?.align === 'end' ? 'max-w-[max(7rem,var(--anchor-width))]' : 'max-w-(--available-width)'}`}>
           <Tooltip.Popup id={id} role="tooltip" data-tone={tone}
-            className={`cursor-default wrap-anywhere rounded-md ${surfaces[tone]} ${pinned
+            className={`cursor-default whitespace-pre-wrap wrap-anywhere rounded-md ${surfaces[tone]} ${pinned
               ? 'max-w-72 px-1.5 py-0.5 text-xs leading-tight' : 'max-w-64 px-2 py-1 text-sm'}`}>
             {content}
           </Tooltip.Popup>

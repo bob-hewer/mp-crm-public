@@ -1,15 +1,13 @@
 import { Button } from '@base-ui/react/button'
 import { DragDropProvider, DragOverlay, PointerSensor } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
-import { setupI18n } from '@lingui/core'
+import { componentI18n, useTranslationRevision } from '../../i18n'
 import { IconArrowDown, IconArrowsSort, IconArrowUp } from '@tabler/icons-react'
 import {
   constructCell, createSortedRowModel, functionalUpdate, rowSortingFeature, sortFns, tableFeatures, useTable,
   type SortingState, type TableOptions,
 } from '@tanstack/react-table'
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
-import en from '../../../resources/i18n/en/fields.json'
-import ru from '../../../resources/i18n/ru/fields.json'
 import { useFieldPresentation } from '../field-presentation'
 import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
@@ -173,7 +171,8 @@ export function RecordTable<T extends object>({
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
-  const labels = useMemo(() => setupI18n({ locale: locale === 'en' ? 'en' : 'ru', messages: { en, ru } }), [locale])
+  useTranslationRevision()
+  const labels = componentI18n(locale === 'en' ? 'en' : 'ru', 'fields')
   const gesture = useRef<ColumnDrag>(undefined)
   const [preview, show] = useState<Preview>()
   const pin = (id: string) => virtual?.columnLayout?.[id]?.pinned

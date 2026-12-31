@@ -248,7 +248,7 @@ func secure(op obj, method, path string) {
 	case "/iam/auth":
 		op["security"] = []obj{{}, auth}
 		return
-	case "/iam/register", "/iam/invitations/preview", "/iam/login/challenge", "/iam/password/reset":
+	case "/iam/entry-messages", "/iam/register", "/iam/invitations/preview", "/iam/login/challenge", "/iam/password/reset":
 		op["security"] = []obj{}
 		return
 	case "/iam/login":

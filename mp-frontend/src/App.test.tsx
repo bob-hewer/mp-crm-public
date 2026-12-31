@@ -8,6 +8,7 @@ import { App } from './App'
 import { createI18n } from './i18n'
 
 const base = '/api/web/iam/'
+const messagesUrl = base + 'entry-messages'
 const themeUrl = '/api/web/theme'
 const recordsUrl = '/api/web/records'
 const actionsUrl = '/api/web/actions'
@@ -25,12 +26,12 @@ function Path() {
   const { pathname, search, hash } = useLocation()
   return <output aria-label="Location">{pathname + search + hash}</output>
 }
-function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en') {
+function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en', messageOverrides?: Record<string, Record<string, string>>) {
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === notificationsUrl && init?.method === 'GET') return json({ items: [], unread: 0 })
     if ((url === actionsUrl || url === assignmentPreviewUrl) && init?.method === 'GET') return json({ items: [] })
     if (url === recordsUrl) return json({ revision: '1', items: [] })
-    if (url === themeUrl) return json(theme)
+    if (url === themeUrl) return json({ ...theme, messageOverrides })
     if (url === '/api/web/workspace') return json({ ...theme, workspace: theme.theme })
     if (url === profileUrl) return json(profile)
     if (url === profileUrl + '/avatar') return json({ value: null })
@@ -153,8 +154,9 @@ it.each(['login', 'email'] as const)('previews the invited %s without an auth pr
   })
   await screen.findByRole('heading', { name: 'Join by invitation' })
   await waitFor(() => expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/))
-  expect(fetcher).toHaveBeenCalledTimes(1)
-  expect(fetcher.mock.calls[0]).toMatchObject([base + 'invitations/preview', {
+  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([messagesUrl, base + 'invitations/preview'])
+  const requests = () => fetcher.mock.calls.filter(([url]) => url !== messagesUrl)
+  expect(requests()[0]).toMatchObject([base + 'invitations/preview', {
     method: 'POST', body: JSON.stringify({ invitationKey: 'private+key' }),
   }])
   const fixed = screen.getByText(identity).closest('dl')
@@ -165,22 +167,24 @@ it.each(['login', 'email'] as const)('previews the invited %s without an auth pr
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
   await screen.findByTestId('work-area')
   expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/crm$/)
-  expect(fetcher.mock.calls.map(([url]) => url).slice(1, 5))
+  expect(requests().map(([url]) => url).slice(1, 5))
     .toEqual(['register', 'login/challenge', 'login', 'auth'].map(name => base + name))
-  expect(JSON.parse(String(fetcher.mock.calls[3][1]?.body))).toEqual({ login: registration.login, password })
-  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ ...registration, invitationKey: 'private+key' })
+  expect(JSON.parse(String(requests()[3][1]?.body))).toEqual({ login: registration.login, password })
+  expect(JSON.parse(String(requests()[1][1]?.body))).toEqual({ ...registration, invitationKey: 'private+key' })
 })
 
 it('retries only the failed invitation preview after removing the fragment', async () => {
   let failed = false
-  const fetcher = mount('/register#invitationKey=key', () => {
+  const fetcher = mount('/register#invitationKey=key', url => {
+    if (url === messagesUrl) return json({})
     if (!failed) { failed = true; throw new TypeError('offline') }
     return json({ email: registration.email })
   })
   await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
   expect(await screen.findByText(registration.email)).toBeVisible()
   expect(screen.getByLabelText('Location')).toHaveTextContent(/^\/register$/)
-  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.body]))
+  expect(fetcher.mock.calls.filter(([url]) => url === messagesUrl)).toHaveLength(1)
+  expect(fetcher.mock.calls.filter(([url]) => url !== messagesUrl).map(([url, init]) => [url, init?.body]))
     .toEqual(Array(2).fill([base + 'invitations/preview', JSON.stringify({ invitationKey: 'key' })]))
 })
 
@@ -188,7 +192,7 @@ it('does not open a registration form for an invalid invitation', async () => {
   const fetcher = mount('/register#invitationKey=expired', () => json({ error: 'invalid_invitation' }, 403))
   expect(await screen.findByRole('alert')).toHaveTextContent('This invitation is no longer valid.')
   expect(screen.queryByRole('form')).toBeNull()
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([messagesUrl, base + 'invitations/preview'])
 })
 
 it.each([
@@ -349,7 +353,7 @@ it('rejects a reserved email domain on a legacy username invitation', async () =
   fillRegistration()
   fireEvent.change(email, { target: { value: 'qa@example.test' } })
   await userEvent.click(screen.getByRole('button', { name: 'Register' }))
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([messagesUrl, base + 'invitations/preview'])
   expect(email).toBeInvalid()
   expect(email).toHaveAccessibleDescription(/domain/)
 })
@@ -479,14 +483,14 @@ it('redeems a password link once, with a new password only, and returns to a sep
   await userEvent.type(password, '😀'.repeat(13))
   await userEvent.click(submit)
   expect(password).toBeInvalid()
-  expect(fetcher).not.toHaveBeenCalled()
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([messagesUrl])
   await userEvent.clear(password)
   await userEvent.type(password, 'New-password-123!')
   await userEvent.click(submit)
   await screen.findByRole('heading', { name: 'Sign in' })
   expect(screen.getByLabelText('Password')).toHaveValue('')
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([base + 'password/reset', base + 'auth'])
-  const request = fetcher.mock.calls[0][1]
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([messagesUrl, base + 'password/reset', base + 'auth'])
+  const request = fetcher.mock.calls[1][1]
   expect(request?.method).toBe('POST')
   expect(JSON.parse(String(request?.body))).toEqual({ resetKey: 'one+use', newPassword: 'New-password-123!' })
 })
@@ -496,7 +500,7 @@ it.each(['/reset-password', '/reset-password#resetKey=', '/reset-password?resetK
     const fetcher = mount(path, () => json({ state: 'login_required' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Request a new link')
     expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
-    expect(fetcher).not.toHaveBeenCalled()
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([messagesUrl])
   },
 )
 
@@ -505,7 +509,7 @@ it('explains an expired password link without starting a session', async () => {
   await userEvent.type(await screen.findByLabelText('New password'), 'New-password-123!')
   await userEvent.click(screen.getByRole('button', { name: 'Save password' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Request a new link')
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher.mock.calls.map(([url]) => url).sort()).toEqual([messagesUrl, base + 'password/reset'])
 })
 
 it('keeps the original destination when leaving the password form for sign-in', async () => {
@@ -513,4 +517,34 @@ it('keeps the original destination when leaving the password form for sign-in', 
   mount('/reset-password#resetKey=one-use', () => json(signedIn), { returnTo: destination })
   await userEvent.click(await screen.findByRole('link', { name: 'Back to sign-in' }))
   await waitFor(() => expect(screen.getByLabelText('Location')).toHaveTextContent(destination))
+})
+
+it.each([
+  ['/login', 'login_required', 'auth.loginTitle'],
+  ['/register', 'setup_required', 'auth.setupTitle'],
+  ['/reset-password#resetKey=secret', undefined, 'auth.resetTitle'],
+] as const)('applies public messages on %s without repeating requests', async (path, state, key) => {
+  const fetcher = mount(path, () => json({ state, messageOverrides: { en: { [key]: 'Public heading' } } }))
+  await screen.findByRole('heading', { name: 'Public heading' })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  if (!state) expect(fetcher.mock.calls[0]).toMatchObject([base + 'entry-messages', {
+    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+  }])
+})
+
+it('replaces signed-in translations with the public catalog after logout', async () => {
+  let active = true
+  mount('/', url => {
+    if (url === base + 'logout') {
+      active = false
+      return new Response(null, { status: 204 })
+    }
+    return json(active ? signedIn : { state: 'login_required', messageOverrides: { en: { 'auth.loginTitle': 'Welcome back' } } })
+  }, undefined, 'en', { en: { 'app.name': 'Workspace branding', 'auth.login': 'Private label' } })
+  await userEvent.click(await screen.findByRole('button', { name: 'User menu' }))
+  expect(document.title).toBe('Workspace branding')
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+  await screen.findByRole('heading', { name: 'Welcome back' })
+  expect(screen.getByLabelText('Login')).toBeVisible()
+  expect(document.title).toBe('MP CRM')
 })

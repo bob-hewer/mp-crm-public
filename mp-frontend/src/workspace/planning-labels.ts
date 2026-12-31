@@ -1,9 +1,8 @@
 import type { CalendarOptions } from '@fullcalendar/react'
-import { setupI18n } from '@lingui/core'
+import { componentI18n } from '../i18n'
 import { useCallback, useMemo, useState } from 'react'
 import { z } from 'zod'
-import en from '../../resources/i18n/en/planning.json'
-import ru from '../../resources/i18n/ru/planning.json'
+import type en from '../../resources/i18n/en/planning.json'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import type { CalendarSetup } from '../ui/shell/ShellCalendar'
 import { useWorkspaceState } from './workspace-state'
@@ -13,7 +12,7 @@ import { useLabels } from './runtime'
 export function usePlanningLabels(dark: boolean) {
   const { i18n, input, primary, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
+  const labels = componentI18n(locale, 'planning')
   const t = (id: keyof typeof en) => labels._(id)
   const context = { t: useShellLabels(locale), locale, dark } as const
   return { t, context, problem, input, primary: { ...primary, size: 'md' as const, fontSize: 'md' as const } }

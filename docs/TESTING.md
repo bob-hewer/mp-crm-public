@@ -1024,3 +1024,5 @@ with missing or malformed events.
 ### Translation editor
 
 P0 checks cover explicit publication and reset in `Builder.test.tsx` and `workspace-builder-board.spec.ts` (filter `translation`). Run `go test ./internal/core/metadata/instance -run TranslationFiles` for revision checks and cross-locale persistence.
+
+Run the P0 client tests in `i18n.test.ts`, `ui/component-labels.test.ts`, `workspace/workspace-labels.test.tsx`, `ui/records/RecordTable.test.tsx`, `ui/feedback/Feedback.test.tsx` and `workspace/schema.test.ts` for bilingual catalog parity, accessible names, nested validation messages, publication and reset. With a disposable installation, publish a login label and a private navigation caption. Verify the signed-in navigation, then check the login label in a separate session and confirm that neither anonymous authentication response exposes the private caption. Restore the original messages and verify the navigation again.

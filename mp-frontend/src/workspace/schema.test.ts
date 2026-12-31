@@ -1,10 +1,11 @@
+import { applyTranslations, createI18n } from '../i18n'
 import { expect, it } from 'vitest'
 import { attributes } from './filter-model'
 import { displayProjection, displayValues } from './display-path'
 import { scheduleText } from './schedule'
 import { arrows, elapsed, stageWindow } from '../ui/card/card-stages'
 import {
-  catalog, describeLayout, display, options, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
+  localizedFieldCaption, catalog, describeLayout, display, options, personalRelationTable, parseLayout, recordSchema, relationColumns, relationModes,
   displayKeys, layoutFields, listFields, scheduleKey, translateCatalog, translateSchema, valueFields,
 } from './schema'
 
@@ -404,4 +405,16 @@ it('formats all-day intervals, milestones and deadlines without changing date-on
   expect(render('2026-03-08T05:00:00Z', '2026-03-08T05:00:00Z')).toBe('08.03.2026 · Дедлайн 10.03.2026')
   expect(scheduleText(parts, { from: '2026-06-02T03:00:01Z', to: '2026-06-02T05:00:00Z' },
     'ru', 'Europe/Moscow')).toBe('02.06.2026, 06:00:01 – 08:00')
+})
+
+it('keeps original field defaults and authored captions separate from published text', () => {
+  const i18n = createI18n(['en'])
+  applyTranslations(i18n, { en: { 'tasks.field.name': 'Subject' } })
+  try {
+    expect(localizedFieldCaption('Task', 'name', 'en', 'Name', undefined)).toBe('Subject')
+    expect(localizedFieldCaption('Task', 'name', 'en', 'Custom', undefined)).toBeUndefined()
+    expect(localizedFieldCaption('Task', 'name', 'en', 'Name', undefined, false, false, true)).toBe('Name')
+  } finally {
+    applyTranslations(i18n)
+  }
 })

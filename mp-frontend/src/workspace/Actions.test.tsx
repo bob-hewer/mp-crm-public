@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { runSchema, WorkflowDialog } from './Actions'
+import { projectInput } from './WorkflowInput'
 import { CardActionWidget } from './CardActionWidget'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -214,11 +215,12 @@ it('checks and runs a ready record button once without editor or queue grants, r
   ])
 })
 
-it('holds a record button during reconnect and rejects a different publication at preview', async () => {
+it('holds a record button during reconnect and starts the current publication without another check', async () => {
   const mock = vi.fn(async (url: string) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
     if (url === '/api/web/actions/quote/preview') return Response.json({ version: 4 })
-    throw new Error('Unreviewed action')
+    if (url.endsWith('/run')) return Response.json({ id: processId, version: 5 }, { status: 202 })
+    throw new Error(url)
   })
   vi.stubGlobal('fetch', mock)
   const client = new QueryClient()
@@ -230,8 +232,9 @@ it('holds a record button during reconnect and rejects a different publication a
   expect(button).toBeDisabled()
   view.rerender(card(false))
   await userEvent.click(button)
-  expect(await screen.findByRole('alert')).toHaveTextContent('process changed')
-  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview', '/api/web/actions/quote/run'])
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('rechecks a pending first step promptly without scanning unrelated assignments', async () => {
@@ -316,4 +319,67 @@ it('collects an approval comment and typed rows and hides unavailable decisions'
   await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: {
     approved: true, comment: 'OK', lines: [{ qty: 24 }],
   } }]))
+})
+
+it('offers the current form when a direct record command starts requiring input', async () => {
+  let reads = 0
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/web/actions') return Response.json({ items: [++reads === 1 ? { ...action, parameters: undefined } : action] })
+    if (url.endsWith('/preview')) return Response.json({ error: 'invalid_workflow' }, { status: 400 })
+    throw new Error(url)
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
+  expect(await screen.findByLabelText('Quantity')).toBeEnabled()
+  expect(screen.getByText(/The action form changed/)).toBeVisible()
+})
+
+it('keeps compatible cells visible and resubmits only current columns after publication', async () => {
+  const qty = { kind: 'integer', required: true }
+  const previous = { ...action, scope: 'record' as const, parameters: {
+    lines: { kind: 'json[]', columns: { qty, note: { kind: 'text' } } },
+  } }
+  const current = { ...previous, version: 4, parameters: {
+    lines: { kind: 'json[]', columns: { qty: { ...qty, label: 'Units' }, price: { kind: 'decimal' } } },
+  } }
+  const previews: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [current] })
+    if (!url.endsWith('/preview')) throw new Error(url)
+    previews.push(JSON.parse(String(init.body)))
+    return previews.length === 1 ? Response.json({ error: 'invalid_workflow' }, { status: 400 }) : Response.json({ version: 4 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" id={id} picked={{ title: action.label, action: previous }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.type(screen.getByRole('textbox', { name: /Qty/ }), '24')
+  await userEvent.type(screen.getAllByRole('textbox', { name: /Note/ })[0], 'old')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await screen.findByText(/The action form changed/)
+  expect(screen.getAllByRole('textbox', { name: /Units/ })[0]).toHaveValue('24')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await screen.findByRole('button', { name: 'Run process' })
+  expect(previews).toEqual([
+    { id, values: { lines: [{ qty: 24, note: 'old' }] } },
+    { id, values: { lines: [{ qty: 24 }] } },
+  ])
+})
+
+it('retains allowed selections in order without turning removed values into explicit empty lists', () => {
+  const before = { kind: 'text[]', options: ['red', 'green', 'blue'] }
+  const after = { kind: 'text[]', options: ['blue', 'red'] }
+  expect(projectInput(before, after, ['red', 'green', 'blue'])).toEqual(['red', 'blue'])
+  expect(projectInput(before, after, ['green'])).toBeUndefined()
+  expect(projectInput(before, after, [])).toEqual([])
+})
+
+it('discards incompatible cells without reordering rows or submitting empty records', () => {
+  const qty = { kind: 'integer' }
+  const before = { kind: 'json[]', columns: { qty, color: { kind: 'text' }, note: { kind: 'text' } } }
+  const after = { kind: 'json[]', columns: { qty, color: { kind: 'text', options: ['blue'] }, note: { kind: 'integer' } } }
+  expect(projectInput(before, after, { rows: [
+    { qty: '3', color: 'red', note: 'old' }, { color: 'red' }, { qty: '2', color: 'blue' },
+  ] })).toEqual({ rows: [{ qty: '3' }, { qty: '2', color: 'blue' }] })
 })

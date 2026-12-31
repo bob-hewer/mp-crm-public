@@ -3,20 +3,25 @@ package messages
 import (
 	_ "embed"
 	"encoding/json"
+	"sync"
 )
 
 //go:generate node generate.mjs
 //go:embed parameters.json
 var manifest []byte
 
+var factorySignatures = sync.OnceValue(func() map[string]map[string]string {
+	var signatures map[string]map[string]string
+	if json.Unmarshal(manifest, &signatures) != nil {
+		return nil
+	}
+	return signatures
+})
+
 // ValidOverrides keeps retired keys through upgrades but never accepts a
 // new unknown key. Templates without substitutions require no source text.
 func ValidOverrides(locale string, prior, overrides map[string]string) bool {
-	var signatures map[string]map[string]string
-	if json.Unmarshal(manifest, &signatures) != nil {
-		return false
-	}
-	factory := signatures[locale]
+	factory := factorySignatures()[locale]
 	if factory == nil {
 		return false
 	}

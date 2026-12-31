@@ -527,12 +527,11 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     },
   })
   const published = usePublishedActions(admin && !!base.published)
-  const launchable = !published.isError && published.data?.some(row => row.key === key && row.version === base.published)
+  const launchable = !published.isError && published.data?.some(row => row.key === key && !row.disabled)
   const launch = useMutation({
     ...quiet, mutationFn: async () => {
       const current = (await publishedActions()).find(row => row.key === key)
-      if (!current) throw new RecordRequestError(403)
-      if (current.version !== base.published) throw new RecordRequestError(409)
+      if (!current || current.disabled) throw new RecordRequestError(403)
       return current
     }, onSuccess: () => show('run'),
   })

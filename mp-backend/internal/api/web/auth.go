@@ -4,10 +4,30 @@ import (
 	"errors"
 	"net/http"
 
+	"mpcrm/internal/core/messages"
 	"mpcrm/internal/iam"
 )
 
+type entryMessages struct {
+	MessageOverrides map[string]map[string]string `json:"messageOverrides,omitempty"`
+}
+
+func (rt *Router) publicMessages() entryMessages {
+	if provider, ok := rt.metadataProvider.(metadataPreviewer); ok {
+		if catalog := provider.Snapshot(); catalog != nil {
+			return entryMessages{MessageOverrides: messages.EntryOverrides(catalog.MessageOverrides())}
+		}
+	}
+	return entryMessages{}
+}
+
+// Password and invitation links never probe an existing session.
+func (rt *Router) entryMessages(w http.ResponseWriter, _ *http.Request) {
+	reply(w, http.StatusOK, rt.publicMessages())
+}
+
 type authResponse struct {
+	entryMessages
 	State     string `json:"state"`
 	SubjectID string `json:"subjectId,omitempty"`
 	CSRFToken string `json:"csrfToken,omitempty"`
@@ -33,5 +53,5 @@ func (rt *Router) auth(w http.ResponseWriter, r *http.Request) {
 	if open {
 		state = "setup_required"
 	}
-	reply(w, 200, authResponse{State: state})
+	reply(w, 200, authResponse{State: state, entryMessages: rt.publicMessages()})
 }

@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import en from '../../../resources/i18n/en/workspace.json'
-import ru from '../../../resources/i18n/ru/workspace.json'
+import { componentI18n } from '../../i18n'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { CardStages, stageStripClass, type StageVisit } from './CardStages'
 import { useCardLabels } from './card-labels'
@@ -15,7 +14,7 @@ export function StageSample({ dark, locale, value, branches, onChange }: {
   dark: boolean; locale: InterfaceLocale; value: Stage; branches?: boolean; onChange?: (value: Stage) => void
 }) {
   const t = useCardLabels(locale)
-  const messages = locale === 'ru' ? ru : en
+  const messages = componentI18n(locale, 'workspace')
   const [visits, update] = useState<StageVisit[]>(() => [
     { stage: value, enteredAt: new Date().toISOString(), durationSeconds: 0 },
   ])
@@ -29,7 +28,7 @@ export function StageSample({ dark, locale, value, branches, onChange }: {
     if (value === 'activeStage' || branches && kind === 'start') transitions.push({ to: 'reviewStage', kind: 'move' })
   }
   return <section aria-label={t('stageBar')} className={stageStripClass}>
-    <CardStages dark={dark} locale={locale} t={key => messages[`crm.${key}`]} stage={value} kind={kind}
+    <CardStages dark={dark} locale={locale} t={key => messages._(`crm.${key}`)} stage={value} kind={kind}
       choices={stages.map((key, index) => ({ key, label: t(key), color: colors[index] }))} graph={graph}
       history={onChange && { key: value, visits }} transitions={transitions}
       select={onChange && (({ to }) => {

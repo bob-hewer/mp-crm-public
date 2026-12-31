@@ -8,6 +8,8 @@
 
 Use stable message IDs and provide text in both [English](../../mp-frontend/resources/i18n/en/app.json) and [Russian](../../mp-frontend/resources/i18n/ru/app.json). Keep user-supplied values separate from the message template. Storybook previews can load additional catalogs for their own controls and sample data, as in the [workspace labels](../../mp-frontend/src/ui/shell/shell-labels.ts). Switching a preview's language must leave account preferences unchanged.
 
+Shared UI components resolve their local keys through [component labels](../../mp-frontend/src/ui/component-labels.ts). A component catalog uses its filename as a namespace. Application catalogs keep their original IDs. When dictionaries overlap, the last source supplies both the default and the ID used for installation overrides. Mounted controls subscribe to the catalog revision. Cached formatters read the current overrides on every call, including after logout or reset. Keep the original captions available for the translation editor and for recognizing persisted defaults. A matching technical key alone does not turn a custom field into a system field.
+
 ## Data for CRM screens
 
 | Source | Rendering contract |

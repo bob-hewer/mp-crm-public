@@ -930,3 +930,26 @@ it('saves tag keys on a draft and an existing record, creating only new labels o
   await waitFor(() => expect(patches[3]).toEqual({ version: 7, values: { tags: ['old', 'ofis', 'design', 'pechat'] } }))
   expect(posts).toHaveLength(2)
 })
+
+it('restores legacy multiline field help after higher-priority feedback and respects an explicit opt-out', () => {
+  const text = 'First line\n{literal}'
+  const input = (descriptionEnabled?: boolean, issue?: string, warning?: string, description = text) =>
+    <FieldSet locale="en"><RecordInput {...props} mode="create" field={{...field, settings: { ...field.settings, description, ...descriptionEnabled !== undefined && { descriptionEnabled } }}}
+      issue={issue} warning={warning} /></FieldSet>
+  const { container, rerender } = render(input())
+  const help = () => container.querySelectorAll('[data-field-help]')
+  expect(help()).toHaveLength(1)
+  expect(help()[0].getAttribute('aria-label')).toBe(text)
+  expect(help()[0].getAttribute('tabindex')).toBe('-1')
+  rerender(input(true, 'Invalid', 'Warning'))
+  expect(help()).toHaveLength(1)
+  expect(help()[0].getAttribute('aria-label')).toBe('Invalid')
+  rerender(input(true, undefined, 'Warning'))
+  expect(help()[0].getAttribute('aria-label')).toBe('Warning')
+  rerender(input(true))
+  expect(help()[0].getAttribute('aria-label')).toBe(text)
+  rerender(input(false))
+  expect(help()).toHaveLength(0)
+  rerender(input(true, undefined, undefined, ' \n '))
+  expect(help()).toHaveLength(0)
+})

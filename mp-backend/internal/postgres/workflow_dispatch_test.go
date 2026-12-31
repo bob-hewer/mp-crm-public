@@ -175,3 +175,31 @@ func TestActionDispatchAPIGrants(t *testing.T) {
 		t.Fatal("replayed after losing access", err)
 	}
 }
+
+func TestActionDispatchRechecksPublicationAndReplaysBoundInput(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	const graph = `{"label":"Compute","object":"Note","scope":"record","placements":["button"],"parameters":{"amount":{"kind":"decimal","required":true}},"start":"done","nodes":{"done":{"kind":"end"}}}`
+	first := f.publish("compute", graph)
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Initial"})
+	input := wf.Input{ID: row.ID, InputBindings: wf.Bindings{"amount": {Expression: "1 / (2 - {context.version})"}}}
+	preview, err := f.StartWorkflow(ctx, f.admin, "compute", "preview", input, "")
+	if err != nil || preview.Version != first.Published {
+		t.Fatal("preview", preview, err)
+	}
+	second := f.publish("compute", strings.Replace(graph, "Compute", "Revised", 1))
+	receipt, err := f.StartWorkflow(ctx, f.admin, "compute", "run", input, "retry")
+	if err != nil || receipt.Version != second.Published {
+		t.Fatal("stale preview pinned a version", receipt, err)
+	}
+	if _, err = f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": "Changed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.StartWorkflow(ctx, f.admin, "compute", "preview", input, ""); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("new evaluation should divide by zero", err)
+	}
+	replay, err := f.StartWorkflow(ctx, f.admin, "compute", "run", input, "retry")
+	if err != nil || !reflect.DeepEqual(replay, receipt) {
+		t.Fatal("re-evaluated a previously accepted input", replay, err)
+	}
+}

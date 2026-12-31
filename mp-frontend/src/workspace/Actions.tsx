@@ -18,7 +18,7 @@ import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle } from './workflow-labels'
 import { actionIcon, LaunchButton } from './WorkflowButton'
-import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
+import { LaunchFormula, WorkflowInput, compatibleInput, projectInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
 import { WorkflowTargets } from './WorkflowTargets'
 
@@ -106,7 +106,6 @@ export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' |
       </div>}
     </ShellAction>}
     {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} close={() => pick(undefined)}
-      paused={!buttons.some(item => !item.disabled && item.key === picked.key && item.version === picked.version)}
       picked={{ action: picked, title: picked.button?.label || picked.label }} />}
   </>
 }
@@ -114,7 +113,6 @@ export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' |
 async function previewAction(action: Action, csrfToken: string, body: object) {
   const result = await request('actions/' + action.key + '/preview', { method: 'POST', csrfToken, body })
   const { version } = receipt.parse(result)
-  if (version !== action.version) throw new RecordRequestError(409)
   return version
 }
 
@@ -130,13 +128,16 @@ async function startAction(action: Action, csrfToken: string, body: object, idem
 export function useRecordAction(dark: boolean, csrfToken: string) {
   const { t, i18n, problem } = useLabels(dark)
   const [details, showDetails] = useState(false)
+  const [updated, setUpdated] = useState<Action>()
+  const subject = useSubject()
+  const client = useQueryClient()
   const pending = useRef(false)
   const retries = useRef(new Map<string, string>())
   const run = useMutation({
     ...quiet,
     mutationFn: async ({ action, id }: { action: Action; id: string }) => {
       const body = { id }
-      const command = JSON.stringify([action.key, action.version, id])
+      const command = JSON.stringify([action.key, action.object, id])
       let key = retries.current.get(command)
       if (!key) {
         await previewAction(action, csrfToken, body)
@@ -147,11 +148,21 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
       retries.current.delete(command)
       return launches
     },
+    onError: async (error, { action, id }) => {
+      if (!(error instanceof RecordRequestError) || ![400, 403, 404, 409, 422].includes(error.status)) return
+      retries.current.delete(JSON.stringify([action.key, action.object, id]))
+      const catalog = await publishedActions().catch(() => undefined)
+      if (!catalog) return
+      client.setQueryData(['crm', 'actions', subject], catalog)
+      const next = catalog.find(item => item.key === action.key && item.object === action.object && item.scope === 'record')
+      if (next && !next.disabled && Object.keys(next.parameters ?? {}).length) setUpdated(next)
+    },
     onSettled: () => { pending.current = false },
   })
   function launch(action: Action, id: string | undefined, edit: () => void) {
     if (pending.current) return
-    if (!id || action.scope !== 'record' || Object.keys(action.parameters ?? {}).length) return edit()
+    if (!id || action.scope !== 'record' || Object.keys(action.parameters ?? {}).length &&
+      !retries.current.has(JSON.stringify([action.key, action.object, id]))) return edit()
     pending.current = true
     showDetails(false)
     run.mutate({ action, id })
@@ -160,9 +171,11 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
   const reset = () => run.reset()
   return {
     launch, busy: run.isPending,
-    feedback: <>
+    feedback: updated && run.variables ? <WorkflowDialog dark={dark} csrfToken={csrfToken} id={run.variables.id}
+      picked={{ action: updated, title: updated.button?.label || updated.label }} updated
+      close={() => { setUpdated(undefined); reset() }} /> : <>
       {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
-        {run.isError && <span role="alert">{run.error instanceof RecordRequestError && run.error.status === 409
+        {run.isError && <span role="alert">{controlDenied(run.error) ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
           ? i18n._('flow.changed') : problem(run.error)}</span>}
         {multiple && <>
           <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
@@ -191,7 +204,7 @@ export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: 
     controls: <>
       {direct.feedback}
       {picked && <WorkflowDialog id={id} dark={dark} csrfToken={csrfToken} picked={picked} close={() => pick(undefined)}
-        paused={disabled || !visible.some(item => !item.disabled && item.key === picked.action.key && item.version === picked.action.version)} />}
+        paused={disabled} />}
     </>,
   }
 }
@@ -235,7 +248,7 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
       </div>}
       {excessive && !!visible.length && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
       {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
-        paused={!!picked.ids && !ready || !available.some(item => !item.disabled && item.key === picked.action.key && item.version === picked.action.version)} close={() => pick(undefined)} />}
+        paused={!!picked.ids && !ready} close={() => pick(undefined)} />}
     </>,
   }
 }
@@ -362,9 +375,9 @@ function LaunchForms({ dark, csrfToken, launches, close }: LaunchProps) {
     picked={{ title: workflowTaskTitle(task, key => i18n._('workflows.' + key)), task }} onAnswer={() => resume(value => value + 1)} />
 }
 
-export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withdrawn, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
+export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withdrawn, updated, close, onAnswer, allowExpressions }: Pick<Props, 'dark' | 'csrfToken'> & {
   allowExpressions?: boolean; id?: string; ids?: string[]; picked: WorkflowSelection; paused?: boolean
-  withdrawn?: boolean; close: () => void; onAnswer?: () => void
+  updated?: boolean; withdrawn?: boolean; close: () => void; onAnswer?: () => void
 }) {
   const { t, i18n, input, primary, problem } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
@@ -374,7 +387,10 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const text = (key: string) => i18n._('flow.' + key)
   const w = (key: string) => i18n._('workflows.' + key)
   const task = 'task' in picked ? picked.task : undefined
-  const action = 'action' in picked ? picked.action : undefined
+  const [replacement, replace] = useState<Action>()
+  const [changed, inform] = useState(!!updated)
+  const [unavailable, retire] = useState(false)
+  const action = replacement ?? ('action' in picked ? picked.action : undefined)
   const approval = task?.approval === true && task.form?.approved?.kind === 'boolean'
   const approve = task?.task?.approve || text('approve')
   const reject = task?.task?.reject || i18n._('workflows.reject')
@@ -396,6 +412,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const submit = useMutation({
     ...quiet,
     mutationFn: async (decision: boolean | undefined) => {
+      inform(false)
       if (validated && action) {
         key.current ??= crypto.randomUUID()
         setStarted(await startAction(action, csrfToken, validated.body, key.current))
@@ -450,6 +467,40 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
       if (task && (controlDenied(error) || error instanceof RecordRequestError && error.status === 409)) {
         await refreshAssignments()
       }
+      // Only a definitive rejection ends this command. A lost response
+      // must replay the original body and key even if publication changed.
+      if (action && error instanceof RecordRequestError && [400, 403, 404, 409, 422].includes(error.status)) {
+        key.current = undefined
+        setValidated(undefined)
+        if (controlDenied(error)) {
+          retire(true)
+          return
+        }
+        const catalog = await publishedActions().catch(() => undefined)
+        if (catalog) {
+          client.setQueryData(['crm', 'actions', subject], catalog)
+          const next = catalog.find(item => item.key === action.key && item.scope === action.scope && item.object === action.object)
+          if (!next || next.disabled) {
+            retire(true)
+            return
+          }
+          if (JSON.stringify(next.parameters) !== JSON.stringify(action.parameters)) {
+            const previous = action.parameters ?? {}
+            const current = next.parameters ?? {}
+            const retained: Record<string, WorkflowValue> = {}
+            for (const [name, value] of Object.entries(draft)) {
+              const projected = projectInput(previous[name], current[name], value)
+              if (projected !== undefined) retained[name] = projected
+            }
+            setDraft(retained)
+            setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => compatibleInput(previous[name], current[name]))))
+            inform(true)
+            replace(next)
+            setIssues({})
+            return
+          }
+        }
+      }
       const field = error instanceof RecordRequestError && error.workflowIssue?.input
       if (field && fields.some(([name]) => name === field)) setIssues({ [field]: text('invalid') })
     },
@@ -478,6 +529,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         {task?.task?.description && !withdrawn && !answered &&
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
+          unavailable ? <Alert tone="warning" dark={dark} title={text('unavailable')} /> :
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> : <>
             {ids && <p className="text-sm text-muted">{i18n._('workflows.selection')} · {ids.length}</p>}
             {needsTargets && <WorkflowTargets dark={dark} csrfToken={csrfToken} object={action.object}
@@ -511,7 +563,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               const issue = Object.hasOwn(issues, name) ? issues[name] : undefined
               if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
                 disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
-              const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
+              // Collection editors initialize local rows from the projected draft on publication.
+              const entry = <WorkflowInput key={name + ':' + action?.version} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
                   ? task.taskMove.boardId ?? null : undefined}
                 bookingBoard={task?.taskMove?.field === 'resourceId' ? task.taskMove.boardId ?? null : undefined}
@@ -534,7 +587,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}
-        {error && !withdrawn && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
+        {changed && <Alert tone="warning" dark={dark} title={text('updated')} />}
+        {error && !withdrawn && !changed && !unavailable && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
           ? text('changed') : problem(error)} description={approval && submit.isError ? (submit.variables ? approve : reject) : undefined} />}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={dismiss} disabled={pending} />
         {leaving && <ChangesDialog dark={dark} onClose={() => discard(false)} onDiscard={close} />}

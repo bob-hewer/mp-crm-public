@@ -13,7 +13,7 @@ import { Alert } from './ui/feedback/Feedback'
 import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
 import { ShellLoading } from './ui/shell/ShellLoading'
-import { IAMError, previewInvitation, readAuth, register, resetPassword, signIn } from './iam'
+import { IAMError, previewInvitation, readAuth, readEntryMessages, register, resetPassword, signIn } from './iam'
 import { InstallationRestart } from './installation-restart'
 import type { RegistrationProfile } from './iam-registration'
 
@@ -83,6 +83,13 @@ export function App() {
   }, [atReset, linkName, linkKey, location.hash, location.search, location.pathname, navigate, target])
 
   const restarting = useRef(false)
+  const directLink = atReset || invitation !== null
+  const entry = useQuery({
+    queryKey: ['web', 'iam', 'entry-messages'],
+    queryFn: readEntryMessages,
+    enabled: directLink,
+    retry: false,
+  })
   const auth = useQuery({
     queryKey: authKey,
     queryFn: readAuth,
@@ -91,10 +98,11 @@ export function App() {
     retry: (_, error) => restarting.current && (error instanceof TypeError ||
       error instanceof IAMError && !error.code && [502, 503, 504].includes(error.status)),
     networkMode: 'always',
-    enabled: !atReset && invitation === null,
+    enabled: !directLink,
   })
-  const session = !atReset && invitation === null && auth.isSuccess && auth.data.state === 'authenticated' ? auth.data : undefined
-  const appearance = useEntryPreferences(session)
+  const session = !directLink && auth.isSuccess && auth.data.state === 'authenticated' ? auth.data : undefined
+  const publicMessages = directLink ? entry.data : auth.data?.state !== 'authenticated' ? auth.data : undefined
+  const appearance = useEntryPreferences(session, false, publicMessages?.messageOverrides)
   const { dark } = appearance
   const [loginCheckFailed, setLoginCheckFailed] = useState(false)
   useEffect(() => {

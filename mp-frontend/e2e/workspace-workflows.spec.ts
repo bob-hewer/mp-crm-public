@@ -2569,3 +2569,33 @@ test('one record action handles two forms in turn and retries only the failed su
   await expect(details).toContainText('Running · Ship order')
   expect(commands).toEqual(['preview', 'run', run, delivery, 'retry'])
 })
+
+test('a rejected launch updates the form and keeps compatible input without resubmitting', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await configureOrders(page)
+  const requests: string[] = []
+  let version = 1
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [{
+    key: 'ship', label: 'Ship', object, scope: 'object', placements: ['button'], version,
+    parameters: { comment: { kind: 'text', label: 'Message', required: true },
+      ...(version === 2 && { reason: { kind: 'text', label: 'Reason', required: true } }) },
+  }] } }))
+  await page.route('**/api/web/actions/ship/*', route => {
+    requests.push(route.request().url().split('/').at(-1)!)
+    if (requests.length === 1) return route.fulfill({ json: { version } })
+    version = 2
+    return route.fulfill({ status: 400, json: { error: 'invalid_workflow' } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Ship', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const input = dialog.getByRole('textbox', { name: 'Message' })
+  await input.fill('Morning')
+  await dialog.getByRole('button', { name: 'Check inputs' }).click()
+  await dialog.getByRole('button', { name: 'Run process' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Reason' })).toBeEditable()
+  await expect(input).toHaveValue('Morning')
+  await expect(dialog).toContainText('The action form changed')
+  await dialog.getByRole('button', { name: 'Check inputs' }).click()
+  expect(requests).toEqual(['preview', 'run'])
+})

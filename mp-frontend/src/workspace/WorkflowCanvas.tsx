@@ -11,7 +11,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { stepLabels } from './workflow-labels'
 import { useDiagramEdge } from './diagram-edge'
-import { GraphControls } from './GraphControls'
+import { graphAccessibility, GraphControls } from './GraphControls'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { canSplice } from './workflow-splice'
 import { useWorkflowLabels } from './WorkflowFields'
@@ -381,11 +381,7 @@ function Diagram(props: Props) {
   return <DropEdge.Provider value={dropEdge}><ReactFlow<StepNode, Path> ref={viewport} id={id} defaultNodes={nodes} edges={edges} fitView minZoom={0.1} maxZoom={2}
     onInit={ready} aria-label={w('canvasLabel')} forceColorMode={dark ? 'dark' : 'light'}
     style={{ backgroundColor: 'var(--color-page)' }}
-    ariaLabelConfig={{
-      'node.a11yDescription.default': w('nodeHelp'), 'edge.a11yDescription.default': w('edgeHelp'),
-      'handle.ariaLabel': w('port'),
-      'node.a11yDescription.ariaLiveMessage': ({ x, y }) => w('moved') + ' ' + x + ', ' + y,
-    }}
+    ariaLabelConfig={graphAccessibility(i18n.locale, w('nodeHelp'), w('moved'))}
     elevateEdgesOnSelect={false} nodeTypes={nodeTypes} edgeTypes={edgeTypes} deleteKeyCode={null} onSelectionChange={selection}
     onNodeClick={(event, node) => {
       if (!event.currentTarget.contains(event.target as Element)) return

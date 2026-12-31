@@ -33,6 +33,27 @@ type Row = Record<string, string>
 type Parameter = Parameters[string]
 export type WorkflowValue = string | string[] | { rows: Row[] }
 
+export function compatibleInput(before?: Parameter, after?: Parameter) {
+  return !!before && !!after && before.kind === after.kind && before.component === after.component &&
+    before.target === after.target && !!before.columns === !!after.columns
+}
+
+export function projectInput(before: Parameter, after: Parameter, value: WorkflowValue): WorkflowValue | undefined {
+  if (!compatibleInput(before, after)) return
+  const allowed = (field: Parameter, item: string) => !field.options?.length || field.options.includes(item)
+  if (typeof value === 'string') return allowed(after, value) ? value : undefined
+  // Explicit [] is distinct from an omitted collection. Never invent it when all items disappeared.
+  if (Array.isArray(value)) {
+    const items = value.filter(item => allowed(after, item))
+    return items.length || !value.length ? items : undefined
+  }
+  const rows = value.rows.map(row => Object.fromEntries(Object.entries(row).filter(([key, item]) => {
+    const column = after.columns?.[key]
+    return column && compatibleInput(before.columns?.[key], column) && allowed(column, item)
+  }))).filter(row => Object.values(row).some(Boolean))
+  return rows.length ? { rows } : undefined
+}
+
 function parseItem(kind: string, value: string, timeZone: string, component?: string): unknown {
   if (component === 'duration') return durationSeconds(value, 'seconds')
   if (component === 'currency') {

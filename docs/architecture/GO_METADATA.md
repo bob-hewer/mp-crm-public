@@ -64,6 +64,12 @@ The same administrator check protects changes to `settings.kanbanColumns`, inclu
 
 The [record image settings](GO_IMAGES.md#record-images-in-collections) determine which image appears in collections. The compiler checks the active field count and indexes its key and mode in the published catalog.
 
+### Field help
+
+Field types supporting `settings.description` also declare the optional boolean `settings.descriptionEnabled`. With no flag, an existing nonblank description is enabled. An explicit false hides help without deleting text. Empty and whitespace-only strings never produce an indicator. The text retains line breaks, has no separate length restriction and shares the 1 MiB browser metadata change budget. The existing publication and configuration transfer paths carry both properties in the field definition. Changing types preserves them where both declarations permit editing. Generated fields without these settings cannot opt in. Access to the flag is limited by the description policy.
+
+The authorized record schema carries these settings. The shared field caption renders literal text in its help panel, without a separate tab stop. Errors and warnings take priority, in that order. Clearing feedback restores enabled help. This is distinct from the [record description](#record-description).
+
 ### Hidden record fields
 
 Set `settings.hidden` to `true` on a configurable field to remove it from ordinary record projections for every principal. Omission defaults to false. The metadata manager still follows [factory protection](#factory-protection) so an authorized editor can reverse the change. Use that policy for fixed system fields.

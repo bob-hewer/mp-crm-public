@@ -836,7 +836,7 @@ test('selects a field type from the available options and tries local choices wi
     revision, relationTargets: [], objects: [],
     fieldTypes: ['short_text', 'enum', 'multi_enum', 'contact', 'multi_contact'].map(key => ({
       key, instanceOpen: true,
-      properties: ['description', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
+      properties: ['description', 'descriptionEnabled', 'defaultValue'].map(name => ({ path: '/settings/' + name, editable: true })),
       composition: { attributes: [{ kind: 'text', role: 'value', suffix: '', storage: 'column' }] },
     })),
   } }))
@@ -856,7 +856,15 @@ test('selects a field type from the available options and tries local choices wi
   await expect(page.getByRole('option')).toHaveText(['Short text', 'Enum', 'Multienum'])
   await page.getByRole('option', { name: 'Enum', exact: true }).click()
   await expect(box('Field type')).toHaveText('Enum')
-  await input('Description').fill('Delivery priority')
+  const help = dialog.getByRole('checkbox', { name: 'Description' })
+  await expect(input('Description')).toHaveCount(0)
+  await help.click()
+  const message = 'Delivery priority\n{literal}'
+  await input('Description').fill(message)
+  await help.click()
+  await expect(input('Description')).toHaveCount(0)
+  await help.click()
+  await expect(input('Description')).toHaveValue(message)
   for (const [key, value] of [['normal', 'Normal'], ['high', 'High']]) {
     await dialog.getByRole('textbox', { name: 'Option key' }).last().fill(key)
     const name = dialog.getByRole('textbox', { name: 'Value', exact: true }).last()
@@ -866,6 +874,10 @@ test('selects a field type from the available options and tries local choices wi
   await box('Default value').click()
   await page.getByRole('option', { name: 'Normal' }).click()
   await page.getByRole('button', { name: 'Try field' }).click()
+  const info = dialog.locator('[data-field-help=info]').and(page.getByRole('button', { name: 'Delivery priority {literal}' }))
+  await expect(info).toHaveAttribute('tabindex', '-1')
+  await info.hover()
+  await expect(page.getByRole('tooltip')).toHaveText(message)
   await expect(box('Priority')).toContainText('Normal')
   await box('Priority').click()
   await page.getByRole('option', { name: 'High' }).click()
@@ -876,7 +888,7 @@ test('selects a field type from the available options and tries local choices wi
   await expect(page.getByRole('button', { name: 'Priority · priority' })).toBeVisible()
   const { fields } = await saveDeal(page)
   expect(fields.priority).toEqual({ type: 'enum', settings: {
-    label: 'Priority', description: 'Delivery priority', defaultValue: 'normal',
+    label: 'Priority', descriptionEnabled: true, description: message, defaultValue: 'normal',
     options: ['Normal', 'High'].map((label, order) => ({
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),

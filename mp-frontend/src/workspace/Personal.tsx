@@ -1,13 +1,12 @@
 import { DiagnosticHistory, useDiagnosticHistory } from './DiagnosticReport'
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
+import { componentI18n } from '../i18n'
 import { IconBell, IconCheck, IconRefresh, IconStar, IconStarFilled, IconX } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
-import en from '../../resources/i18n/en/personal.json'
-import ru from '../../resources/i18n/ru/personal.json'
+import type en from '../../resources/i18n/en/personal.json'
 import { getRecord, request } from '../records'
 import { ButtonControl, ToggleControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
@@ -38,7 +37,7 @@ const path = (object: string, id: string) => '/crm/' + object + '/record/' + id
 export function usePersonalLabels(dark: boolean) {
   const { i18n, action, input, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
+  const labels = componentI18n(locale, 'personal')
   return { t: (key: keyof typeof en) => labels._(key), action, input, locale, problem } as const
 }
 

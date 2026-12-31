@@ -1,7 +1,7 @@
 import { addDays, addHours, setDate, startOfDay } from 'date-fns'
 import { useMemo, useState } from 'react'
 import type { InterfaceLocale } from '../InterfaceSettings'
-import { searchLabels, searchRecords, type ObjectKey, type SearchRecord } from './search-data'
+import { searchRecords, useSearchLabels, type ObjectKey, type SearchRecord } from './search-data'
 import { previewUsers } from './shell-views'
 
 export const stages = { new: 'blue', offer: 'violet', negotiation: 'amber', active: 'cyan', won: 'emerald' } as const
@@ -39,8 +39,8 @@ export function useShellRecords(locale: InterfaceLocale) {
   const [added, setAdded] = useState<SearchRecord[]>([])
   const [changes, setChanges] = useState<Record<string, Assignment>>({})
   const [today] = useState(() => new Date())
+  const people = useSearchLabels(locale)
   const originals = useMemo(() => {
-    const people = searchLabels(locale)
     return [...searchRecords(locale), ...added].map<Row>(record => {
       const [stage, amount, day, hour] = deals[record.index] ?? ['new', 0, null]
       const user = previewUsers[record.index % previewUsers.length]
@@ -52,7 +52,7 @@ export function useShellRecords(locale: InterfaceLocale) {
         ownerKey: team ? 'owner-' + record.id : user, owner: team || people(user),
       }
     })
-  }, [locale, added, today])
+  }, [locale, people, added, today])
 
   const records = useMemo(() => {
     const names = new Map(originals.map(row => [row.ownerKey, row.owner]))
