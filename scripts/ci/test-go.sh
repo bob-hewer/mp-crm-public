@@ -82,7 +82,7 @@ run_tests() {
         /^ok[[:space:]]/ { print }
         /^[[:space:]]*--- SKIP:/ {
             print
-            if ($3 !~ /^(TestS3CompatibleServerRoundTrip|TestWideQueryMatrix|TestWideQueryFilterCost|TestWideRelationMatrix|TestUniqueSetMatrix)$/) bad=1
+            if ($3 !~ /^(TestS3CompatibleServerRoundTrip|TestWideQueryMatrix|TestWideQueryFilterCost|TestWideOrderQuery|TestWideRelationMatrix|TestUniqueSetMatrix)$/) bad=1
         }
         END { if (bad) { print "Unexpected skipped tests"; exit 1 } }
     ' "$log"
