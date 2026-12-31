@@ -39,6 +39,10 @@ The current template runs `prepare` to set up the data directories. The one-shot
 
 Use `docker compose down` to stop without removing data. Restart in the same directory. Keep `.env` and the installation's data together. The current production template stores PostgreSQL in `data/postgres`, Redis in `data/redis`, private keys and installation state in `data/state` and local file contents in `data/storage` beside `compose.yaml`. The control socket in `data/control` is temporary. Preserve Linux permissions, numeric owners and hidden files. Use the [backup procedure](../docs/OPERATIONS.md#backup-and-recovery) and back up file storage separately.
 
+## Builds with PostgreSQL metadata
+
+New source builds keep definitions and role policies in PostgreSQL. An update from file-based builds converts the existing catalog automatically. This migration is separate from the published alpha.7 instructions below. Keep the original project, configuration, state and mounts throughout the update. Follow the [catalog migration procedure](../docs/OPERATIONS.md#catalog-migration), including a verified backup with the current tool and independent file store copies. Recovery to an earlier image requires the pre-upgrade backup.
+
 ## Update to alpha.7
 
 If you are reading the extracted archive, open the [online alpha.7 installation guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.7/deploy/INSTALL.md#update-to-alpha7) to follow links to the release notes and supporting documents.
