@@ -56,8 +56,8 @@ func (r *RecordRepository) ExportSystem(ctx context.Context, p access.Principal,
 	if err = data.collectFiles(ctx, r.system.restoreFiles); err != nil {
 		return transfer.SystemPackage{}, err
 	}
-	if len(data.Tables[webhookSubscriptions])+len(data.Tables[outgoingRules]) > 0 {
-		return transfer.SystemPackage{}, systemError("secret")
+	if err = data.rewrapWebhooks(r.outgoing, true); err != nil {
+		return transfer.SystemPackage{}, err
 	}
 	out, err := sealSystem(ctx, password, data)
 	out.Totals = totals
@@ -78,8 +78,8 @@ func (r *RecordRepository) ImportSystem(ctx context.Context, p access.Principal,
 	if err = data.checkFiles(ctx, r.system.restoreFiles); err != nil {
 		return review, err
 	}
-	if len(data.Tables[webhookSubscriptions])+len(data.Tables[outgoingRules]) > 0 {
-		return review, systemError("secret")
+	if err = data.rewrapWebhooks(r.outgoing, false); err != nil {
+		return review, err
 	}
 	if len(data.Files) > 0 && in.Digest != "" {
 		var claims archiveFiles
@@ -150,6 +150,9 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 				return migrations.ReplaceSystem(ctx, tx, prior, pub, func() error { return writeSystem(ctx, tx, pub.Model, data.Tables) })
 			})
 			if err != nil {
+				return err
+			}
+			if err = r.verifySystemWebhooks(t, next, data.Tables); err != nil {
 				return err
 			}
 			if err = validateSystem(ctx, tx, next); err != nil {

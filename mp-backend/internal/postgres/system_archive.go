@@ -25,10 +25,11 @@ type systemRow map[string]json.RawMessage
 type systemTables map[string][]systemRow
 
 type systemSnapshot struct {
-	Factory string
-	Custom  metadata.Documents
-	Tables  systemTables
-	Files   map[string][]byte
+	Factory     string
+	Custom      metadata.Documents
+	Tables      systemTables
+	Files       map[string][]byte
+	WrappingKey []byte
 }
 
 func systemError(code string) error {

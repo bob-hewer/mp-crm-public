@@ -7,7 +7,9 @@ import (
 	"io"
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 	"net/http"
 	"net/http/cookiejar"
@@ -122,8 +124,19 @@ func systemFileClient(t *testing.T, srv recordTestServer) recordHTTPFixture {
 	srv.db.SetRestoreFiles(files)
 	repo := srv.db.Records(srv.store.Snapshot).WithRolePublication(srv.store.PublishPendingRoles)
 	accounts := srv.db.Accounts()
+	rand.Read(key[:])
+	hooks, err := integrations.NewOutbound(repo, key[:], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo = repo.WithOutgoingRules(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Send: func(context.Context, string, workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		t.Error("webhook ran during restore")
+		return workflows.HTTPResponse{}, records.ErrInvalid
+	}, Origins: integrations.WorkflowOrigins{"https://tracker.example.com"}})
 	sessions := iam.NewSessionManager(srv.db.SessionRepository(), nil, time.Hour, false)
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, srv.store, repo), recordAPI{repository: repo, keys: accounts, snapshot: srv.store.Snapshot, storage: fileAPI(files, repo)})
+	providers := webProviders(accounts, sessions, srv.store, repo)
+	providers.Webhooks = hooks
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: repo, keys: accounts, snapshot: srv.store.Snapshot, storage: fileAPI(files, repo)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,5 +234,40 @@ func TestSystemTransferAttachments(t *testing.T) {
 	restored.call("POST", systemRoute+"preview", body, 200, &review)
 	if len(review.Differences) > 0 {
 		t.Fatal(review.Differences)
+	}
+}
+
+func TestSystemTransferWebhooks(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	web, destination := systemFileClient(t, source), systemFileClient(t, target)
+	const manager = "/api/web/admin/metadata"
+	var revision struct{ Revision string }
+	web.call("GET", manager, nil, 200, &revision)
+	web.call("POST", manager, obj{"revision": revision.Revision, "objects": obj{"JobSample": obj{"fields": obj{"cost": obj{"type": "integer"}}}}}, 200, nil)
+	const root = "/api/web/admin/outgoing"
+	var rule integrations.OutgoingRule
+	web.call("POST", root, obj{
+		"label": "Post on create", "active": true, "object": "JobSample", "scope": "record", "trigger": obj{"events": []string{"create"}},
+		"http": obj{"origin": "https://tracker.example.com", "method": "POST", "url": obj{"literal": "/private-target"}, "bodyMode": "fields", "bodyFields": []string{"name"}},
+	}, 201, &rule)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	destination.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	destination.call("POST", systemRoute+"apply", body, 200, nil)
+	restored := loginAfterTransfer(t, destination, source.credentials)
+	var result integrations.OutgoingRule
+	restored.call("GET", root+"/"+rule.ID, nil, 200, &result)
+	if !result.KeepURL || !result.Active || result.ActiveVersion != 1 || result.Label != "Post on create" {
+		t.Fatalf("missing version or protected URL: %+v", result.RuleSettings)
+	}
+	var history struct{ Items []integrations.Delivery }
+	restored.call("GET", root+"/"+rule.ID+"/history", nil, 200, &history)
+	if len(history.Items) > 0 {
+		t.Fatal("unexpected webhook delivery")
 	}
 }
