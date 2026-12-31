@@ -2558,14 +2558,17 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
   // the recipient and must not dereference any record or field.
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.route('**/api/web/records/Order/**', route => route.fulfill({ status: 403, json: { error: 'forbidden' } }))
-  iam.preferences = { locale: 'ru' }
-  await page.goto('/crm')
-  const bell = page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' })
-  await expect(bell).toBeVisible()
+  // The default landing page may open Order itself. Use an unrelated
+  // destination and observe the entire reload, including history hydration.
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'revoked', items: [] } }))
   const reads: string[] = []
   page.on('request', request => {
     if (request.url().includes('/records/Order/')) reads.push(request.url())
   })
+  iam.preferences = { locale: 'ru' }
+  await page.goto('/crm/profile')
+  const bell = page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' })
+  await expect(bell).toBeVisible()
   await bell.click()
   const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
   await expect(history.getByText(/Строка источника 21 · Subject · Заполните/)).toBeVisible()
