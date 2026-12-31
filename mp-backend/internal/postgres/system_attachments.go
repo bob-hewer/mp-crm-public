@@ -65,7 +65,7 @@ func (s systemSnapshot) checkFiles(ctx context.Context, files *storage.Service) 
 		id, name := row.text("id"), row.text("file_name")
 		data, ok := s.Files[id]
 		if int64(len(data)) > files.UploadLimit() {
-			return systemError("size")
+			return &records.FieldError{Path: "/package/archive", Code: "system_file_size", Params: map[string]any{"uploadLimit": files.UploadLimit()}}
 		}
 		var size int64
 		if !ok || !records.ValidID(id) || json.Unmarshal(row["size"], &size) != nil || int64(len(data)) != size || row.text("sha256") != fmt.Sprintf("%x", sha256.Sum256(data)) || name == "" || len(name) > 255 || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {

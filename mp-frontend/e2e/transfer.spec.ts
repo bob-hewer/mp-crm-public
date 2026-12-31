@@ -277,12 +277,12 @@ test('cancels a replacement and reconfirms changed losses without losing field c
 })
 
 test('explains blocked system imports, leaves the password editable and retries with a fresh review', async ({ page }) => {
-  let available = false
+  let issue = 'system_attachment'
   let applied = 0
   await page.route('**/api/web/admin/configuration/preview', route => {
-    const code = route.request().postDataJSON().password !== password ? 'system_password' : !available ? 'system_attachment' : ''
+    const code = route.request().postDataJSON().password !== password ? 'system_password' : issue
     return code ? route.fulfill({ status: 400, json: { error: 'invalid_import', issues: [
-      { path: '/package/archive', code, severity: 'error' },
+      { path: '/package/archive', code, severity: 'error', params: { uploadLimit: 1024 } },
     ] } }) : route.fulfill({ json: restored })
   })
   await page.route('**/api/web/admin/configuration/apply', route => {
@@ -302,7 +302,14 @@ test('explains blocked system imports, leaves the password editable and retries 
   await expect(error).toContainText(/attachment/i)
   await expect(secret).toHaveValue(password)
   expect(applied).toBe(0)
-  available = true
+  issue = 'system_file_size'
+  await start.click()
+  await expect(error).toContainText(/upload limit of 1024 bytes/i)
+  issue = 'system_size'
+  await start.click()
+  await expect(error).toContainText(/300 MiB.*512 MiB/)
+  expect(applied).toBe(0)
+  issue = ''
   await start.click()
   await expect(page.getByText('System restored', { exact: true })).toBeVisible()
   expect(applied).toBe(1)

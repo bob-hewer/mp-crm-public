@@ -114,6 +114,12 @@ func TestSystemTransferThroughBrowser(t *testing.T) {
 
 func systemFileClient(t *testing.T, srv recordTestServer) recordHTTPFixture {
 	t.Helper()
+	web, _ := systemClientWithStorage(t, srv)
+	return web
+}
+
+func systemClientWithStorage(t *testing.T, srv recordTestServer) (recordHTTPFixture, *storage.Service) {
+	t.Helper()
 	var key [32]byte
 	rand.Read(key[:])
 	adapters := storage.NewAdapters(&storageadapter.Local{LocalRoot: t.TempDir()})
@@ -144,7 +150,7 @@ func systemFileClient(t *testing.T, srv recordTestServer) recordHTTPFixture {
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 	web := srv.web
 	web.addr = "http://" + server.Addr().String()
-	return loginAfterTransfer(t, web, srv.credentials)
+	return loginAfterTransfer(t, web, srv.credentials), files
 }
 
 func transferSystemFile(t *testing.T, web recordHTTPFixture, method, path, data string, status int) []byte {
@@ -200,7 +206,13 @@ func TestSystemTransferAttachments(t *testing.T) {
 	if len(failure.Issues) != 1 || failure.Issues[0].Code != "system_attachment" {
 		t.Fatal(failure)
 	}
-	destination := systemFileClient(t, target)
+	destination, files := systemClientWithStorage(t, target)
+	target.db.SetRestoreFiles(files.WithUploadLimit(3))
+	destination.call("POST", systemRoute+"preview", body, 400, &failure)
+	if len(failure.Issues) != 1 || failure.Issues[0].Code != "system_file_size" || failure.Issues[0].Params["uploadLimit"] != float64(3) {
+		t.Fatal(failure)
+	}
+	target.db.SetRestoreFiles(files)
 	var review transfer.NativeReview
 	destination.call("POST", systemRoute+"preview", body, 200, &review)
 	body["digest"] = review.Digest

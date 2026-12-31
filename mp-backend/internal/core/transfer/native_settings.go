@@ -49,11 +49,11 @@ func (w PortableWorkflow) Validate(object string) error {
 		// A credential or sealed destination is installation-bound. The
 		// protected system mode is required for such graphs.
 		if def.Trigger.WebhookKey != "" {
-			return &records.FieldError{Object: object, Path: "/workflows", Code: "system_secret"}
+			return &records.FieldError{Object: object, Path: "/workflows", Code: "protected_workflow"}
 		}
 		for _, node := range def.ExecutionNodes() {
 			if node.HTTP != nil || node.Destination != "" {
-				return &records.FieldError{Object: object, Path: "/workflows", Code: "system_secret"}
+				return &records.FieldError{Object: object, Path: "/workflows", Code: "protected_workflow"}
 			}
 		}
 	}
