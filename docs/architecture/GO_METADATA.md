@@ -518,7 +518,7 @@ Save the complete installation document through the manager or `mpcrm metadata s
 
 The manager retains archived definitions and names. Tables, columns and stored values remain in place. The archived object leaves the record catalog. An archived field leaves the object's record input and output, queries, required-field checks and active calculation inputs. Restoring it makes its retained values available according to current permissions. Archiving metadata leaves individual record lifecycles unchanged.
 
-Keep `User`, `Role` and `Group` active. Objects must be free of authored incoming and outgoing relations when archived. A paired or cascading relation cannot be archived on one side. Resolve dependencies such as titles, indexes, active formulas, rules, selectors and ownership fields before archiving a field. Under the publication lock the server also checks personal and shared views, including hidden columns, sort keys and filter paths. A rejection reveals no private view content.
+Keep `User`, `Role` and `Group` active. Objects must be free of authored incoming and outgoing relations when archived. A paired or cascading relation cannot be archived on one side. Resolve dependencies such as titles, indexes, active formulas, rules, selectors and ownership fields before archiving a field. Under the publication lock the server checks personal and shared views, including sort keys and filter paths. A rejection identifies the affected field and the location of the reference. Personal views are identified by ID to protect private names. The same transaction removes column placements, including hidden columns, and advances the version of each affected view.
 
 ##### Deleting an installation object
 
@@ -581,7 +581,7 @@ See [loading an editor](LAYOUTS.md#loading-an-editor) for field selection, fallb
 | `DELETE /layouts/{key}?version=…` | Administrator removes that exact version. Returns 204. A stale write or delete returns 409. |
 | `GET /schema?fields=name,amount` | Requests an [editor projection](FIELD_VALUES_GO.md#browser-editor) independently of a layout. Omit `fields` for the full authorized schema. |
 
-A shared layout whose declared fields cannot all be described for the caller is unavailable (404). The client can request the authorized schema to build a fallback. The catalog publisher checks layout dependencies before archiving or purging a referenced field or object. Retire or replace affected layouts first.
+A shared layout whose declared fields cannot all be described for the caller is unavailable (404). The client can request the authorized schema to build a fallback. The catalog publisher removes retired placements from layout rows, their settings, dependency manifests and related tables. It preserves unrelated groups, updates the layout version and rejects unresolved filters, sorts and totals. An unreadable layout with a declared dependency blocks the change.
 
 The standalone schema GET also accepts [related display paths](QUERY_API_GO.md#related-display-fields). The ETag includes the requested local fields and paths. Shared layout declarations remain local.
 

@@ -72,15 +72,21 @@ function Failure({ dark, error, reload, deleting, autosave, retry, persistent }:
   const { action, b, t, problem, i18n } = useBuilderLabels(dark)
   const items = error instanceof RecordRequestError ? error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  function dependency(issue: RecordRequestError['issues'][number]) {
+    const { location, kind } = issue.params ?? {}
+    if (issue.code !== 'archive_dependency' || typeof location !== 'string' ||
+      typeof kind !== 'string' || !['filter', 'sort', 'layout', 'total', 'relation'].includes(kind)) return
+    return [issue.object, issue.field, b('dependency.' + kind), location].filter(Boolean).join(' · ')
+  }
   const special = (issue: RecordRequestError['issues'][number]) =>
-    issue.code === 'migration_required' ? b('migrationRequired') :
+    dependency(issue) ?? (issue.code === 'migration_required' ? b('migrationRequired') :
       issue.code === 'reserved_name' && issue.field && reservedFieldKey(issue.field) ? b('reservedField') :
       issue.code === 'reserved_name' && !issue.field ? b('deletedKey') :
-      deleting && issue.code === 'archive_dependency' ? b('deleteBlocked') : undefined
+      deleting && issue.code === 'archive_dependency' ? b('deleteBlocked') : undefined)
   const message = items.length === 1 ? special(items[0]) :
     !items.length && deleting && error instanceof RecordRequestError && error.code === 'invalid_metadata_change' ? b('deleteBlocked') : undefined
   const title = message ?? (error instanceof ImpreciseSource ? b('precisionRisk') : items.length ? b('invalidChange') : problem(error))
-  const description = !message && items.length ? items.map(item => [
+  const description = !message && items.length ? items.map(item => dependency(item) ?? [
     item.object, item.path || item.field, special(item) ?? (Object.hasOwn(messages.en, item.code)
       ? describeIssue(item, labels) : labels('invalid_metadata_change')),
   ].filter(Boolean).join(' · ')).join(' ') : undefined

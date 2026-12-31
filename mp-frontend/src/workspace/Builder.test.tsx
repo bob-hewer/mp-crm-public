@@ -1338,6 +1338,10 @@ it.each([
       { object: 'Order', field: 'due', code: 'invalid_choice' },
     ],
   }, { status: 400 }) },
+  { reason: 'shared filter', expected: /Order.*amount.*Filter.*Order · Unpaid/, response: () => Response.json({
+    error: 'invalid_metadata_change', issues: [{ object: 'Order', field: 'amount', code: 'archive_dependency',
+      params: { kind: 'filter', location: 'Order · Unpaid' } }],
+  }, { status: 400 }) },
   { reason: 'dependencies', expected: /Check relations with other objects/, response: () => Response.json({
     error: 'invalid_metadata_change', issues: [{ object: 'Order', path: '/settings/deleted', code: 'archive_dependency' }],
   }, { status: 400 }) },
