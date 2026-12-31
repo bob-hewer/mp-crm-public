@@ -7,7 +7,6 @@ import (
 	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/messages"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/core/workflows"
 )
 
 const EventHeader = "X-CRM-Event-ID"
@@ -69,13 +68,7 @@ func (p Problem) Diagnostic(id, action string) *diagnostics.Event {
 		if code == "" {
 			code = "invalid_value"
 		}
-		message := messages.MessageRef{Key: code}
-		if code == "max_length" && issue.Input == "comment" {
-			message.Params = map[string]any{"maxLength": workflows.MaxApprovalComment}
-		}
-		if code == "max_items" {
-			message.Params = map[string]any{"maxItems": workflows.MaxIterations}
-		}
+		message := messages.MessageRef{Key: code, Params: issue.Params}
 		event.Additional += issue.Additional
 		event.Truncated = event.Additional > 0
 		event.Reasons = append(event.Reasons, diagnostics.Reason{Target: target, Label: issue.Label, Row: issue.Row, Code: code, Message: message})

@@ -17,8 +17,9 @@ func TestShared(t *testing.T) {
 	var fixture struct {
 		En, Ru map[string]string
 		Cases  []struct {
-			Ref    json.RawMessage
-			En, Ru string
+			Ref       json.RawMessage
+			Overrides map[string]string
+			En, Ru    string
 		}
 	}
 	if err = json.Unmarshal(b, &fixture); err != nil {
@@ -38,8 +39,8 @@ func TestShared(t *testing.T) {
 			if locale == "ru" {
 				catalog = fixture.Ru
 			}
-			got := RenderMessage(ref, Context{Locale: locale, Factory: catalog, Label: func(t TargetRef) string {
-				if t.Path[0] == "amount" {
+			got := RenderMessage(ref, Context{Locale: locale, Factory: catalog, Overrides: c.Overrides, Label: func(t TargetRef) string {
+				if len(t.Path) > 0 && t.Path[0] == "amount" {
 					return "{value}"
 				}
 				return ""
@@ -48,6 +49,66 @@ func TestShared(t *testing.T) {
 				t.Errorf("%s %s: got %q want %q", locale, c.Ref, got, want)
 			}
 		}
+	}
+}
+
+func TestPairUsesOnlyPairConnector(t *testing.T) {
+	ctx := Context{Factory: map[string]string{"fields": "{items}", "crm.listPair": " + "}}
+	ref := MessageRef{Key: "fields", Params: map[string]any{"items": []any{"A", "B"}}}
+	if got := RenderMessage(ref, ctx); got != "A + B" {
+		t.Fatal(got)
+	}
+}
+
+func TestListConnectorCountsTowardsDepth(t *testing.T) {
+	ctx := Context{Factory: map[string]string{"text": "{value}", "crm.listPair": " + "}}
+	ref := MessageRef{Key: "text", Params: map[string]any{"value": []any{"A", "B"}}}
+	for level := 2; level <= 8; level++ {
+		ref.Kind = "message"
+		ref = MessageRef{Key: "text", Params: map[string]any{"value": ref}}
+		want := "A + B"
+		if level == 8 {
+			want = "—"
+		}
+		if got := RenderMessage(ref, ctx); got != want {
+			t.Errorf("level %d: got %q want %q", level, got, want)
+		}
+	}
+}
+
+func TestLabelFailureCannotReplaceTheOriginalError(t *testing.T) {
+	ctx := Context{
+		Factory: map[string]string{"at": "At {field}"},
+		Label:   func(TargetRef) string { panic("caption unavailable") },
+	}
+	target := TargetRef{Scope: "record", Path: []string{"amount"}}
+	ref := MessageRef{Key: "at", Params: map[string]any{"field": LabelRef{Kind: "label", Target: target}}}
+	if got := RenderMessage(ref, ctx); got != "—" {
+		t.Fatal(got)
+	}
+}
+
+func TestRequiredArgumentsCountOnce(t *testing.T) {
+	factory := map[string]string{"text": "{x}"}
+	ref := MessageRef{Key: "text", Params: map[string]any{"x": "a"}}
+	for _, tc := range []struct {
+		count           int
+		problem, result string
+	}{{254, "", strings.Repeat("a", 254)}, {255, "limit", "—"}} {
+		overrides := map[string]string{"text": strings.Repeat("{x}", tc.count)}
+		if got := ValidateCatalog(factory, overrides)["text"]; got != tc.problem {
+			t.Errorf("%d tokens: %q", tc.count, got)
+		}
+		if got := RenderMessage(ref, Context{Factory: factory, Overrides: overrides}); got != tc.result {
+			t.Errorf("%d tokens: %q", tc.count, got)
+		}
+	}
+	var text strings.Builder
+	for i := range 33 {
+		fmt.Fprintf(&text, "{x%d}", i)
+	}
+	if ValidateCatalog(map[string]string{"text": text.String()}, nil)["text"] != "limit" {
+		t.Fatal("accepted a catalog entry requiring more than 32 arguments")
 	}
 }
 
@@ -80,6 +141,15 @@ func TestLimits(t *testing.T) {
 	}
 	if got := RenderMessage(MessageRef{Key: "subject", Params: params}, ctx); got != "—" {
 		t.Fatal(got)
+	}
+	large := strings.Repeat("я", 8193)
+	for _, args := range []map[string]any{
+		{large: ""},
+		{"field": LabelRef{Kind: "label", Target: TargetRef{Scope: "record", Path: []string{large}}}},
+	} {
+		if got := RenderMessage(MessageRef{Key: "subject", Params: args}, ctx); got != "—" {
+			t.Errorf("accepted oversized descriptor: %s", got)
+		}
 	}
 	if got := RenderMessage(MessageRef{Key: "max", Params: map[string]any{"value": strings.Repeat("a", 16384)}}, ctx); got != "—" {
 		t.Fatal(len(got))

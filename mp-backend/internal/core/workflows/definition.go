@@ -384,8 +384,6 @@ type Run struct {
 	Result       any           `json:"result,omitempty"`
 }
 
-const MaxApprovalComment = 4000
-
 type Answer struct {
 	WaitRevision int64          `json:"waitRevision,omitempty"`
 	Node         string         `json:"node"`
@@ -394,13 +392,14 @@ type Answer struct {
 
 type Issue struct {
 	// Keep the legacy first-issue shape. Detailed reasons belong to the event.
-	Code       string `json:"-"`
-	Row        int    `json:"-"`
-	Column     string `json:"-"`
-	Label      string `json:"-"`
-	Additional int    `json:"-"`
-	Node       string `json:"node,omitempty"`
-	Input      string `json:"input"`
+	Code       string         `json:"-"`
+	Params     map[string]any `json:"-"`
+	Row        int            `json:"-"`
+	Column     string         `json:"-"`
+	Label      string         `json:"-"`
+	Additional int            `json:"-"`
+	Node       string         `json:"node,omitempty"`
+	Input      string         `json:"input"`
 }
 
 func (i *Issue) Error() string { return fmt.Sprintf("invalid workflow input %s.%s", i.Node, i.Input) }

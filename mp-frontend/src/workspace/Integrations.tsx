@@ -7,6 +7,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { buttonTone } from '../ui/button-preview'
 import { Alert } from '../ui/feedback/Feedback'
+import { feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
@@ -220,7 +221,7 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
   editable: boolean
   item: { id: string; name?: string; userId?: string }; close: () => void
 }) {
-  const { text, t, action, primary, problem } = useIntegrationLabels(dark)
+  const { text, t, action, primary, problem, i18n } = useIntegrationLabels(dark)
   const [adding, add] = useState(false)
   const [remove, confirm] = useState<z.infer<typeof hook>>()
   const [endpoint, setAddress] = useState('')
@@ -245,8 +246,11 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
       }
     },
   })
-  const validEndpoint = endpoint.trim().length <= 2048 && /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(endpoint.trim())
-  const valid = choices.some(entry => entry.object === object) && events.length > 0 && validEndpoint
+  const address = endpoint.trim()
+  const endpointIssue = address.length > 2048
+    ? feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')('max_length', { maxLength: 2048 })
+    : /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(address) ? undefined : text('urlHint')
+  const valid = choices.some(entry => entry.object === object) && events.length > 0 && !endpointIssue
   const actionName = (key: string) => text(key + 'Record')
   const error = result.error ?? save.error ?? catalog.error
   const submit = () => save.mutate()
@@ -268,8 +272,7 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
           <Choice dark={dark} label={text('object')} value={object} change={choose} disabled={save.isPending}
             items={choices.map(entry => entry.object)} display={key => choices.find(entry => entry.object === key)?.label || key} />
           <TextEntry dark={dark} label={text('endpoint')} description={text('urlHint')} value={endpoint}
-            issue={endpoint && !validEndpoint ? text('urlHint') : undefined}
-            change={setAddress} disabled={save.isPending} />
+            issue={endpoint ? endpointIssue : undefined} change={setAddress} disabled={save.isPending} />
           <Choices dark={dark} title={text('actions')} items={actions} labels={actionName}
             values={events} change={change} disabled={save.isPending} />
           <p className="text-sm text-muted">{text('webhookHint')}</p>

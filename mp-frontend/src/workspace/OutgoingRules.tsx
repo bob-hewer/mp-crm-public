@@ -1,6 +1,6 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
@@ -133,12 +133,12 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
         <Alert tone="warning" dark={dark} title={remove.label} description={text('removeRuleHint')} />
         {update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
       </SettingsDialog>}
-      {selected && <DeliveryHistory csrfToken={csrfToken} dark={dark} rule={selected} close={() => show(undefined)} />}
+      {selected && <DeliveryHistory dark={dark} csrfToken={csrfToken} rule={selected} close={() => show(undefined)} />}
     </section>
   </FieldSet>
 }
 
-function DeliveryHistory({ dark, rule, close, csrfToken }: Props & { rule: Rule; close: () => void }) {
+function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule; close: () => void }) {
   const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
@@ -147,14 +147,13 @@ function DeliveryHistory({ dark, rule, close, csrfToken }: Props & { rule: Rule;
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
   const result = useQuery({
     ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
-    queryFn: async ({ signal }) => history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => {
+      const result = history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal))
+      reportDiagnostic(csrfToken, result.items.flatMap(row =>
+        [row.diagnostic, ...(row.attempts ?? []).map(attempt => attempt.diagnostic).reverse()]))
+      return result
+    },
   })
-  useEffect(() => {
-    if (!result.data) return
-    const events = result.data.items.flatMap(row =>
-      [row, ...row.attempts ?? []].flatMap(item => item.diagnostic ? [item.diagnostic] : []))
-    reportDiagnostic(csrfToken, ...events)
-  }, [csrfToken, result.data])
   return <SettingsDialog dark={dark} title={text('deliveryHistory') + ' · ' + rule.label} onClose={close} footerClose
     actions={<ButtonControl label={t('reload')} appearance={action} leading={<IconRefresh />} disabled={result.isFetching}
       onClick={() => void result.refetch()} />}>

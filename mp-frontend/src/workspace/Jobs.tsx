@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
@@ -75,12 +75,9 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
   if (!mine && group !== 'all') params.set('group', group)
   if (!mine && state !== 'all') params.set('state', state)
   if (mine && scheduleId) params.set('scheduleId', scheduleId)
-  const list = useJobData((mine ? 'jobs?' : 'admin/jobs/runs?') + params, run.array(), !invalid)
-  useEffect(() => {
-    if (!mine || !list.data) return
-    reportDiagnostic(csrfToken, ...list.data.slice(0, pageSize).flatMap(row =>
-      row.state === 'failed' && row.diagnostic ? [row.diagnostic] : []))
-  }, [csrfToken, mine, list.data])
+  const list = useJobData((mine ? 'jobs?' : 'admin/jobs/runs?') + params, run.array(), !invalid, rows => {
+    if (mine) reportDiagnostic(csrfToken, rows.slice(0, pageSize).map(row => row.state === 'failed' ? row.diagnostic : undefined))
+  })
   const cancel = useMutation({
     ...quiet, mutationFn: (id: string) => request('jobs/' + id, { method: 'DELETE', csrfToken }),
     onSettled: refresh,
@@ -113,7 +110,10 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
           { id: 'runAt', header: op('runAt'), cell: ({ row }) => date(row.original.runAt || row.original.createdAt) },
           { id: 'processed', header: op('processed'), cell: ({ row }) => row.original.processed },
           { id: 'actions', header: '', cell: ({ row: { original: job } }) => <div className="flex flex-wrap justify-end gap-1">
-            <ButtonControl label={t('details')} appearance={action} onClick={() => open(job)} />
+            <ButtonControl label={t('details')} appearance={action} onClick={() => {
+              if (mine && job.state === 'failed' && job.diagnostic) reportDiagnostic(csrfToken, job.diagnostic)
+              open(job)
+            }} />
             {(mine || job.canCancel) && (job.state === 'running' || job.state === 'queued') && <ButtonControl label={op('stop')}
               appearance={action} disabled={cancel.isPending} onClick={() => confirm(job.id)} />}
           </div> },
@@ -136,7 +136,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
     id: row.id, group: row.group, handler: handler(row.kind, op), state: op(row.state), createdAt: date(row.createdAt),
     runAt: row.runAt && date(row.runAt), attempts: row.attempts, processed: row.processed, queue: row.queueId,
     schedule: row.scheduleId, failure: row.lastError && op(row.lastError),
-    failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.diagnostic?.reasons[0]?.row ?? row.rowFailure?.row : undefined,
+    failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.rowFailure?.sourceRow ?? row.diagnostic?.reasons[0]?.row ?? row.rowFailure?.row : undefined,
   }
   return <SettingsDialog dark={dark} title={t('details')} onClose={close}>
     <div className="grid min-w-0 gap-2 sm:grid-cols-2">

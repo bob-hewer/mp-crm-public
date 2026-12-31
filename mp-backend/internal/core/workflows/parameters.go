@@ -141,6 +141,7 @@ func (p Parameter) checked(value any, address Issue, issues *inputIssues) any {
 		return reject("expected_array")
 	}
 	if len(items) > MaxIterations {
+		address.Params = map[string]any{"maxItems": MaxIterations}
 		return reject("max_items")
 	}
 	if len(items) == 0 && p.Required && (p.Target != "" || p.Component != "" || len(p.Options) > 0 || len(p.Columns) > 0) {

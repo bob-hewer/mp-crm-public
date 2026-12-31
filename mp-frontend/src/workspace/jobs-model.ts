@@ -18,23 +18,30 @@ export const statistics = z.object({
   group, queued: count, running: count, succeeded: count, failed: count, canceled: count,
   oldestQueuedAt: z.string().optional(), oldestAgeSeconds: count,
 }).array()
+export const rowFailure = z.object({
+  row: z.int().positive(), sourceRow: z.int().min(2).optional(), issues: issue.array().optional(),
+})
 export const run = z.object({
   id, group, kind: z.string(), state: z.enum(states), attempts: count, processed: count, createdAt: z.string(),
   runAt: z.string().optional(), queueId: id.optional(), scheduleId: id.optional(),
   canCancel: z.literal(true).optional(),
   lastError: z.string().optional(), lastFailureAt: z.string().optional(),
-  diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: z.object({ row: z.int().positive(), issues: issue.array().optional() }).optional(),
+  diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: rowFailure.optional(),
 })
 export type Run = z.infer<typeof run>
 export type Schedule = z.infer<typeof schedules>[number]
 export type Group = z.infer<typeof groups>[number]
 export type Timing = Pick<Group, 'enabled' | 'cron' | 'timezone'>
 
-export function useJobData<T>(path: string, schema: z.ZodType<T>, enabled = true) {
+export function useJobData<T>(path: string, schema: z.ZodType<T>, enabled = true, onRead?: (data: T) => void) {
   const subject = useSubject()
   return useQuery({
     ...quiet, queryKey: ['crm', 'jobs', subject, path], enabled,
-    queryFn: async ({ signal }) => schema.parse(await request(path, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => {
+      const data = schema.parse(await request(path, { method: 'GET' }, signal))
+      onRead?.(data)
+      return data
+    },
   })
 }
 

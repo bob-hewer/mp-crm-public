@@ -22,14 +22,14 @@ export function useDiagnosticHistory(token: string) {
       const key = ['crm', 'diagnostics', subject]
       const previous = client.getQueryData<Report[]>(key) ?? []
       const seen = new Set(previous.map(item => item.eventId))
-      const additions: Report[] = []
+      const added: Report[] = []
       for (const event of events.slice(0, 50)) {
         if (seen.has(event.eventId)) continue
-        additions.push(snapshot(event, client, subject))
         seen.add(event.eventId)
+        added.push(snapshot(event, client, subject))
       }
-      if (!additions.length) return
-      const next = [...additions, ...previous].slice(0, 50)
+      if (!added.length) return
+      const next = [...added, ...previous].slice(0, 50)
       storage.write('diagnostics.v1', next)
       client.setQueryData(key, next)
     })

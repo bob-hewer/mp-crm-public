@@ -179,8 +179,6 @@ func (rt *Router) summarizeOwnedJob(ctx context.Context, p iam.Principal, j jobs
 	summary := ownedJobSummary{jobSummary: summarizeJob(j)}
 	if j.State == "failed" && j.Kind == bulk.ImportKind && j.RowFailure != nil && ownedBulkJob(j, p.SubjectID) {
 		row := *j.RowFailure
-		position := max(row.Row, row.SourceRow)
-		row.SourceRow = 0
 		row.Issues = nil
 		if rt.jobs.Bulk != nil {
 			row.Issues = rt.jobs.Bulk.VisibleImportIssues(ctx, p, j.RowFailure.Issues)
@@ -189,6 +187,10 @@ func (rt *Router) summarizeOwnedJob(ctx context.Context, p iam.Principal, j jobs
 		if summary.Diagnostic != nil {
 			if event := (recordhttp.Problem{Code: summary.LastError, Issues: row.Issues}).Diagnostic(j.ID, j.Kind); event != nil {
 				summary.Diagnostic = event
+			}
+			position := row.SourceRow
+			if position == 0 {
+				position = row.Row
 			}
 			for i := range summary.Diagnostic.Reasons {
 				summary.Diagnostic.Reasons[i].Row = int(position)

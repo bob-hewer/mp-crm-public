@@ -6,11 +6,9 @@ import (
 	"maps"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
-	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -613,23 +611,11 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
 					return records.ErrConflict
 				}
 			}
-			var invalid error
-			if s.Approval {
-				if comment, ok := answer.Values["comment"].(string); ok && utf8.RuneCountInString(comment) > workflows.MaxApprovalComment {
-					invalid = &workflows.Issue{Node: s.Node, Input: "comment", Code: "max_length"}
-				}
-				if s.Task.Decision == "approve" && answer.Values["approved"] != true || s.Task.Decision == "reject" && answer.Values["approved"] != false {
-					invalid = errors.Join(invalid, &workflows.Issue{Node: s.Node, Input: "approved"})
-				}
-			}
 			prefix := s.Node
 			if s.TaskMove != nil {
 				prefix = "_move"
 			}
-			if err := errors.Join(invalid, s.Form.Bind(s.frame, prefix, answer.Values)); err != nil {
-				for _, issue := range diagnostics.Collect[*workflows.Issue](err) {
-					issue.Node = s.Node
-				}
+			if err := s.BindAnswer(s.frame, prefix, answer.Values); err != nil {
 				return err
 			}
 			if err := s.checkAnswer(t, prefix); err != nil {

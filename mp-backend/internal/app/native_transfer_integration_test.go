@@ -26,14 +26,17 @@ func testNativeTransfer(t *testing.T, server recordTestServer) {
 	web.idempotencyKey = ""
 	const route = "/api/web/admin/configuration/"
 	const key = "TransferItem"
+	const help = "Сумма оплаты\n{literal}"
 	type objectMap = map[string]any
 	id := records.NewID()
 	pack := objectMap{
 		"format": "mpcrm.configuration", "version": 1,
 		"objects": objectMap{key: objectMap{
 			"settings": objectMap{"allowManualCreate": false, "allowCreateRelation": false},
-			"fields": objectMap{"amount": objectMap{"type": "decimal"}, "other": objectMap{
-				"type": "relation", "settings": objectMap{"allowCreate": false},
+			"fields": objectMap{"amount": objectMap{
+				"type": "decimal", "settings": objectMap{"description": help, "descriptionEnabled": true},
+			}, "other": objectMap{
+				"type": "relation", "settings": objectMap{"allowCreate": false, "description": help, "descriptionEnabled": false},
 			}},
 			"relations": objectMap{"other": objectMap{"targets": []string{key}}},
 		}},
@@ -60,6 +63,12 @@ func testNativeTransfer(t *testing.T, server recordTestServer) {
 	}
 	if err := json.Unmarshal(exported.Objects[key], &definition); err != nil {
 		t.Fatal(err)
+	}
+	for field, enabled := range map[string]bool{"amount": true, "other": false} {
+		settings := definition.Fields[field].Settings
+		if settings["descriptionEnabled"] != enabled || settings["description"] != help {
+			t.Fatalf("field description changed during transfer for %s: %v", field, settings)
+		}
 	}
 	if definition.Settings["allowCreateManual"] != false || definition.Settings["allowCreateRelation"] != false ||
 		definition.Fields["other"].Settings["allowCreateRelation"] != false || definition.Settings["allowManualCreate"] != nil || definition.Fields["other"].Settings["allowCreate"] != nil {

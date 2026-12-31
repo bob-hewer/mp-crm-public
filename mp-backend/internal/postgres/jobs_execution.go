@@ -209,15 +209,19 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 		if !terminal || j.Group != bulk.Group || j.Kind != bulk.ImportKind || row.Row < 1 {
 			return jobs.ErrInvalid
 		}
-		stored := *row
+		// The input type is lost when the terminal transaction discards the
+		// payload. Preserve the worksheet position without changing data offsets.
+		report := *row
 		if revision, _ := bulk.SheetPolicy(j.Payload); revision != "" {
-			stored.SourceRow = row.Row + 1
+			report.SourceRow = report.Row + 1
 		}
-		raw, err := json.Marshal(stored)
+		raw, err := json.Marshal(report)
 		if err != nil || len(raw) > maxRowFailureJSON {
 			// Even oversized validation details must not prevent acknowledging
 			// a failed job or discard its source position.
-			raw, _ = json.Marshal(jobs.RowFailure{Row: row.Row, SourceRow: stored.SourceRow, Additional: row.Additional + len(row.Issues)})
+			report.Additional += len(report.Issues)
+			report.Issues = nil
+			raw, _ = json.Marshal(report)
 		}
 		detail = raw
 	}

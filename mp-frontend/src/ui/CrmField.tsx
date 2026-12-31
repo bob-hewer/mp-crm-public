@@ -11,9 +11,10 @@ import { buttonTone } from './button-preview'
 const dim = 'data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.control-frame]:text-content data-disabled:[&_.tag-frame]:text-content data-disabled:[&_.control-frame]:opacity-100'
 const inset = 'px-inset-md'
 
-function caption(linear: boolean) {
+function caption(linear: boolean, issue?: string) {
   const alignment = linear ? 'justify-start' : 'justify-between'
-  return `relative flex min-w-0 items-center gap-1 text-muted ${inset} ${alignment} ${textClasses('small', linear ? 'sm' : 'xs')}`
+  const color = issue ? 'text-danger' : 'text-muted'
+  return `relative flex min-w-0 items-center gap-1 ${color} ${inset} ${alignment} ${textClasses('small', linear ? 'sm' : 'xs')}`
 }
 
 function frame(linear: boolean, widthUnits: Props['widthUnits'] = 1) {
@@ -80,7 +81,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
     const width = linear && !stretch ? mask?.width ?? (filled || fieldType === 'phone' ? 'w-fit' : 'w-field-empty') : 'w-full'
     return (
       <>
-        {(!hideLabel || description || describe || problem || localWarning || warning) && <div data-field-caption="" className={caption(linear)}>
+        {(!hideLabel || description || describe || problem || localWarning || warning) && <div data-field-caption="" className={caption(linear, problem)}>
           {!hideLabel && <Hint onlyOverflow content={label} trigger={
             <Field.Label className="min-w-0 truncate" {...(controlId ? { htmlFor: controlId } : {})}>
               <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
@@ -122,7 +123,7 @@ export function CrmValue({ label, fieldType, value, disabled, widthUnits, descri
   return (
     <dl className={frame(linear && !hideLabel, widthUnits)} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}
       data-field-mode={admin ? 'edit' : 'view'} data-readonly="" data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}>
-      <dt data-field-caption="" className={caption(linear)}>
+      <dt data-field-caption="" className={caption(linear, issue)}>
         {hideLabel ? <span className="sr-only">{label}</span> : <Hint onlyOverflow content={label} trigger={<span className="truncate">{label}</span>} />}
         <FieldHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={issue} warning={warning} />
       </dt>

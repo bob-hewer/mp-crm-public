@@ -34,8 +34,13 @@ type Context struct {
 	Label     func(TargetRef) string
 }
 
-const limit = 16384
-const unavailable = "—"
+const (
+	limit       = 16384
+	maxEntries  = 32
+	maxDepth    = 8
+	maxVisits   = 256
+	unavailable = "—"
+)
 
 var token = regexp.MustCompile(`\{\{[^{}]*\}\}|\{(@?[a-zA-Z_][\w.-]*)(\|[^{}]*)?\}`)
 var decimal = regexp.MustCompile(`^-?([0-9]+)(\.[0-9]+)?$`)
@@ -55,7 +60,7 @@ func Language(locale string) string {
 }
 
 func RenderMessage(ref MessageRef, ctx Context) string {
-	r := renderer{ctx, Language(ctx.Locale) == "ru", 256}
+	r := renderer{ctx, Language(ctx.Locale) == "ru", maxVisits}
 	result, ok := r.message(ref, 1)
 	if !ok {
 		return unavailable
@@ -66,7 +71,7 @@ func RenderMessage(ref MessageRef, ctx Context) string {
 func (r *renderer) message(ref MessageRef, depth int) (string, bool) {
 	r.remaining--
 	pattern, ok := r.Factory[ref.Key]
-	if depth > 8 || r.remaining < 0 || !ok || len(ref.Params) > 32 {
+	if depth > maxDepth || r.remaining < 0 || !ok || ref.Key == "" || len(ref.Key) > limit || len(ref.Params) > maxEntries {
 		return "", false
 	}
 	if override, ok := r.Overrides[ref.Key]; ok {
@@ -77,6 +82,9 @@ func (r *renderer) message(ref MessageRef, depth int) (string, bool) {
 	}
 	values := make(map[string]string, len(ref.Params))
 	for name, arg := range ref.Params {
+		if name == "" || len(name) > limit {
+			return "", false
+		}
 		text, ok := r.argument(arg, depth)
 		if !ok {
 			return "", false
@@ -180,30 +188,23 @@ func (r *renderer) argument(arg any, depth int) (string, bool) {
 	if !ok {
 		return r.atom(arg, depth)
 	}
-	if len(list) > 32 {
-		return "", false
-	}
-	// Charge each separator template once per list, including any nested links.
-	var separator, last string
-	if len(list) == 2 {
-		last, ok = r.message(MessageRef{Key: "crm.listPair"}, depth+1)
-	} else if len(list) > 2 {
-		separator, ok = r.message(MessageRef{Key: "crm.listSeparator"}, depth+1)
-		if ok {
-			last, ok = r.message(MessageRef{Key: "crm.listLast"}, depth+1)
-		}
-	}
-	if !ok {
+	if len(list) > maxEntries {
 		return "", false
 	}
 	var out strings.Builder
 	for i, a := range list {
 		if i > 0 {
-			if i == len(list)-1 {
-				out.WriteString(last)
-			} else {
-				out.WriteString(separator)
+			key := "crm.listSeparator"
+			if len(list) == 2 {
+				key = "crm.listPair"
+			} else if i == len(list)-1 {
+				key = "crm.listLast"
 			}
+			join, ok := r.message(MessageRef{Key: key}, depth+1)
+			if !ok {
+				return "", false
+			}
+			out.WriteString(join)
 		}
 		s, ok := r.atom(a, depth)
 		if !ok || len(s)+out.Len() > limit {
@@ -249,7 +250,7 @@ func (r *renderer) atom(arg any, depth int) (string, bool) {
 			_, objectPresent := target["objectKey"]
 			_, idPresent := target["id"]
 			raw, ok := target["path"].([]any)
-			if !ok || len(raw) > 32 || objectPresent && !hasObject || idPresent && !hasID {
+			if !ok || len(raw) > maxEntries || objectPresent && !hasObject || idPresent && !hasID {
 				return "", false
 			}
 			path := make([]string, len(raw))
@@ -264,16 +265,22 @@ func (r *renderer) atom(arg any, depth int) (string, bool) {
 	return "", false
 }
 
-func (r *renderer) label(t TargetRef) (string, bool) {
-	if t.Scope == "" || t.Path == nil || len(t.Path) > 32 {
+func (r *renderer) label(t TargetRef) (caption string, ok bool) {
+	if t.Scope == "" || len(t.Scope) > limit || len(t.ObjectKey) > limit || len(t.ID) > limit || t.Path == nil || len(t.Path) > maxEntries {
 		return "", false
 	}
 	for _, p := range t.Path {
-		if p == "" {
+		if p == "" || len(p) > limit {
 			return "", false
 		}
 	}
 	if r.Label != nil {
+		// A caller-supplied resolver can fail while formatting another error.
+		defer func() {
+			if recover() != nil {
+				caption, ok = "", false
+			}
+		}()
 		if s := r.Label(t); s != "" {
 			return s, len(s) <= limit
 		}

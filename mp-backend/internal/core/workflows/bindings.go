@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/expressions/formula"
@@ -133,26 +134,46 @@ func normalize(kind string, v any) (any, bool) {
 // context only. Sibling parameters are not in scope and input order cannot
 // affect the result. Computed and literal values share all constraints.
 func (params Parameters) BindInput(f Frame, in Input) error {
-	return params.bind(f, "input", in.Values, in.InputBindings)
+	return params.bind(f, "input", in.Values, in.InputBindings, inputIssues{})
 }
 
 func (params Parameters) Bind(f Frame, prefix string, values map[string]any) error {
-	return params.bind(f, prefix, values, nil)
+	return params.bind(f, prefix, values, nil, inputIssues{})
 }
 
-type inputIssues []error
+// BindAnswer counts approval constraints and form errors against the same
+// diagnostic limit. No answer enters the frame unless every check passes.
+func (r *Run) BindAnswer(f Frame, prefix string, values map[string]any) error {
+	issues := inputIssues{node: r.Node}
+	if r.Approval {
+		const maxComment = 4000
+		if comment, ok := values["comment"].(string); ok && utf8.RuneCountInString(comment) > maxComment {
+			issues.add(Issue{Input: "comment", Code: "max_length", Params: map[string]any{"maxLength": maxComment}})
+		}
+		// The standard required/type checks describe absent or non-boolean answers.
+		if approved, ok := values["approved"].(bool); ok && (r.Task.Decision == "approve" && !approved || r.Task.Decision == "reject" && approved) {
+			issues.add(Issue{Input: "approved", Code: "invalid_choice"})
+		}
+	}
+	return r.Form.bind(f, prefix, values, nil, issues)
+}
+
+type inputIssues struct {
+	node    string
+	reasons []error
+}
 
 func (issues *inputIssues) add(issue Issue) {
 	const limit = 100
-	if len(*issues) >= limit {
-		(*issues)[0].(*Issue).Additional++
+	if len(issues.reasons) >= limit {
+		issues.reasons[0].(*Issue).Additional++
 		return
 	}
-	*issues = append(*issues, &issue)
+	issue.Node = issues.node
+	issues.reasons = append(issues.reasons, &issue)
 }
 
-func (params Parameters) bind(f Frame, prefix string, values map[string]any, bindings map[string]Binding) error {
-	var issues inputIssues
+func (params Parameters) bind(f Frame, prefix string, values map[string]any, bindings map[string]Binding, issues inputIssues) error {
 	// Unknown keys come from the caller and must not reach logs or history.
 	unknown := func(key string) bool { _, known := params[key]; return !known }
 	if slices.ContainsFunc(slices.Collect(maps.Keys(values)), unknown) || slices.ContainsFunc(slices.Collect(maps.Keys(bindings)), unknown) {
@@ -182,8 +203,8 @@ func (params Parameters) bind(f Frame, prefix string, values map[string]any, bin
 		}
 		pending.Put(prefix+"."+key, p.Kind, p.checked(value, address, &issues))
 	}
-	if len(issues) > 0 {
-		return errors.Join(issues...)
+	if len(issues.reasons) > 0 {
+		return errors.Join(issues.reasons...)
 	}
 	maps.Copy(f, pending)
 	return nil

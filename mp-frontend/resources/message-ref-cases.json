@@ -1,13 +1,25 @@
 {
-  "en": {"crm.listPair":" and ","crm.listLast":", and ","crm.listSeparator":", ","lists":"{a}{b}{c}{d}","at":"{field}: {reason}","max":"Maximum {value}.","subject":"Amount","summary":"{@subject} {fields}","count":"{n} {n|task|tasks|tasks|tasks}"},
-  "ru": {"crm.listPair":" и ","crm.listLast":" и ","crm.listSeparator":", ","lists":"{a}{b}{c}{d}","at":"{reason} · {field}","max":"Не более {value}.","subject":"Сумма","summary":"{@subject} {fields}","count":"{n} {n|задача|задачи|задач|задачи}"},
+  "en": {"crm.listPair":" and ","crm.listLast":", and ","crm.listSeparator":", ","at":"{field}: {reason}","max":"Maximum {value}.","subject":"Amount","summary":"{@subject} {fields}","count":"{n} {n|task|tasks|tasks|tasks}","groups":"{a}{b}{c}{d}"},
+  "ru": {"crm.listPair":" и ","crm.listLast":" и ","crm.listSeparator":", ","at":"{reason} · {field}","max":"Не более {value}.","subject":"Сумма","summary":"{@subject} {fields}","count":"{n} {n|задача|задачи|задач|задачи}","groups":"{a}{b}{c}{d}"},
   "cases":[
-    {"ref":{"key":"lists","params":{"a":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],"b":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],"c":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],"d":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"]}},"en":"x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, and xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, and xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, and xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, and x","ru":"x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x и xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x и xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x и xx, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x и x"},
     {"ref":{"key":"at","params":{"field":{"kind":"label","target":{"scope":"record","objectKey":"Order","path":["amount"]}},"reason":{"kind":"message","key":"max","params":{"value":"12345678901234567890.010"}}}},"en":"{value}: Maximum 12345678901234567890.010.","ru":"Не более 12345678901234567890.010. · {value}"},
     {"ref":{"key":"summary","params":{"fields":[]}},"en":"Amount ","ru":"Сумма "},
     {"ref":{"key":"summary","params":{"fields":["@:foo | {{ expression }} {value} a@b.c \\"]}},"en":"Amount @:foo | {{ expression }} {value} a@b.c \\","ru":"Сумма @:foo | {{ expression }} {value} a@b.c \\"},
     {"ref":{"key":"summary","params":{"fields":[true,false]}},"en":"Amount true and false","ru":"Сумма true и false"},
+    {"ref":{"key":"summary","params":{"fields":[
+      {"kind":"label","target":{"scope":"record","path":["amount"]}},
+      {"kind":"message","key":"max","params":{"value":["subject","{value}"]}},
+      {"kind":"label","target":{"scope":"record","path":[]}}
+    ]}},"overrides":{"max":"≤{value}","crm.listPair":" + ","crm.listSeparator":" / ","crm.listLast":" & "},
+    "en":"Amount {value} / ≤subject + {value} & —","ru":"Сумма {value} / ≤subject + {value} & —"},
+    {"ref":{"key":"summary","params":{"fields":[{"kind":"message","key":"unknown"}]}},"en":"—","ru":"—"},
     {"ref":{"key":"summary","params":{"fields":[null,0,{"kind":"label","target":{"scope":"record","path":["hidden"]}}]}},"en":"Amount —, 0, and —","ru":"Сумма —, 0 и —"},
+    {"ref":{"key":"groups","params":{
+      "a":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],
+      "b":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],
+      "c":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"],
+      "d":["x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x","x"]
+    }},"en":"—","ru":"—"},
     {"ref":{"key":"count","params":{"n":21}},"en":"21 tasks","ru":"21 задача"},
     {"ref":{"key":"count","params":{"n":12}},"en":"12 tasks","ru":"12 задач"},
     {"ref":{"key":"count","params":{"n":3}},"en":"3 tasks","ru":"3 задачи"},

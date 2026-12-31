@@ -2538,7 +2538,11 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
     matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
   const errors = Array.from({ length: 20 }, (_, i) => ({ row: i + 2, field: 'name', code: 'required' }))
   const diagnostic = { eventId: id, code: 'invalid_sheet', truncated: true, additional: 1,
-    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', objectKey: 'Order', path: ['name'] }, message: { key: code } })) }
+    reasons: errors.map(({ row, code }) => ({
+      row, code, target: { scope: 'record', objectKey: 'Order', path: ['name'] },
+      // A malformed first message must leave its code, the other rows and the event available.
+      message: row === 2 ? { key: code, params: { fields: [['private']] } } : { key: code },
+    })) }
   let read = false
   await page.route('**/api/web/jobs/imports/preview', route => {
     const json = read ? { ...preview, invalidRows: 21, errors, diagnostic } : preview
@@ -2573,12 +2577,14 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
   await expect(bell).toBeVisible()
   await bell.click()
   const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(history.getByText(/Строка источника 2 · Subject · Заполните/)).toBeVisible()
   await expect(history.getByText(/Строка источника 21 · Subject · Заполните/)).toBeVisible()
   await history.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   expect(copied).toContain(id)
   expect(copied).toContain('Subject')
   expect(copied).toContain('Строка источника 21')
+  expect(copied).not.toContain('private')
   expect(copied).not.toContain('Trial')
   expect(reads).toEqual([])
 })
@@ -2634,6 +2640,42 @@ for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in 
   expect(requests).toEqual(['read', 'read', 'validate', 'apply'])
 })
 
+test('a failed background CSV import keeps the same worksheet row in the dialog, copy and history', async ({ page, context, iam }) => {
+  const preview = { headers: ['Subject'], sample: [['Trial']], rows: 1, invalidRows: 0, errors: [],
+    matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
+  const diagnostic = { eventId: id, code: 'permanent_failure', reasons: [
+    { row: 2, code: 'required', target: { scope: 'record', objectKey: 'Order', path: ['name'] }, message: { key: 'required' } },
+  ] }
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  let read = false
+  await page.route('**/api/web/jobs/imports/preview', route => {
+    const json = read ? { ...preview, digest: '3'.repeat(64) } : preview
+    read = true
+    return route.fulfill({ json })
+  })
+  await page.route('**/api/web/jobs/imports/apply', route => route.fulfill({ status: 202, json: { id, state: 'queued', processed: 0 } }))
+  await page.route('**/api/web/jobs/' + id, route => route.fulfill({ json: { id, state: 'failed', processed: 0, diagnostic,
+    rowFailure: { row: 1, sourceRow: 2, issues: [{ field: 'name', code: 'required' }] } } }))
+  await page.goto('/crm/Order')
+  await page.locator('[data-shell=views]').getByRole('button', { name: 'Import', exact: true }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByLabel('Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
+  for (const name of ['Read columns', 'Validate rows', 'Start import']) await modal.getByRole('button', { name, exact: true }).click()
+  await expect(modal.getByText('Row 2', { exact: true })).toBeVisible()
+  await modal.getByRole('button', { name: 'Copy safe details' }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(JSON.parse(copied).reasons).toMatchObject([{ row: 2, code: 'required', message: 'Source row 2 · Subject · Fill in this field.' }])
+  expect(copied).not.toContain('Trial')
+  await page.route(/\/api\/web\/notifications(?:\?limit=20)?$/, route => route.fulfill({ json: { items: [], unread: 0 } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'revoked', items: [] } }))
+  iam.preferences = { locale: 'ru' }
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' }).click()
+  const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(history.getByText(/Строка источника 2 · Subject · Заполните/)).toBeVisible()
+  await expect(history.getByRole('button', { name: 'Скопировать безопасные подробности' })).toHaveCount(1)
+})
+
 test('the working list still exports its own columns as XLSX', async ({ page }) => {
   await page.route('**/api/web/jobs/exports/file', route => {
     const request = route.request()
@@ -2645,6 +2687,16 @@ test('the working list still exports its own columns as XLSX', async ({ page }) 
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
   await page.locator('[data-shell=views]').getByRole('button', { name: 'Export', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  const headings = dialog.getByRole('button', { name: 'Column order and headings' })
+  await headings.click()
+  const subject = dialog.getByRole('textbox', { name: /Subject/ })
+  await subject.fill('X'.repeat(256))
+  await expect(subject).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByRole('button', { name: 'Start export' })).toBeDisabled()
+  await headings.click()
+  await expect(dialog.getByText('Enter at most 255 characters.')).toBeVisible()
+  await headings.click()
+  await subject.fill('Subject')
   await dialog.getByRole('button', { name: 'Start export' }).click()
   await expect(dialog.getByRole('button', { name: 'Download' })).toBeEnabled()
   await expect(page).toHaveURL('/crm/Order')

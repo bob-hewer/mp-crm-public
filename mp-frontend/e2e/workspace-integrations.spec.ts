@@ -304,6 +304,7 @@ test('integration tabs search all pages by name and retain independent queries',
 test('a webhook editor can manage a known key’s subscriptions without opening the key directory', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await delegate(page, { outgoing: ['read', 'update'] })
+  await outgoingCatalog(page)
   await page.route('**/api/web/admin/outgoing?*', route => route.fulfill({ json: { items: [], more: false } }))
   let removed = false
   await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route =>
@@ -328,6 +329,16 @@ test('a webhook editor can manage a known key’s subscriptions without opening 
   await page.getByRole('textbox', { name: 'Key ID' }).fill(item.id)
   await open.click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add webhook' }).click()
+  const endpoint = dialog.getByRole('textbox', { name: /Destination URL/ })
+  await endpoint.fill(subscription.origin + '/orders?x=1')
+  await expect(endpoint).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('tooltip')).toContainText('Omit the port, credentials, query and fragment.')
+  await endpoint.fill(subscription.origin + '/' + 'x'.repeat(2048))
+  await expect(page.getByRole('tooltip')).toContainText('Enter at most 2048 characters.')
+  await endpoint.fill(subscription.origin + '/orders')
+  await expect(endpoint).not.toHaveAttribute('aria-invalid', 'true')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   const remove = dialog.getByRole('button', { name: 'Delete webhook' })
   await expectDanger(remove)
   await remove.press('Enter')
@@ -530,7 +541,12 @@ test('an outgoing editor manages both recipients without redirecting saved reque
   const receiver = dialog.getByRole('group', { name: 'Additional address' })
   await receiver.getByRole('combobox').click()
   await page.getByRole('option', { name: second }).click()
+  await receiver.getByRole('textbox').fill('/test?x=1')
+  await expect(save).toBeDisabled()
+  await expect(receiver.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('tooltip')).toContainText('Omit spaces, backslashes, query parameters and fragments.')
   await receiver.getByRole('textbox').fill('/test')
+  await expect(receiver.getByRole('textbox')).not.toHaveAttribute('aria-invalid', 'true')
   await save.click()
   await expect(dialog).toHaveCount(0)
   await page.reload()
@@ -694,16 +710,16 @@ test('webhook recovery in the administrator bell, history and address controls',
     primaryDisabled: true, additionalActive: false }
   const notice = { id: item.id, category: 'webhook_disabled', createdAt: item.createdAt,
     webhookId: row.id, webhookLabel: row.label }
+  const diagnostic = { eventId: '6b79b8d3-b9c2-4a9b-8bb2-0062531212f7', code: 'httpRejected', reasons: [
+    { code: 'httpRejected', target: { scope: 'delivery', id: row.id, path: [] }, message: { key: 'httpRejected' } },
+  ] }
   await page.route('**/api/web/notifications**', route => route.fulfill({ json: { items: [notice], unread: 1 } }))
   await page.route('**/api/web/admin/outgoing**', route => {
     const request = route.request()
     if (request.url().endsWith('/history')) return route.fulfill({ json: { items: [
       { id: item.id, destination: 'primary', state: 'retrying', status: 503, at: item.createdAt,
         nextAt: '2026-03-20T08:30:30Z', attempts: [
-          { at: item.createdAt, retryCount: 0, status: 404, diagnostic: {
-            eventId: item.id, code: 'httpRejected', reasons: [{ code: 'httpRejected',
-              target: { scope: 'delivery', path: [] }, message: { key: 'httpRejected' } }],
-          } },
+          { at: item.createdAt, retryCount: 0, status: 404, diagnostic },
           { at: '2026-03-20T08:30:10Z', retryCount: 1, status: 503 },
         ] },
       { id: item.userId, destination: 'additional', state: 'waiting', status: 429, at: item.createdAt,
@@ -746,22 +762,32 @@ test('webhook recovery in the administrator bell, history and address controls',
   await dialog.getByText('Attempts · 2').click()
   await expect(dialog).toContainText('Retry 0 · HTTP 404')
   await expect(dialog).toContainText('Retry 1 · HTTP 503')
-  await expect(dialog).toContainText('The recipient returned an unsuccessful HTTP status')
+  await expect(dialog).toContainText('The recipient returned an unsuccessful HTTP status.')
+  await dialog.getByText('Attempts · 2').click()
+  await dialog.getByText('Attempts · 2').click()
   await dialog.getByRole('button', { name: 'Refresh' }).click()
   await delegate(page, { outgoing: ['read'] })
   await page.reload()
   await expect(rule.getByRole('button', { name: 'Delivery history' })).toBeVisible()
   await expect(rule.getByRole('button', { name: /Restore/ })).toHaveCount(0)
-  iam.preferences = { locale: 'ru' }
+  await page.getByRole('button', { name: 'Notifications', description: 'Unread 1' }).click()
+  const history = page.getByRole('dialog', { name: 'Notifications', exact: true })
+  await expect(history.getByText(/The recipient returned an unsuccessful HTTP status/)).toHaveCount(1)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await history.getByRole('button', { name: 'Copy safe details' }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(JSON.parse(copied)).toMatchObject({ eventId: diagnostic.eventId, reasons: [{ code: 'httpRejected' }] })
+  expect(copied).not.toContain(row.id)
+  iam.preferences = { locale: 'ru' }
   await page.goto('/crm/profile')
   await page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' }).click()
-  const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
-  await expect(history.getByText(/Получатель вернул код ошибки HTTP/)).toBeVisible()
-  await history.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
-  const copied = await page.evaluate(() => navigator.clipboard.readText())
-  expect(copied).toContain(item.id)
-  expect(copied).toContain('Получатель вернул код ошибки HTTP')
+  const translated = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(translated.getByText(/Получатель вернул код ошибки HTTP/)).toBeVisible()
+  await translated.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
+  const localized = await page.evaluate(() => navigator.clipboard.readText())
+  expect(localized).toContain(diagnostic.eventId)
+  expect(localized).not.toContain(row.id)
+  expect(localized).toContain('Получатель вернул код ошибки HTTP')
 })
 
 test('a webhook action can send selected fields without watching a change', async ({ page, iam }) => {
