@@ -14,6 +14,9 @@ import (
 
 func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 	file := "definition/objects/" + key + ".json"
+	if files[file] == nil {
+		return map[string]any{}, nil
+	}
 	doc, _, _, err := metadata.DecodeSourceFile(file, files[file])
 	if err != nil {
 		return nil, records.ErrUnavailable
@@ -63,7 +66,7 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 			return ImportDefinitions{}, records.ErrInvalid
 		}
 		_, exists := current.ObjectACL(key)
-		if exists && (!current.InstanceObject(key) || !current.ObjectAccess(key).Open) {
+		if exists && (!current.InstanceObject(key) && choices == nil || !current.ObjectAccess(key).Open) {
 			return ImportDefinitions{}, metadata.ErrChangeForbidden
 		}
 		input, err := jsonutil.ParseObject(objects[key])

@@ -333,3 +333,59 @@ func TestTransferPartialRoles(t *testing.T) {
 		t.Fatal("skip changed role")
 	}
 }
+
+func TestTransferObjectSettings(t *testing.T) {
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const order = "TransferOffer"
+	const flow = "/api/web/admin/workflows/completeOffer"
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		delete(in, "digest")
+		return review
+	}
+	apply(src, obj{"package": obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{
+		order:          obj{"fields": obj{"partner": obj{"type": "relation"}}, "relations": obj{"partner": obj{"targets": []string{"OfferPartner"}}}},
+		"OfferPartner": obj{"fields": obj{"code": obj{"type": "short_text"}}},
+	}, "records": []obj{}}})
+	path := src.recordsPath(order)
+	var schema struct{ Revision string }
+	src.call("GET", path+"/schema", nil, 200, &schema)
+	src.call("PUT", path+"/layouts/compact", obj{"revision": schema.Revision, "version": 0, "fields": []string{"name"}, "content": obj{"field": "name"}}, 200, nil)
+	src.call("POST", path+"/views", obj{"name": "Recent offers", "scope": "shared", "columns": []obj{{"field": "name", "width": 240}}}, 201, nil)
+	src.call("PUT", flow, obj{"revision": 0, "definition": obj{"object": order, "label": "Complete", "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}}, 200, nil)
+	src.call("POST", flow+"/publish", obj{"revision": 1, "active": true}, 200, nil)
+	var pack obj
+	src.call("POST", route+"export", obj{"mode": "selective", "objects": []string{order}}, 200, &pack)
+	if len(pack["objects"].(obj)) != 2 {
+		t.Fatal("missing relation dependency")
+	}
+	in := obj{"package": pack, "choices": obj{}}
+	apply(dst, in)
+	var page records.EditorPage
+	dst.call("GET", path+"/layouts/compact", nil, 200, &page)
+	if page.Layout == nil || len(page.Layout.Fields) != 1 || page.Layout.Fields[0] != "name" {
+		t.Fatal("layout missing")
+	}
+	var views records.ViewList
+	dst.call("GET", path+"/views", nil, 200, &views)
+	if len(views.Items) != 1 || views.Items[0].Name != "Recent offers" {
+		t.Fatal(views)
+	}
+	var draft struct{ Published int64 }
+	dst.call("GET", flow, nil, 200, &draft)
+	if draft.Published == 0 {
+		t.Fatal("not published")
+	}
+	if r := apply(dst, in); len(r.Differences)+len(r.Settings)+len(r.Objects) != 0 {
+		t.Fatal("repeat", r)
+	}
+}

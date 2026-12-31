@@ -40,7 +40,7 @@ func (s *Service) SubmitImport(ctx context.Context, p access.Principal, expected
 	// have accepted identical definitions without this particular payload.
 	var importErr error
 	revision, err := s.save(ctx, src, expected, changes, func(next *metadata.Catalog, base string) error {
-		if next.Digest() == base {
+		if next.Digest() == base && len(in.Settings) == 0 {
 			return metadata.ErrRevisionConflict
 		}
 		importErr = s.db.PublishImport(ctx, next, base, p, pages, check, in)
@@ -65,6 +65,7 @@ func (s *Service) prepareImport(ctx context.Context, expected string, in transfe
 			src, err = s.sources(ctx)
 		}
 	}
+	changes.Messages = in.Messages
 	if err != nil || len(in.Roles) == 0 {
 		return src, changes, err
 	}

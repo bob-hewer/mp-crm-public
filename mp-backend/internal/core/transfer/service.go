@@ -15,12 +15,16 @@ import (
 // ImportDefinitions keeps object and catalog identifiers in separate namespaces.
 // The publisher validates both collections as one candidate.
 type ImportDefinitions struct {
+	Messages map[string]json.RawMessage
+	Settings map[string]ObjectSettings
 	Roles    []RoleChange
 	Objects  map[string]json.RawMessage
 	Catalogs map[string]json.RawMessage
 }
 
-func (d ImportDefinitions) empty() bool { return len(d.Objects)+len(d.Catalogs)+len(d.Roles) == 0 }
+func (d ImportDefinitions) empty() bool {
+	return len(d.Objects)+len(d.Catalogs)+len(d.Roles)+len(d.Messages)+len(d.Settings) == 0
+}
 
 // Include generated lists in the review and keep the preview identical to
 // publication. Resolve names only after the imported captions are available.

@@ -112,6 +112,9 @@ func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base s
 		if err := t.importArchive(pages); err != nil {
 			return err
 		}
+		if err := t.importSettings(in.Settings); err != nil {
+			return err
+		}
 		if err := t.flushHistory(); err != nil {
 			return err
 		}

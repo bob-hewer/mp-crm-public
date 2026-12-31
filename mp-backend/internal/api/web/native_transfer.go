@@ -74,7 +74,7 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 		source, editor := body["sourceOnly"]
 		delete(body, "sourceOnly")
 		req, ok := exportSelection(body)
-		if !ok || editor && (source != true || len(req.Objects) != 1 || req.Records != nil || req.Mode != "" || req.Roles != nil || req.IncludeResources) {
+		if !ok || editor && (source != true || len(req.Objects) != 1 || req.Records != nil || req.Mode != "" || req.Roles != nil || req.IncludeResources || req.IncludeMessages) {
 			reject(w, 400, "invalid_import")
 			return
 		}
@@ -120,6 +120,10 @@ func exportSelection(body map[string]any) (out transfer.ExportRequest, ok bool) 
 			out.Mode = "selective"
 		case "roles":
 			if out.Roles, ok = transferList(value, records.ValidID); !ok {
+				return out, false
+			}
+		case "includeMessages":
+			if out.IncludeMessages, ok = value.(bool); !ok {
 				return out, false
 			}
 		case "includeResources":
@@ -182,6 +186,12 @@ func importSelection(body map[string]any, apply bool) (in transfer.NativeImport,
 			if !strictSelection(value, &in.Roles) {
 				return in, records.ErrInvalid
 			}
+		case "includeMessages":
+			flag, ok := value.(bool)
+			if !ok {
+				return in, records.ErrInvalid
+			}
+			in.IncludeMessages = &flag
 		case "choices":
 			in.Choices, err = importChoices(value)
 			if err != nil {
@@ -270,6 +280,14 @@ func nativePackage(value any) (pack transfer.Package, err error) {
 			if !strictSelection(doc[key], &pack.Roles) {
 				return pack, records.ErrInvalid
 			}
+		case "settings":
+			if !strictMap(doc[key], &pack.Settings) {
+				return pack, records.ErrInvalid
+			}
+		case "messages":
+			if !strictMap(doc[key], &pack.Messages) {
+				return pack, records.ErrInvalid
+			}
 		case "format", "version", "objects", "records", "catalogs":
 		default:
 			return pack, unknownProperty("", key)
@@ -355,7 +373,14 @@ func strictSelection[T any](value any, dst *map[string]T) bool {
 			return false
 		}
 	}
-	raw, err := json.Marshal(entries)
+	return strictMap(value, dst)
+}
+
+func strictMap[T any](value any, dst *map[string]T) bool {
+	if _, ok := value.(map[string]any); !ok {
+		return false
+	}
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return false
 	}
