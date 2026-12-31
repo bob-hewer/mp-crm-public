@@ -327,6 +327,15 @@ func TestTransferPartialRoles(t *testing.T) {
 	if len(g) != 1 || g[0].Action != "read" || created.Definition.Admin["crm"]["read"] || len(created.Policies["Task"].Grants) != 0 || !reflect.DeepEqual(g[0].Fields, []string{"name"}) {
 		t.Fatal(created)
 	}
+	public, account := dst.issueRecordKey()
+	roleRow := dst.get("Role", local)
+	dst.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", dst.recordsPath("Role"), local, account.UserID, roleRow.Version), nil, 200, nil)
+	var orderRow records.Row
+	dst.call("POST", dst.recordsPath(order), obj{"values": obj{"name": "Test offer", "price": "12.3"}}, 201, &orderRow)
+	if row := public.get(order, orderRow.ID); row.Values["price"] != "12.3" {
+		t.Fatal("mapped read access", row)
+	}
+	public.call("PATCH", public.recordsPath(order)+"/"+orderRow.ID, obj{"version": orderRow.Version, "values": obj{"price": "19.5"}}, 403, nil)
 	selection["roles"] = obj{from: obj{"action": "skip"}}
 	apply(dst, selection)
 	if after := inspect(dst, "seller"); !reflect.DeepEqual(after.Policies, created.Policies) {
@@ -387,6 +396,16 @@ func TestTransferObjectSettings(t *testing.T) {
 	}
 	if r := apply(dst, in); len(r.Differences)+len(r.Settings)+len(r.Objects) != 0 {
 		t.Fatal("repeat", r)
+	}
+	var changed records.Layout
+	dst.call("PUT", path+"/layouts/compact", obj{"revision": page.Schema.Revision, "version": page.Layout.Version, "fields": []string{"partner"}, "content": obj{"field": "partner"}}, 200, &changed)
+	if r := apply(dst, in); len(r.Settings) != 1 || len(r.Differences) != 1 || len(r.Objects) != 0 {
+		t.Fatal("layout-only transfer", r)
+	}
+	page = records.EditorPage{}
+	dst.call("GET", path+"/layouts/compact", nil, 200, &page)
+	if page.Layout == nil || page.Layout.Fields[0] != "name" {
+		t.Fatal("layout not replaced")
 	}
 }
 

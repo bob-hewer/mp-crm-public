@@ -368,8 +368,9 @@ func strictSelection[T any](value any, dst *map[string]T) bool {
 	if !ok || len(entries) > records.MaxRequestRecords {
 		return false
 	}
-	for id := range entries {
-		if !records.ValidID(id) {
+	for id, entry := range entries {
+		doc, ok := entry.(map[string]any)
+		if !ok || !records.ValidID(id) || !validRoleScope(doc) {
 			return false
 		}
 	}
@@ -440,4 +441,26 @@ func readTransferBody(w http.ResponseWriter, r *http.Request, limit int64) (map[
 		return nil, 0, err
 	}
 	return body, size, nil
+}
+
+// In an ACL, omitting the field list means all fields. Reject invalid lists
+// and aliases before encoding/json can turn null into an absent restriction.
+func validRoleScope(value any) bool {
+	switch item := value.(type) {
+	case nil:
+		return false
+	case map[string]any:
+		for key, child := range item {
+			if key == "" || key[0] >= 'A' && key[0] <= 'Z' || !validRoleScope(child) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range item {
+			if !validRoleScope(child) {
+				return false
+			}
+		}
+	}
+	return true
 }

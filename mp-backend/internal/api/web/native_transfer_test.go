@@ -364,3 +364,13 @@ func TestNativePackageSelectionIssues(t *testing.T) {
 		t.Fatal("invalid selection reached repository")
 	}
 }
+
+func TestNativeRoleSelectionNeverWidensInvalidScope(t *testing.T) {
+	rt, _ := configurationRouter(t)
+	const prefix = `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":{}},"records":[],"roles":{"` + transferRecord + `":{"name":"Seller","key":"seller","permissions":{}}}},"roles":{"` + transferRecord + `":{"action":"create",`
+	for _, scope := range []string{`"permissions":null`, `"fields":null`, `"fields":{"/objects/Deal/read":null}`, `"permissions":[],"Permissions":null`} {
+		if reply := configurationRequest(rt, "preview", prefix+scope+"}}}"); reply.Code != 400 {
+			t.Fatal(scope, reply.Code)
+		}
+	}
+}

@@ -265,6 +265,11 @@ func (in NativeImport) roleChanges(ctx context.Context, p access.Principal, repo
 			}
 			root.Children = append(root.Children, diff)
 		}
+		for key := range choice.Fields {
+			if !processed[key] || !strings.HasPrefix(key, "/objects/") {
+				return nil, roleError(source)
+			}
+		}
 		if len(root.Children) > 0 {
 			out.Differences = append(out.Differences, root)
 		}
