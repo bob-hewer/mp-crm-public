@@ -24,6 +24,8 @@ type taskTicket struct {
 	Revision        int64
 }
 
+var taskScheduleFields = []string{"assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes"}
+
 type taskSchedule struct {
 	id, assignee, status         string
 	restoring                    bool
@@ -67,7 +69,7 @@ func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]s
 			}
 			continue
 		}
-		if !c.affects("assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes") {
+		if !c.affects(taskScheduleFields...) {
 			continue
 		}
 		var s taskSchedule

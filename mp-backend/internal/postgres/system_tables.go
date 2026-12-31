@@ -14,6 +14,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -68,7 +69,7 @@ func systemSelect(name string) string {
 		where = " WHERE bound_to IS NOT NULL"
 	case jobNamespace + ".jobs":
 		projection += " - 'queue_id'"
-		where = " WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>''"
+		where = " WHERE (state IN ('succeeded','failed','canceled') OR (state='queued' AND group_id='workflows' AND kind IN ('task_timer','workflow_step'))) AND group_id<>'storage' AND subject_id<>''"
 	case jobNamespace + ".results":
 		where = " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>'')"
 	case jobNamespace + ".schedules":
@@ -96,6 +97,19 @@ func readSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, model schem
 	data.Factory = l.Factory.Fingerprint()
 	data.Custom = l.Custom
 	data.Tables = systemTables{}
+	data.Retired = model.Retired
+	data.Archives = map[string]map[string]string{}
+	for key := range c.Definitions().Objects {
+		columns := map[string]string{}
+		for column, kind := range model.Tables[schema.ObjectTable(key)] {
+			if strings.HasPrefix(column, "archive_") {
+				columns[column] = kind
+			}
+		}
+		if len(columns) > 0 {
+			data.Archives[key] = columns
+		}
+	}
 	size := 0
 	for _, name := range systemNames(model) {
 		rows, err := tx.Query(ctx, systemSelect(name))
@@ -201,11 +215,67 @@ func (s systemSnapshot) validate(model schema.Model) error {
 			delete(row, key)
 		}
 	}
+	return s.validateTimers()
+}
+
+// Timers retain their actor, credential and generation. Worker admission
+// and every subsequent step still recheck access under the restored model.
+func (s systemSnapshot) validateTimers() error {
+	users := rowsByID(s.Tables[systemObject("User")])
+	steps := map[stepTicket]string{}
+	timers := map[taskTicket]bool{}
 	for _, row := range s.Tables[jobNamespace+".jobs"] {
-		if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" || row.text("subject_id") == "" {
-			return systemError("dependency")
-		}
 		delete(row, "queue_id")
+		if row.text("state") != "queued" {
+			if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" || row.text("subject_id") == "" {
+				return systemError("dependency")
+			}
+			continue
+		}
+		actor := row.text("subject_id")
+		if row.text("group_id") != workflows.Group || users[actor] == nil || row.text("token") != "" {
+			return systemError("timer")
+		}
+		switch row.text("kind") {
+		case TaskJobKind:
+			var ticket taskTicket
+			if json.Unmarshal(row["payload"], &ticket) != nil || !records.ValidID(ticket.ID) || ticket.Revision < 1 || !slices.Contains([]string{"repeat", "reminder", "digest"}, ticket.Kind) {
+				return systemError("timer")
+			}
+			ticket.KeyID = ""
+			if timers[ticket] {
+				return systemError("timer")
+			}
+			timers[ticket] = true
+		case workflows.JobKind:
+			var ticket stepTicket
+			if json.Unmarshal(row["payload"], &ticket) != nil || !records.ValidID(ticket.ID) || steps[ticket] != "" {
+				return systemError("timer")
+			}
+			steps[ticket] = actor
+		default:
+			return systemError("timer")
+		}
+	}
+	for _, task := range s.Tables[taskState] {
+		var generation int64
+		if json.Unmarshal(task["generation"], &generation) != nil {
+			return systemError("timer")
+		}
+		for column, kind := range map[string]string{"next_at": "repeat", "reminder_at": "reminder"} {
+			if task.text(column) != "" && !timers[taskTicket{ID: task.text("id"), Revision: generation, Kind: kind}] {
+				return systemError("timer")
+			}
+		}
+	}
+	for _, run := range s.Tables[workflowRuns] {
+		if run.text("status") != "pending" {
+			continue
+		}
+		ticket := stepTicket{ID: run.text("id"), Node: run.text("node"), KeyID: run.text("credential")}
+		if json.Unmarshal(run["iteration"], &ticket.Iteration) != nil || steps[ticket] != run.text("actor") {
+			return systemError("timer")
+		}
 	}
 	return nil
 }
@@ -299,6 +369,9 @@ func validateSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 // A freshly registered destination has two protected seed records and the
 // bootstrap administrator. The latter is replaced at first deployment.
 func (s systemSnapshot) initialInstallation() bool {
+	if len(s.Archives) != 0 || len(s.Retired) != 0 {
+		return false
+	}
 	for _, row := range s.Tables[preferenceStore] {
 		if row.text("user_id") != "" || string(row["settings"]) != "{}" {
 			return false
@@ -331,4 +404,27 @@ func (s systemSnapshot) initialInstallation() bool {
 		}
 	}
 	return true
+}
+
+// A package can only supplement the locally projected model with inert
+// columns on known objects. Validate identifiers and storage kinds against
+// the ordinary schema vocabulary before the migration planner sees them.
+func (s systemSnapshot) includeHistory(model *schema.Model) error {
+	model.Retired = s.Retired
+	for object, columns := range s.Archives {
+		table := model.Tables[schema.ObjectTable(object)]
+		if !metadata.ValidObjectKey(object) || table == nil {
+			return systemError("incompatible")
+		}
+		for name, kind := range columns {
+			if !strings.HasPrefix(name, "archive_") || table[name] != "" {
+				return systemError("incompatible")
+			}
+			table[name] = kind
+		}
+	}
+	if model.Validate() != nil {
+		return systemError("incompatible")
+	}
+	return nil
 }

@@ -401,3 +401,7 @@ func TestNativeRetiredCreationExceptions(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
+	return out.mergeSelected(current, objects, keepExisting, packaged, nil)
+}

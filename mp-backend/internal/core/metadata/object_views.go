@@ -3,12 +3,46 @@ package metadata
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"mpcrm/internal/core/fieldtypes"
 )
 
 func objectFieldSetting(name string) bool {
 	return name == "titleField" || scheduleTypes[name] != nil || name == "priorityField" || name == "kanbanField" || name == "kanbanTotalField"
+}
+
+// ObjectSettingFields resolves direct field references in one decoded source
+// property. Preserve authored order and layer even when an override currently
+// hides the factory value. Expressions have their own compiler bindings.
+func ObjectSettingFields(name string, value any) []string {
+	var fields []string
+	add := func(item any) {
+		if field, ok := item.(string); ok && field != "" {
+			fields = append(fields, field)
+		}
+	}
+	switch name {
+	case "searchFields":
+		list, _ := value.([]any)
+		for _, item := range list {
+			add(item)
+		}
+	case "taskFieldScopes":
+		scopes, _ := value.(map[string]any)
+		return slices.Sorted(maps.Keys(scopes))
+	case "pipeline":
+		graph, _ := value.(map[string]any)
+		add(graph["field"])
+		add(graph["selector"])
+		add(graph["assignee"])
+	default:
+		if objectFieldSetting(name) {
+			add(value)
+		}
+	}
+	return fields
 }
 
 func (c *Catalog) canBindObjectField(object, setting, key, operation string) bool {

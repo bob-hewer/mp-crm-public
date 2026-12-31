@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 16,
+  "RevisionVersion": 17,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -78,6 +78,7 @@
       "open": false
     },
     "priority": {
+      "catalogEditable": true,
       "visible": true,
       "open": false
     },

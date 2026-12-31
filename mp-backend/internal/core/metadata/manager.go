@@ -74,18 +74,19 @@ func (c *Catalog) ProtectedRoleIDs() []string {
 // inside its owning object. A type policy limits every field of that type.
 // The field type definition itself is outside the manager.
 type ManagerProtection struct {
-	Records        map[string]RecordProtection    `json:"records,omitempty"`
-	Composition    *SettingAccess                 `json:"composition,omitempty"`
-	ObjectUse      *ObjectUseAccess               `json:"objectUse,omitempty"`
-	Visible        bool                           `json:"visible"`
-	Open           bool                           `json:"open"`
-	Settings       map[string]SettingAccess       `json:"settings,omitempty"`
-	Fields         map[string]ManagerProtection   `json:"fields,omitempty"`
-	AddFields      bool                           `json:"addFields,omitempty"`
-	AddRelations   bool                           `json:"addRelations,omitempty"`
-	SettingDefault *SettingAccess                 `json:"settingDefault,omitempty"`
-	Use            *UseAccess                     `json:"use,omitempty"`
-	Attributes     map[string]AttributeProtection `json:"attributes,omitempty"`
+	CatalogEditable bool                           `json:"catalogEditable,omitempty"`
+	Records         map[string]RecordProtection    `json:"records,omitempty"`
+	Composition     *SettingAccess                 `json:"composition,omitempty"`
+	ObjectUse       *ObjectUseAccess               `json:"objectUse,omitempty"`
+	Visible         bool                           `json:"visible"`
+	Open            bool                           `json:"open"`
+	Settings        map[string]SettingAccess       `json:"settings,omitempty"`
+	Fields          map[string]ManagerProtection   `json:"fields,omitempty"`
+	AddFields       bool                           `json:"addFields,omitempty"`
+	AddRelations    bool                           `json:"addRelations,omitempty"`
+	SettingDefault  *SettingAccess                 `json:"settingDefault,omitempty"`
+	Use             *UseAccess                     `json:"use,omitempty"`
+	Attributes      map[string]AttributeProtection `json:"attributes,omitempty"`
 }
 
 func cloneProtection(in map[string]ManagerProtection) map[string]ManagerProtection {

@@ -1,8 +1,6 @@
-import { replaceEqualDeep } from '@tanstack/react-query'
-import { RecordRequestError } from '../records'
 import type { Grant } from './builder-model'
-import { resolveSettings, type ReviewSetting } from './resolve-settings'
-import { mergeSettings } from './merge-settings'
+import type { ReviewSetting } from './resolve-settings'
+import { saveRevision } from './save-settings'
 
 type Edit<D> = { definition: D; policies: Record<string, Grant[]> }
 type Options<S, D> = {
@@ -44,21 +42,9 @@ function flatten<D>({ definition, policies }: ReturnType<typeof index<D>>): Edit
 export async function saveAccess<S extends { revision: string }, D extends object>(
   { base, draft, current, read, write, review }: Options<S, D>,
 ) {
-  for (;;) {
-    try {
-      return await write(base, draft)
-    } catch (error) {
-      if (!(error instanceof RecordRequestError && error.status === 409)) throw error
-      const latest = await read()
-      if (latest.revision === base.revision) throw error
-      const remote = index(current(latest))
-      const { value, conflicts } = mergeSettings(index(current(base)), index(draft), remote)
-      // A decision only authorizes this revision. If it changes before
-      // submission, use it as the next baseline and ask only about new edits.
-      const next = await resolveSettings(value, conflicts, review)
-      if (replaceEqualDeep(remote, next) === remote) return
-      draft = flatten(next)
-      base = latest
-    }
-  }
+  const proposal = index(draft)
+  return saveRevision({ base, proposal, read, review, current: snapshot => index(current(snapshot)),
+    // Preserve the original ordering and explicit empty grants until a rebase.
+    write: (snapshot, next) => write(snapshot, next === proposal ? draft : flatten(next)),
+    unchanged: () => undefined })
 }

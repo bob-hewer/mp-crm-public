@@ -25,13 +25,17 @@ func (uses archivePaths) dependency(object, path, kind, location string) error {
 }
 
 func (uses archivePaths) filter(object, location string, raw []byte) error {
+	return uses.filterDependency(object, location, raw, "filter")
+}
+
+func (uses archivePaths) filterDependency(object, location string, raw []byte, kind string) error {
 	root, err := expressions.Parse(raw, "")
 	if err != nil || root == nil {
-		return metadata.AtObjectSource(object, metadata.InvalidSetting("archive_dependency", map[string]any{"kind": "filter", "location": location}, metadata.ErrInvalidChange))
+		return metadata.AtObjectSource(object, metadata.InvalidSetting("archive_dependency", map[string]any{"kind": kind, "location": location}, metadata.ErrInvalidChange))
 	}
 	var dependency error
 	filterUses(root, func(path string) bool {
-		dependency = uses.dependency(object, path, "filter", location)
+		dependency = uses.dependency(object, path, kind, location)
 		return dependency != nil
 	})
 	return dependency

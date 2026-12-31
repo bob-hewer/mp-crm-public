@@ -47,7 +47,7 @@ func (uses archivePaths) workflow(key string, definition workflows.Definition) e
 	}
 	filter := func(object string, raw []byte) {
 		if blocked == nil && len(raw) > 0 {
-			blocked = uses.filter(object, location, raw)
+			blocked = uses.filterDependency(object, location, raw, "workflow")
 		}
 	}
 	obj := definition.Object

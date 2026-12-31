@@ -327,6 +327,7 @@ export type ResolveRebooking = (error: RecordRequestError, task: Pick<RecordRow,
 export class RecordEditCancelled extends Error {}
 
 type FieldEdit = {
+  independent?: Record<string, { field: string; label: string }>
   base: RecordValues
   read?: (row: RecordProjection) => RecordValues
   display?: (values: RecordValues, row?: RecordProjection) => string | undefined
@@ -381,8 +382,10 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
 
   function comparisonRow(edit: FieldEdit, fields: string[]) {
     if (!live) return
-    const rule = edit.field && live.ruleStates?.[edit.field]
-    if (rule && (rule.visible === false || rule.editable === false)) throw new RecordRequestError(403)
+    for (const field of edit.field ? [edit.field] : fields) {
+      const rule = live.ruleStates?.[edit.independent?.[field]?.field ?? field]
+      if (rule?.visible === false || rule?.editable === false) throw new RecordRequestError(403)
+    }
     // A version-only editor can receive just the attributes of its last
     // write. An unrelated field still goes through the server's grant check.
     // Never infer access from an incomplete tuple or a missing snapshot field.
@@ -403,6 +406,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     pendingKey = key
 
     let approved: unknown = edit?.base
+    const baselineValues = { ...edit?.base }
     let submittedVersion = currentVersion
     async function send() {
       for (;;) {
@@ -410,9 +414,12 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           return await attempt()
         } catch (reason) {
           if (!edit || !(reason instanceof RecordRequestError) || reason.status !== 409 ||
-              reason.code !== 'record_version_conflict' || reason.current?.id !== id ||
-              reason.current.version <= submittedVersion) throw reason
-          observe(reason.current)
+              reason.code !== 'record_version_conflict') throw reason
+          signal?.throwIfAborted()
+          const current = reason.current ?? await getRecord(object, id, {}, signal)
+          signal?.throwIfAborted()
+          if (current.id !== id || current.version <= submittedVersion || current.version < currentVersion && !live) throw reason
+          observe(current)
         }
       }
     }
@@ -426,7 +433,28 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       const row = edit && comparisonRow(edit, fields)
-      if (row && edit && 'values' in changes) {
+      if (row && edit?.independent && 'values' in changes) {
+        // A form may submit several independent properties in one patch.
+        // Resolve against one revision without publishing a partial edit.
+        const values = attributes.parse(changes.values)
+        for (const key of Object.keys(values)) {
+          const local = values[key]
+          const remote = row.values[key]
+          const decision = compareEdit(baselineValues[key], local, remote)
+          if (decision === 'remote') delete values[key]
+          if (decision !== 'conflict') continue
+          const answer = await edit.choose({ label: edit.independent[key].label, local, remote })
+          if (answer === 'cancel') throw new EditCancelled()
+          if (answer === 'remote') delete values[key]
+          else baselineValues[key] = remote
+          changes = { values }
+          fields = Object.keys(values)
+          return attempt()
+        }
+        if (!Object.keys(values).length) return { ...row, object }
+        changes = { values }
+        fields = Object.keys(values)
+      } else if (row && edit && 'values' in changes) {
         const remote = edit.read?.({ ...row, object }) ?? Object.fromEntries(fields.map(key => [key, row.values[key]]))
         const local = attributes.parse(changes.values)
         const choice = compareEdit(approved, local, remote)

@@ -45,10 +45,6 @@ func prepareObjectDocument(doc map[string]any) {
 
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
-func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
-	return out.mergeSelected(current, objects, keepExisting, packaged, nil)
-}
-
 func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage, choices Choices) (ImportDefinitions, error) {
 	changes := ImportDefinitions{Objects: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
 	keep := map[string]bool{}
@@ -94,6 +90,27 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 		added := !exists
 		root := Difference{Path: "/objects/" + key, Label: key, Kind: "object"}
 		dependencies := map[string]bool{}
+		if choices != nil && len(packaged) > 0 {
+			names, _ := current.RecordFields(key)
+			for _, field := range names {
+				id := current.OptionSource(key, field)
+				if _, seen := catalogIssues[id]; seen || packaged[id] == nil || !current.IsFactoryCatalog(id) {
+					continue
+				}
+				catalogIssues[id] = ""
+				if sameCatalog(installed[id], packaged[id]) {
+					continue
+				}
+				path := "/catalogs/" + id
+				out.Differences = append(out.Differences, Difference{Path: path, Kind: "catalog", Label: installed[id].Name})
+				if !choices.Keep(path) {
+					if err := current.ValidateCatalogEdit(id, packaged[id]); err != nil {
+						return ImportDefinitions{}, err
+					}
+					changes.Catalogs[id] = packaged[id]
+				}
+			}
+		}
 		for _, group := range slices.Sorted(maps.Keys(input)) {
 			members, ok := input[group].(map[string]any)
 			if group != "fields" && group != "relations" && group != "settings" {

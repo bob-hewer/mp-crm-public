@@ -26,6 +26,8 @@ type systemTables map[string][]systemRow
 
 type systemSnapshot struct {
 	Factory     string
+	Archives    map[string]map[string]string `json:",omitempty"`
+	Retired     []metadata.PurgeTarget       `json:",omitempty"`
 	Custom      metadata.Documents
 	Tables      systemTables
 	Files       map[string][]byte

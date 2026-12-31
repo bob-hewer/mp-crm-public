@@ -37,6 +37,18 @@ func sameSystemRecord(id string, old, next systemRow) bool {
 	return true
 }
 
+func archiveChoice(object string) systemSetting {
+	return systemSetting{object: object, key: "archives"}
+}
+
+func retiredChoice(target metadata.PurgeTarget) transfer.Difference {
+	root := transfer.Difference{Path: "/objects/" + target.Object, Label: target.Object, Kind: "object"}
+	if target.Field == "" {
+		return root
+	}
+	return transfer.Difference{Path: root.Path + "/fields/" + target.Field, Label: target.Field, Kind: "field"}
+}
+
 func systemDifferences(active, next *metadata.Catalog, local, incoming systemSnapshot, out *transfer.NativeReview) {
 	before, after := active.Definitions(), next.Definitions()
 	life := rowsByID(incoming.Tables[lifecycle])
@@ -90,6 +102,33 @@ func systemDifferences(active, next *metadata.Catalog, local, incoming systemSna
 		}
 		if len(root.Children) > 0 || !exists {
 			out.Differences = append(out.Differences, root)
+		}
+	}
+	reserved := map[metadata.PurgeTarget]bool{}
+	for _, target := range incoming.Retired {
+		reserved[target] = true
+	}
+	for _, target := range local.Retired {
+		if reserved[target] {
+			continue
+		}
+		node := retiredChoice(target)
+		if target.Field == "" {
+			out.Losses.Objects = append(out.Losses.Objects, target.Object)
+		} else {
+			out.Losses.Fields = append(out.Losses.Fields, target.Object+"."+target.Field)
+			root := retiredChoice(metadata.PurgeTarget{Object: target.Object})
+			root.Children = []transfer.Difference{node}
+			node = root
+		}
+		appendSystemDifference(&out.Differences, node)
+	}
+	for _, object := range sortedKeys(local.Archives) {
+		for name, kind := range local.Archives[object] {
+			if incoming.Archives[object][name] != kind {
+				appendSystemDifference(&out.Differences, archiveChoice(object).difference())
+				break
+			}
 		}
 	}
 }

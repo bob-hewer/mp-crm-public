@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,7 +36,9 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	if err := initial.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := initial.Submit(ctx, initial.Snapshot().Digest(), map[string]json.RawMessage{"Shipment": json.RawMessage(`{"fields":{"note":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"isNull"}],"required":[{"field":"name","op":"isNull"}],"editable":[{"field":"name","op":"isNull"}],"validation":{"invalidWhen":[{"field":"name","op":"isNull"}],"message":"Required"}},"descriptionEnabled":false,"description":"Keep\nthis"}}},"settings":{"allowCreateManual":false,"searchFields":[]}}`)})
+	digest, err := initial.Submit(ctx, initial.Snapshot().Digest(), map[string]json.RawMessage{
+		"Parcel":   json.RawMessage(`{"fields":{"nickname":{"type":"short_text"},"street":{"type":"short_text"},"city":{"type":"short_text"}},"settings":{"titleField":"nickname","searchFields":["street","city"]}}`),
+		"Shipment": json.RawMessage(`{"fields":{"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"Shipment {name}"}}},"note":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"isNull"}],"required":[{"field":"name","op":"isNull"}],"editable":[{"field":"name","op":"isNull"}],"validation":{"invalidWhen":[{"field":"name","op":"isNull"}],"message":"Required"}},"descriptionEnabled":false,"description":"Keep\nthis"}}},"settings":{"allowCreateManual":false,"searchFields":[]}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +56,17 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_metadata.properties
 		WHERE NOT factory AND path[1:4]=ARRAY['fields','note','settings','rules'] AND jsonb_typeof(structured)='array'`).Scan(&predicates); err != nil || predicates != 4 {
 		t.Fatalf("expected four independently stored predicates, got %d (%v)", predicates, err)
+	}
+	var references int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_metadata.property_references r JOIN mpcrm_metadata.entities e ON e.id=r.field_id WHERE NOT r.factory AND e.key='name' AND r.path[2] IN ('caption','note')`).Scan(&references); err != nil || references != 5 {
+		t.Fatal("missing formula or condition bindings", references, err)
+	}
+	var names []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(e.key ORDER BY r.path[2] DESC,r.position)
+	FROM mpcrm_metadata.property_references r JOIN mpcrm_metadata.entities e ON e.id=r.field_id
+	JOIN mpcrm_metadata.entities o ON o.id=r.entity_id
+	WHERE NOT r.factory AND o.key='Parcel' AND r.path[1]='settings' AND r.path[2] IN ('titleField','searchFields')`).Scan(&names); err != nil || !slices.Equal(names, []string{"nickname", "street", "city"}) {
+		t.Fatal("missing ordered object field bindings", names, err)
 	}
 	accepted := fresh.Snapshot().Layers().Generation
 	if accepted == "" || accepted != initial.Snapshot().Layers().Generation {

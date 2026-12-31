@@ -104,6 +104,9 @@ func prepareProtection(d *Definitions) error {
 }
 
 func validateNode(p ManagerProtection, kind string, ft FieldType) error {
+	if p.CatalogEditable && (kind != "field" || !p.Visible || ft.Settings["optionSource"].Kind == "") {
+		return errors.New("catalog editing requires a visible choice field")
+	}
 	if p.Open && !p.Visible {
 		return errors.New("hidden metadata cannot be opened")
 	}

@@ -150,6 +150,9 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 	}
 	if request.IncludeMessages {
 		pack.Messages = current.MessageOverrides()
+		if len(pack.Messages)+len(request.Objects)+len(request.Records) == 0 && (len(request.Roles) == 0 || !request.IncludeResources) {
+			return Package{}, &records.FieldError{Path: "/includeMessages", Code: "empty_messages"}
+		}
 	}
 	for _, key := range keys {
 		if (!current.InstanceObject(key) && request.Mode != "selective") || !current.ObjectAccess(key).Open {
@@ -168,8 +171,21 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 		}
 		pack.Objects[key] = raw
 		fields, _ := doc["fields"].(map[string]any)
+		var referenced []string
 		for _, field := range fields {
-			id := fieldCatalogID(field)
+			referenced = append(referenced, fieldCatalogID(field))
+		}
+		if request.Mode == "selective" {
+			// Factory fields need not occur in the installation's object
+			// delta. An edited list has a separate source of its own.
+			names, _ := current.RecordFields(key)
+			for _, field := range names {
+				if id := current.OptionSource(key, field); current.IsFactoryCatalog(id) && current.FactoryCatalogEditable(id) {
+					referenced = append(referenced, id)
+				}
+			}
+		}
+		for _, id := range referenced {
 			// A local priority override must participate in the ordinary
 			// conflict check even though the destination has the same UUID.
 			if id == "" || pack.Catalogs[id] != nil || current.IsFactoryCatalog(id) && files[metadata.CatalogDirectory+"/"+id+".json"] == nil {

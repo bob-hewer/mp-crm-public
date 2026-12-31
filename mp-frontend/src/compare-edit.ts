@@ -9,6 +9,6 @@ export function compareEdit(base: unknown, local: unknown, remote: unknown) {
 }
 
 export type EditChoice = 'local' | 'remote' | 'cancel'
-export type EditConflict = { label?: string; local: unknown; remote: unknown }
+export type EditConflict = { label?: string; path?: string[]; local: unknown; remote: unknown }
 export type ChooseEdit = (conflict: EditConflict) => Promise<EditChoice>
 export class EditCancelled extends Error {}

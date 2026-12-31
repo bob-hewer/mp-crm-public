@@ -15,7 +15,9 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/transfer"
 )
 
 func (s *systemSnapshot) collectFiles(ctx context.Context, files *storage.Service) error {
@@ -77,9 +79,12 @@ func (s systemSnapshot) checkFiles(ctx context.Context, files *storage.Service) 
 
 // Only the local claim and verified download can authorize reuse. In
 // particular, an archive cannot adopt a known raw file or retarget a claim.
-func (r *RecordRepository) stageSystemFiles(ctx context.Context, p access.Principal, data systemSnapshot, claims *archiveFiles) error {
+func (r *RecordRepository) stageSystemFiles(ctx context.Context, p access.Principal, data systemSnapshot, choices transfer.Choices, claims *archiveFiles) error {
 	files := r.system.restoreFiles
 	for _, row := range data.Tables[recordUploads] {
+		if choices.Keep(systemOwners(nil).setting(recordUploads, row).path()) {
+			continue
+		}
 		id := row.text("id")
 		var managed, occupied bool
 		if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+recordUploads+` WHERE id=$1 AND NOT deleting AND meta->>'sha256'=$2 AND (bound_to IS NOT NULL OR NOT ready)),EXISTS(SELECT FROM mpcrm_filestore.files WHERE id=$1)`, id, row.text("sha256")).Scan(&managed, &occupied); err != nil {
@@ -121,7 +126,7 @@ func (r *RecordRepository) stageSystemFiles(ctx context.Context, p access.Princi
 func bindSystemFiles(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, data systemSnapshot, apply bool) error {
 	identities := rowsByID(data.Tables[systemIdentityTable])
 	uploads := rowsByID(data.Tables[recordUploads])
-	if len(uploads) != len(data.Tables[recordUploads]) {
+	if len(uploads) != len(data.Tables[recordUploads]) || !data.matchSystemFiles(c, uploads) {
 		return systemError("attachment")
 	}
 	for _, row := range data.Tables[commentUploads] {
@@ -160,4 +165,65 @@ func bindSystemFiles(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, data s
 		}
 	}
 	return nil
+}
+
+// A record field and its claims must describe exactly the same file set.
+// Images own both variants. Preview checks this before staging any bytes.
+func (data systemSnapshot) matchSystemFiles(c *metadata.Catalog, uploads map[string]systemRow) bool {
+	used := map[string]bool{}
+	check := func(object, target, field, id, variant, original string) bool {
+		row := uploads[id]
+		if used[id] || row.text("object_key") != object || row.text("field_key") != field ||
+			row.text("bound_to") != target || row.text("variant") != variant || row.text("original") != original {
+			return false
+		}
+		used[id] = true
+		return true
+	}
+	// The archive hides fields from record editors but retains their stored
+	// values and uploads. Validate claims against the physical definitions.
+	definitions := c.Definitions()
+	for object, definition := range definitions.Objects {
+		for field, descriptor := range definition.Fields {
+			kind := definitions.FieldTypes[descriptor.Type]
+			if kind.Component != "attachments" && kind.Component != "image" {
+				continue
+			}
+			for _, record := range data.Tables[systemObject(object)] {
+				value := record[schema.AttributeColumn(field)]
+				if len(value) == 0 || string(value) == "null" {
+					continue
+				}
+				target := record.text("id")
+				if kind.Component == "attachments" {
+					var ids []string
+					if json.Unmarshal(value, &ids) != nil {
+						return false
+					}
+					for _, id := range ids {
+						if !check(object, target, field, id, "", "") {
+							return false
+						}
+					}
+					continue
+				}
+				var v storage.ImageValue
+				if json.Unmarshal(value, &v) != nil || !check(object, target, field, v.ID, "", "") ||
+					!check(object, target, field, v.Image.Small.ID, "small", v.ID) ||
+					!check(object, target, field, v.Image.Preview.ID, "preview", v.ID) ||
+					!bytes.Equal(uploads[v.Image.Preview.ID]["image"], value) {
+					return false
+				}
+			}
+		}
+	}
+	for _, comment := range data.Tables[commentUploads] {
+		used[comment.text("file_id")] = true
+	}
+	for id, row := range uploads {
+		if !used[id] && row.text("field_key") != storage.AvatarField {
+			return false
+		}
+	}
+	return true
 }

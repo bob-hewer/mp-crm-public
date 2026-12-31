@@ -8,6 +8,7 @@ import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Builder } from './Builder'
+import { BuilderReview } from './BuilderConflict'
 import { canCascade, kindFor, relationDocuments, suggestedKey } from './builder-relations'
 import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
@@ -2088,6 +2089,9 @@ it('requires a separate decision for an irreversible stored result retype and re
 })
 
 it('edits limits, the private field switch, defaults and technical settings', async () => {
+  const technicalKeys = inventory.filter(row => row.control === 'technical').flatMap(row => row.properties)
+  expect([...technicalKeys].sort()).toEqual(['api', 'presentation', 'query'])
+  expect(inventory.filter(row => row.control === 'default').flatMap(row => row.properties)).toEqual(['defaultValue'])
   const technical = { presentation: { inlineEditable: false }, api: { write: false }, query: { sort: false } }
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: 'short_text' },
@@ -2095,7 +2099,7 @@ it('edits limits, the private field switch, defaults and technical settings', as
     { path: '/settings/defaultValue', editable: true },
     { path: '/settings/maxLength', editable: true, declaration: { minimum: 1 } },
     { path: '/settings/protected', editable: true },
-    ...['api', 'presentation', 'query'].map(key => ({ path: '/settings/' + key, editable: true,
+    ...technicalKeys.map(key => ({ path: '/settings/' + key, editable: true,
       declaration: { shape: { properties: key === 'api' ? { read: {}, write: {} } : key === 'query' ? { sort: {} } : { inlineEditable: {} } } } })),
   ] }
   const item = { ...custom, fields: [field] }
@@ -2985,7 +2989,10 @@ it('publishes only the chosen additional global search fields and keeps the titl
     return Response.json({ revision: candidate })
   }, 'Order')
   const user = userEvent.setup()
-  const selector = await screen.findByRole('combobox', { name: 'Global search fields' })
+  const keys = inventory.filter(item => item.control === 'fieldChoice').flatMap(item => item.properties)
+  expect(keys).toEqual(['searchFields', 'titleField'])
+  const i18n = createI18n(['en'])
+  const selector = await screen.findByRole('combobox', { name: i18n._('builder.' + keys[0]) })
   await user.click(selector)
   const option = await screen.findByRole('option', { name: 'Code · code' })
   expect(screen.getAllByRole('option')).toHaveLength(1)
@@ -2994,7 +3001,7 @@ it('publishes only the chosen additional global search fields and keeps the titl
   await autosaved(calls)
   const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   expect(JSON.parse(String(write?.[1].body)).objects.Order.settings.searchFields).toEqual(['code'])
-  await user.click(screen.getByRole('combobox', { name: 'Title field' }))
+  await user.click(screen.getByRole('combobox', { name: i18n._('builder.' + keys[1]) }))
   await user.click(await screen.findByRole('option', { name: 'Code · code' }))
   await autosaved(calls, 2)
   expect((await latestObject(calls)).settings).toMatchObject({ titleField: 'code', searchFields: [] })
@@ -3098,28 +3105,62 @@ it('opens a policy-enabled factory field, writes a sparse override and can reset
   })
 })
 
+it('publishes the inventoried object permissions and task feature switches', async () => {
+  const keys = inventory.filter(row => row.control === 'capability').flatMap(row => row.properties)
+  const item = { ...custom, properties: [...custom.properties, ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: authored },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order', { admin: true })
+  const i18n = createI18n(['en'])
+  for (const key of keys) {
+    const control = await screen.findByRole('switch', { name: i18n._('builder.' + key) })
+    expect(control).toBeEnabled()
+    fireEvent.click(control)
+  }
+  expect((await latestObject(calls)).settings).toMatchObject({
+    allowCreateManual: false, allowCreateRelation: false, historyEnabled: false,
+    assigneeEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
+  })
+})
+
 it('sets board defaults without configuring a pipeline or changing a board tab', async () => {
+  const keys = inventory.filter(row => row.control === 'board').flatMap(row => row.properties)
   const item = { ...custom, properties: [...custom.properties,
-    ...['kanbanEnabled', 'kanbanField', 'kanbanColorColumns'].map(key => ({ path: '/settings/' + key, editable: true }))] }
+    ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
   const { calls } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
-        fields: { ...authored.fields, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
+        fields: { ...authored.fields, amount: { type: 'decimal', settings: { label: 'Amount' } }, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
     })
     return Response.json({ revision: candidate })
   }, 'Order')
   fireEvent.click(await screen.findByRole('button', { name: 'Kanban settings' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Kanban field' }))
+  await user.click(await screen.findByRole('option', { name: /stage/i }))
+  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
+  await user.click(await screen.findByRole('option', { name: 'new' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('combobox', { name: 'Column total field' }))
+  await user.click(await screen.findByRole('option', { name: /Amount/ }))
+  await user.click(screen.getByRole('combobox', { name: 'Operation' }))
+  await user.click(await screen.findByRole('option', { name: 'Average' }))
   expect((await latestObject(calls)).settings).toEqual({
     ...authored.settings, kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
+    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg',
   })
 })
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.literal('switch').optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'board', 'capability']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
@@ -3131,6 +3172,71 @@ it('connects every server-declared editor and submitter to a client component or
     expect(load, reference).toBeTypeOf('function')
     expect((await load())[name], reference).toBeTypeOf('function')
   }
+})
+
+const parameterCases: { type: string; expected: Record<string, number | string | boolean> }[] = [
+  { type: 'auto_number', expected: { prefix: 'SO-', suffix: '-X', start: 101, digits: 5 } },
+  { type: 'uuid', expected: { version: 7 } },
+  { type: 'decimal', expected: { min: '2.2', max: '100.5', precision: 2, format: '0.00' } },
+  { type: 'multi_email', expected: { minLength: 4, maxLength: 50, minItems: 1, maxItems: 3 } },
+  { type: 'phone', expected: { defaultCountry: 'DE', displayFormat: 'international' } },
+  { type: 'currency', expected: { currency: 'EUR' } },
+  { type: 'currency', expected: { defaultCurrency: 'USD' } },
+  { type: 'boolean', expected: { displayMode: 'checkbox' } },
+  { type: 'image', expected: { mode: 'cover' } },
+  { type: 'short_text', expected: { descriptionEnabled: true, description: 'Hint', editability: 'read_only' } },
+]
+
+it('assigns every parameter control to a save scenario', () => {
+  const parameters = inventory.filter(row => row.editor.startsWith('BuilderParameters.'))
+  for (const row of parameters) expect(row.control, row.properties.join(',')).toBeDefined()
+  const covered = new Set(parameterCases.flatMap(item => Object.keys(item.expected)))
+  expect(parameters.filter(row => row.control === 'parameters').flatMap(row => row.properties).sort()).toEqual([...covered].sort())
+})
+
+it.each(parameterCases)('edits inventoried $type parameters ($expected)', async ({ type, expected }) => {
+  const keys = inventory.filter(item => item.control === 'parameters').flatMap(item => item.properties)
+  const definition = z.object({ settings: z.record(z.string(), z.unknown()) }).parse(JSON.parse(
+    readFileSync('../mp-backend/resources/metadata/definition/field-types/' + type + '.json', 'utf8')))
+  const editable = keys.filter(key => Object.hasOwn(expected, key) && Object.hasOwn(definition.settings, key))
+  expect([...editable].sort()).toEqual(Object.keys(expected).sort())
+  const field = { key: 'code', open: true, properties: [
+    { path: '/type', editable: false, value: type },
+    { path: '/settings/label', editable: false, value: 'Code' },
+    ...editable.map(key => ({ path: '/settings/' + key, editable: true, declaration: definition.settings[key] })),
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...custom, fields: [field] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: { Order: { ...authored, fields: { code: { type, settings: { label: 'Code' } } } } },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
+  const i18n = createI18n(['en'])
+  const user = userEvent.setup()
+  const options: Record<string, string | RegExp> = {
+    version: '7', defaultCountry: /Germany.*49/, currency: /EUR/, defaultCurrency: /USD/,
+    displayFormat: i18n._('builder.international'), displayMode: i18n._('builder.checkbox'), mode: i18n._('builder.cover'),
+  }
+  const captions: Record<string, string> = {
+    currency: 'builder.fixedCurrency', defaultCurrency: 'settings.defaultCurrency', mode: 'builder.imageMode',
+  }
+  if (expected.descriptionEnabled) await user.click(screen.getByRole('checkbox', { name: i18n._('builder.description') }))
+  for (const key of editable) {
+    const name = i18n._(captions[key] ?? 'builder.' + key)
+    if (key === 'descriptionEnabled') continue
+    if (key === 'editability') await user.click(screen.getByRole('switch', { name: i18n._('builder.read_only') }))
+    else if (options[key]) {
+      await user.click(await screen.findByRole('combobox', { name }))
+      await user.click(await screen.findByRole('option', { name: options[key] }))
+    } else await input(name, String(expected[key]))
+  }
+  await click('Apply changes')
+  await autosaved(calls)
+  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings).toMatchObject(expected)
 })
 
 it('renders the inventoried field switches and writes explicit values through one save', async () => {
@@ -3164,6 +3270,31 @@ it('renders the inventoried field switches and writes explicit values through on
   expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')).toHaveLength(1)
 })
 
+it.each([
+  { path: ['objects', 'Order', 'fields', 'season', 'settings', 'options'], title: 'builder.options' },
+  { path: ['catalogOptions', 'seasons'], title: 'builder.optionCatalogs' },
+])('labels structured $title conflicts in the active language while keeping option keys visible', async ({ path, title }) => {
+  const local = [{ key: 'local', label: 'Лето', active: false, color: 'teal' }]
+  const remote = [{ key: 'remote', label: 'Весна', active: true, color: 'rose' }]
+  const retry = vi.fn()
+  const i18n = createI18n(['ru'])
+  render(<I18nProvider i18n={i18n}>
+    <BuilderReview dark={false} value={{ revision, objects: {} }} retry={retry} reload={vi.fn()}
+      conflicts={[{ path, local, remote }]} />
+  </I18nProvider>)
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveAccessibleName(new RegExp(i18n._(title) + '.*' + path.at(-1)))
+  expect(dialog).toHaveTextContent(i18n._('builder.valueName'))
+  expect(dialog).toHaveTextContent(i18n._('builder.optionColor'))
+  expect(dialog).toHaveTextContent(i18n._('builder.optionActive'))
+  expect(dialog).not.toHaveTextContent(i18n._('builder.name'))
+  expect(dialog).toHaveTextContent(i18n._('crm.yes'))
+  expect(dialog).toHaveTextContent(i18n._('crm.no'))
+  expect(dialog).toHaveTextContent(/remote.*Весна/)
+  expect(dialog).toHaveTextContent(/local.*Лето/)
+  expect(dialog).not.toHaveTextContent('"active"')
+})
+
 it('resolves translation collisions without overwriting a new translation in another language', async () => {
   let writes = 0
   const { calls, published } = mount((_, init) => {
@@ -3176,6 +3307,7 @@ it('resolves translation collisions without overwriting a new translation in ano
   }, 'localization', { admin: false, canManage: true })
   await input('label', 'Purchase')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Object name.*label/)
   fireEvent.click(await screen.findByRole('button', { name: 'Replace with mine' }))
   await waitFor(() => expect(published).toHaveBeenCalled(), { timeout: 2500 })
   expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({

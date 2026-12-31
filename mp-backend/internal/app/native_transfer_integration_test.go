@@ -273,7 +273,8 @@ func TestTransferPartialRoles(t *testing.T) {
 	const route = "/api/web/admin/configuration/"
 	const rolePath = "/api/web/admin/acl/roles/"
 	const order = "TransferOrder"
-	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	target := newRecordTestServer(t)
+	src, dst := newRecordTestServer(t).web, target.web
 	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
 		t.Helper()
 		var review transfer.NativeReview
@@ -326,6 +327,13 @@ func TestTransferPartialRoles(t *testing.T) {
 	g := created.Policies[order].Grants
 	if len(g) != 1 || g[0].Action != "read" || created.Definition.Admin["crm"]["read"] || len(created.Policies["Task"].Grants) != 0 || !reflect.DeepEqual(g[0].Fields, []string{"name"}) {
 		t.Fatal(created)
+	}
+	var bound []string
+	if err := target.pool.QueryRow(target.ctx, `SELECT array_agg(f.key ORDER BY r.position) FROM mpcrm_metadata.properties p
+	JOIN mpcrm_metadata.property_references r USING(factory,section,entity_id,path)
+	JOIN mpcrm_metadata.entities f ON f.id=r.field_id
+	WHERE p.role_id=$1 AND p.section='acl/objects' AND p.action='read' AND p.path[cardinality(p.path)]='fields'`, created.RoleID).Scan(&bound); err != nil || !reflect.DeepEqual(bound, []string{"name"}) {
+		t.Fatal("missing grant bindings", bound, err)
 	}
 	public, account := dst.issueRecordKey()
 	roleRow := dst.get("Role", local)
@@ -544,5 +552,37 @@ func TestTransferRoleReferences(t *testing.T) {
 	dst.call("GET", "/api/web/admin/acl/roles/sales", nil, 200, &created)
 	if got := dst.get(key, id); got.Values["managerId"] != created.RoleID || created.RoleID == role.ID {
 		t.Fatal(got)
+	}
+}
+
+func TestTransferFactoryCatalogOverride(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	id := metadata.FieldCatalogID("Task", "priority")
+	source.web.call("PUT", "/api/web/admin/metadata/catalogs", obj{"revision": source.store.Snapshot().Digest(), "id": id, "key": "taskPriority", "name": "Task · priority", "options": []string{"normal", "later"}}, 200, nil)
+	var pack transfer.Package
+	source.web.call("POST", systemRoute+"export", obj{"mode": "selective", "objects": []string{"Task"}}, 200, &pack)
+	if pack.Catalogs[id] == nil {
+		t.Fatal("missing factory catalog override")
+	}
+	body := obj{"choices": obj{}, "package": pack}
+	var review transfer.NativeReview
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Catalogs) != 1 {
+		t.Fatal("catalog not offered", review)
+	}
+	body["digest"] = review.Digest
+	target.web.call("POST", systemRoute+"apply", body, 200, nil)
+	if !target.store.Snapshot().Definitions().OptionCatalogs[id].HasActiveOption("later") {
+		t.Fatal("priority not restored")
+	}
+}
+
+func TestTransferOnlyEmptyMessages(t *testing.T) {
+	srv := newRecordTestServer(t)
+	var failure struct{ Issues []records.FieldError }
+	srv.web.call("POST", systemRoute+"export", map[string]any{"mode": "selective", "includeMessages": true}, 400, &failure)
+	if len(failure.Issues) != 1 || failure.Issues[0].Code != "empty_messages" {
+		t.Fatal("missing explanation", failure)
 	}
 }
