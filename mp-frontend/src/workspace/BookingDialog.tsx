@@ -307,7 +307,9 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         value={value[key]} onValueChange={text => change({ ...value, [key]: text })} />}
     </CrmField>)
   const title = t(existing ? 'changeBooking' : 'booking')
-  return <Modal open title={title} onClose={() => { if (!write.isPending) close() }}>
+  // A preselected task adds keyboard help to the first input. Leave it
+  // closed until Tab enters the field so Escape can dismiss the dialog.
+  return <Modal open title={title} initialFocus={props.task ? 'dialog' : 'first'} onClose={() => { if (!write.isPending) close() }}>
     <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-4" inert={write.isPending}>
       <h2 className="font-semibold">{title} · {timeZone}</h2>
       {chooseTask && (source || Object.keys(sources).length > 0) && <CrmField label={t('source')} fieldType="enum" dark={dark} widthUnits="full">
