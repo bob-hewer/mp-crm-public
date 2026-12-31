@@ -400,7 +400,7 @@ function Page(props: Props) {
   </>
 }
 
-type MenuTarget = { id: string; ids: string[] }
+type MenuTarget = { id: string; version: number }
 
 // Keep closed menus stable across route changes, including docking a card.
 const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page, inspect }: {
@@ -411,7 +411,7 @@ const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page
   return <ActionMenu label={name} items={commands ?? []} appearance={action} pendingLabel={commands ? undefined : t('loading')}
     placement={{ side: 'right', align: 'start' }}
     trigger={<MoreButton aria-label={name} disabled={disabled} />}
-    onOpenChange={open => inspect(current => open ? { id, ids: page.map(item => item.id) } :
+    onOpenChange={open => inspect(current => open ? { id, version: page.find(item => item.id === id)!.version } :
       current?.id === id ? undefined : current)} />
 })
 
@@ -419,9 +419,8 @@ function useRowActions(props: Props) {
   const { i18n, t, problem } = useLabels(props.dark)
   const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
-  // Capture a single authorized window at menu open. Scrolling and mounting
-  // virtual rows do not subscribe to per-row permission queries.
-  const rights = useCapabilities(props, menu?.ids ?? [])
+  // Subscribe only for the open menu, sharing the displayed row version.
+  const rights = useCapabilities(props, menu ? [menu.id] : [], false, menu?.version)
   const label = t('recordActions')
   const rowActions: RowActions<RecordRow> | undefined = props.directory || props.canDelete || props.rowCommands ? {
     label,

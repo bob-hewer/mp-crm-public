@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cardRoutes, linkedCard } from './card-navigation'
+import { cardRoutes, linkedCard, recoveryRoute } from './card-navigation'
 
 const key = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const service = (object: string) => object === 'Task'
@@ -21,4 +21,13 @@ it('keeps a search source mounted and gives direct service records a task screen
   expect(cardRoutes(person, search, service, true)).toMatchObject({ page: { object: 'Order' }, cards: [person] })
   expect(cardRoutes(task, null, service, true)).toMatchObject({ page: { object: 'tasks', section: 'all' }, cards: [task] })
   expect(cardRoutes(person, null, service, true)).toEqual({ page: person, cards: [] })
+})
+
+it('replaces a retired card with the closest available ancestor or collection', () => {
+  const state = linkedCard('relation', { pathname: '/crm/Task/record/' + key,
+    state: linkedCard('taskList', { pathname: '/crm/tasks/all', state: null }) })
+  expect(recoveryRoute(person, state, () => true, service).path).toBe('/crm/Task/record/' + key)
+  expect(recoveryRoute(person, state, object => object === 'tasks', service).path).toBe('/crm/tasks/all')
+  expect(recoveryRoute(person, state, object => object === 'Person', service).path).toBe('/crm/Person')
+  expect(recoveryRoute(person, state, () => false, service, 'dashboard').path).toBe('/crm/dashboard')
 })

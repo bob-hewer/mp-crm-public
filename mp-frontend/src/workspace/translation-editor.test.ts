@@ -47,3 +47,12 @@ it('exposes type options on User and applies readable captions without changing 
   expect(translateSchema(data, 'ru').fields.userType.settings?.options)
     .toMatchObject([{ key: 'user', label: 'Пользователь' }, { key: 'api', label: 'API' }, { key: 'system', label: 'Система' }])
 })
+
+it('marks direct and transitive private links on the edited sign-in tiles', () => {
+  const source = inventory(manager.parse({
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [], objects: [],
+  }), 'en')
+  const edits = { 'auth.signIn': '{@app.name}', 'app.name': '{@workflows.actions}' }
+  expect(publication(source, edits).issues).toEqual({ 'auth.signIn': 'reference', 'app.name': 'reference' })
+  expect(publication(source, { 'auth.signIn': '{@app.name}' }).issues).toEqual({})
+})

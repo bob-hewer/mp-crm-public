@@ -1,3 +1,4 @@
+import { createContext } from 'react'
 import { matchPath, useLocation } from 'react-router'
 import { z } from 'zod'
 import { cardColumns, cardDefaults, type CardSettings } from './schema'
@@ -56,4 +57,26 @@ export function cardRoutes(route: Partial<WorkspaceAddress>, state: unknown, ser
   }
   if (previous.length) return { page: base, cards: [...previous.slice(1), current] }
   return { page, cards: [] }
+}
+
+
+// The workspace owns the current route even if a confirmation unmounts
+// before its HTTP response, or the live subscription wins the race.
+export const RetireCard = createContext<(object: string, id: string, removed?: boolean) => void>(() => {})
+
+export function recoveryRoute(route: Partial<WorkspaceAddress>, state: unknown,
+  available: (object: string) => boolean, service: (object: string) => boolean, home?: string) {
+  const history = z.object({ cardTrail: trail }).safeParse(state).data?.cardTrail ?? []
+  const parents = history.filter(item => available(item.object) &&
+    !(item.object === route.object && item.key === route.key) &&
+    (item.section !== 'record' && item.section !== 'draft' || z.guid().safeParse(item.key).success))
+  const parent = parents.pop()
+  if (parent) {
+    const path = [parent.object, parent.section, parent.key].filter(Boolean).map(segment => encodeURIComponent(segment!))
+    return { path: '/crm/' + path.join('/'), destination: parent.object, state: {
+      ...parent, cardTrail: parents.length ? parents : undefined,
+    } }
+  }
+  const destination = route.object && available(route.object) ? service(route.object) ? 'tasks' : route.object : home
+  return { destination, path: destination === 'tasks' ? '/crm/tasks/all' : destination ? '/crm/' + destination : '/crm' }
 }

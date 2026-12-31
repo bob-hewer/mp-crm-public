@@ -422,7 +422,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 		{rule.Visible, true, &state.Visible},
 		{rule.ToggleCreate, string(f.Settings["allowCreateRelation"]) != "false", &state.AllowCreateRelation},
 		{rule.Required, string(f.Settings["required"]) == "true", &state.Required},
-		{rule.Editable, string(f.Settings["editability"]) != `"read_only"`, &state.Editable},
+		{rule.Editable, true, &state.Editable},
 	} {
 		if v.predicate == nil {
 			continue
@@ -436,6 +436,15 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 			return state, err
 		}
 		result := v.base != flip
+		// Conditions can restrict manual input but never grant write access.
+		if v.out == &state.Editable && result {
+			create := false
+			if in.draft != nil {
+				node, ok := in.draft.Lookup(ref)
+				create = ok && node.IsDraft()
+			}
+			result = records.WritableField(in.t.cat, in.t.actor, ref.Object, rule.Field, create)
+		}
 		*v.out = &result
 	}
 	if len(rule.Options) > 0 {
