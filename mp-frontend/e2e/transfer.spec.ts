@@ -98,3 +98,77 @@ test('limits a role to selected actions and fields, even for an incoming object'
     [source]: { action: 'create', name: 'Sales', key: 'seller', permissions: [read], fields: { [read]: ['name'] } },
   })
 })
+
+const root = '/objects/Order'
+const title = root + '/settings/title'
+const cost = root + '/fields/amount'
+const differences = [
+  { kind: 'object', path: root, label: 'Order', children: [
+    { kind: 'setting', path: title, label: 'Title' },
+    { kind: 'field', path: cost, label: 'Amount' },
+  ] },
+  { kind: 'role', path: '/roles/' + source, label: 'Sales' },
+]
+
+test('shows the effective choice at each level and submits only explicit decisions', async ({ page }) => {
+  const pack = { format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] }
+  await page.route('**/api/web/admin/configuration/preview', route => route.fulfill({ json: { ...summary, differences } }))
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles({ name: 'order.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(pack)) })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Preview').click()
+  await button('Review differences').click()
+  const dialog = page.getByRole('dialog')
+  const pick = (name: string, choice: string) => dialog.getByRole('group', { name, exact: true })
+    .getByRole('button', { name: choice, exact: true })
+  await expect(pick('Object · Order', 'Replace')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Role · Sales', 'Replace')).toHaveAttribute('aria-pressed', 'true')
+  await dialog.getByRole('button', { name: /Expand.*Order/ }).click()
+  await pick('Object · Order', 'Keep').click()
+  await expect(pick('Setting · Title', 'Keep')).toHaveAttribute('aria-pressed', 'true')
+  await pick('Field · Amount', 'Replace').click()
+  await pick('Object · Order', 'Replace').click()
+  await expect(pick('Setting · Title', 'Replace')).toHaveAttribute('aria-pressed', 'true')
+  await pick('Object · Order', 'Keep').click()
+  await expect(pick('Field · Amount', 'Replace')).toHaveAttribute('aria-pressed', 'true')
+  await expect(pick('Setting · Title', 'Keep')).toHaveAttribute('aria-pressed', 'true')
+  const preview = page.waitForRequest('**/api/web/admin/configuration/preview')
+  await dialog.getByRole('button', { name: 'Apply choices' }).click()
+  expect((await preview).postDataJSON().choices).toEqual({ [root]: 'keep', [cost]: 'replace' })
+  await button('Review differences').click()
+  await pick('Object · Order', 'Replace').click()
+  await button('Cancel').click()
+  await page.route('**/api/web/admin/configuration/apply', route => route.fulfill({ json: summary }))
+  const apply = page.waitForRequest('**/api/web/admin/configuration/apply')
+  await button('Apply configuration').click()
+  expect((await apply).postDataJSON()).toEqual({ ...(await preview).postDataJSON(), digest })
+})
+
+test('transfers interface translations independently of definitions', async ({ page }) => {
+  const pack = { format: 'mpcrm.configuration', version: 1, objects: {}, records: [],
+    messages: { en: { 'crm.close': 'Done' } } }
+  await page.route('**/api/web/admin/configuration/export', route => {
+    expect(route.request().postDataJSON()).toEqual({ mode: 'selective', includeMessages: true, objects: [], records: {} })
+    return route.fulfill({ json: pack })
+  })
+  await page.route('**/api/web/admin/configuration/preview', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ package: pack, includeMessages: true, choices: {} })
+    return route.fulfill({ json: { ...summary, objects: [], settings: ['/messages/en/crm.close'] } })
+  })
+  const toggle = page.getByRole('switch', { name: 'Interface translations' })
+  await page.goto('/crm/settings/export')
+  await toggle.click()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download JSON' }).click()
+  const file = await download
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles(await file.path())
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  const preview = page.getByRole('button', { name: 'Preview', exact: true })
+  await expect(preview).toBeDisabled()
+  await toggle.click()
+  await preview.click()
+  await expect(page.getByRole('button', { name: 'Apply configuration' })).toBeEnabled()
+})

@@ -11,15 +11,16 @@ import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Backup } from './Backup'
-import { useBuilderLabels } from './BuilderFields'
+import { Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderMatches, type Resolutions } from './BuilderMatches'
+import { TransferDifferences } from './TransferDifferences'
 import { validRoleKey } from './RoleCopyDialog'
 import { ExportRoles, ImportRoles, Selection, missingScope, selectedRoles, type RoleSelection } from './TransferRoles'
 import { RecordPicker } from './RecordPicker'
 import { caption, setting } from './builder-model'
 import { useBuilderCatalog } from './builder-publication'
 import {
-  envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Package, type Review, type RolePlan,
+  envelope, InvalidPackage, packageLimit, parsePackage, review, selectionLimit, TransferLimit, type Package, type Review, type RolePlan, type Choices,
 } from './builder-transfer'
 import { quiet } from './runtime'
 
@@ -105,9 +106,10 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
   const [sources, chooseSources] = useState<Record<string, RelationRecord[]>>({})
   const [{ files, generation }, choose] = useState({ files: [] as File[], generation: 0 })
   const [records, chooseRecords] = useState<string[]>([])
+  const [includeMessages, withMessages] = useState(false)
   const [roleSelection, selectRoles] = useState<RoleSelection>()
   const [roles, planRoles] = useState<RolePlan>({})
-  const [keep, preserve] = useState<string[]>([])
+  const [choices, setChoices] = useState<Choices>({})
   const [resolutions, resolve] = useState<Resolutions>(noChoices)
   const [report, setReport] = useState<Review>()
   const [receipt, setReceipt] = useState<Review>()
@@ -119,6 +121,7 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
     onSuccess: ({ pack }) => {
       if (pack) {
         select(pack.objects)
+        withMessages(pack.hasMessages)
         chooseRecords(pack.records)
         planRoles(Object.fromEntries(Object.keys(pack.roles).map(id => [id, { action: 'skip' }])))
       }
@@ -141,7 +144,8 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
     mutationFn: async () => {
       const byObject = Object.fromEntries(Object.entries(sources).filter(([, rows]) => rows.length)
         .map(([object, rows]) => [object, rows.map(row => row.id)]))
-      const result = await requestRaw(path + 'export', { ...send, body: { mode: 'selective', objects, records: byObject, ...roleSelection } })
+      const result = await requestRaw(path + 'export', { ...send, body: { mode: 'selective', objects, records: byObject, ...roleSelection,
+        ...includeMessages && { includeMessages } } })
       const blob = await result.blob()
       downloadFile(new File([blob], 'mpcrm.configuration.json', { type: 'application/json' }))
     },
@@ -153,10 +157,11 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
   }
   const check = useMutation({
     ...quiet,
-    mutationFn: async () => {
+    mutationFn: async (choices: Choices) => {
       if (!pack) throw new InvalidPackage()
       const replacements = Object.fromEntries(Object.entries(resolutions.replacements).map(([key, row]) => [key, row.id]))
-      const selection = { objects, records, keepExisting: keep, decisions: resolutions.decisions, replacements,
+      const selection = { objects, records, choices, decisions: resolutions.decisions, replacements,
+        ...pack.hasMessages && { includeMessages },
         ...Object.keys(roles).length && { roles: selectedRoles(roles, objects) } }
       const rawJSON = envelope(pack.source, selection)
       const result = review.parse(await request(path + 'preview', { ...send, rawJSON }))
@@ -188,14 +193,14 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
     ask(false)
     resolve(next ?? noChoices)
     setReceipt(undefined)
-    if (!next) setReport(undefined)
+    if (!next) { setReport(undefined); setChoices({}) }
   }
   function changeFiles(next: File[]) {
     invalidate()
     choose(previous => ({ files: next, generation: previous.generation + 1 }))
     select([])
-    preserve([])
     planRoles({})
+    withMessages(false)
     chooseRecords([])
     chooseSources({})
     load.reset()
@@ -208,13 +213,14 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
     plan.action === 'merge' && !plan.target || plan.action === 'create' && (!plan.name.trim() || !validRoleKey(plan.key))) :
     !!roleSelection && !roleSelection.roles.length
   const hasResources = importing ? Object.values(roles).some(plan => plan.action !== 'skip') : roleSelection?.includeResources
-  const blocked = !data || busy || overLimit || missingRole || scopeError || !objects.length && !count && !hasResources
+  const empty = !objects.length && !count && !hasResources && !includeMessages
+  const blocked = !data || busy || overLimit || missingRole || scopeError || empty
   const actions = !archive && (!importing ?
     <ButtonControl label={b('download')} appearance={primary} onClick={() => download.mutate()} disabled={blocked} /> :
     ready ? <ButtonControl label={b('applyConfig')} appearance={primary} disabled={busy}
       onClick={() => records.length ? ask(true) : apply.mutate()} /> :
       data && pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
-        onClick={() => { apply.reset(); check.mutate() }} />)
+        onClick={() => { apply.reset(); check.mutate(choices) }} />)
   const picker = (disabled: boolean) => <CrmField dark={dark} disabled={disabled} standalone widthUnits="full"
     fieldType="files" label={b('packageFile')}>
     {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
@@ -232,7 +238,9 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
       {archive && <Backup key={generation} dark={dark} csrfToken={csrfToken} onRestored={onRestored}
         file={archive} picker={picker} onReset={() => changeFiles([])} />}
       {(!importing || pack) && <Selection {...field} label={b('transferObjects')} items={pack?.objects ?? definitions}
-        labels={labels} value={objects} change={values => { invalidate(); select(values); preserve(keep.filter(key => values.includes(key))) }} />}
+        labels={labels} value={objects} change={values => { invalidate(); select(values) }} />}
+      {(!importing || pack?.hasMessages) && <Toggle {...field} label={b('interfaceTranslations')} checked={includeMessages}
+        change={next => { invalidate(); withMessages(next) }} />}
       {!importing && <>
         <ExportRoles {...field} csrfToken={csrfToken} value={roleSelection} change={next => { invalidate(); selectRoles(next) }} />
         <Selection {...field} label={b('recordSources')} items={active} labels={labels} value={Object.keys(sources)}
@@ -244,8 +252,6 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
       {pack && <>
         {!!Object.keys(pack.roles).length && <ImportRoles {...field} objects={objects} csrfToken={csrfToken} roles={pack.roles}
           value={roles} change={next => { invalidate(); planRoles(next) }} />}
-        <Selection {...field} label={b('keep')} items={objects.filter(key => labels[key])}
-          labels={labels} value={keep} change={values => { invalidate(); preserve(values) }} />
         <Selection {...field} label={b('transferRecords')} items={pack.records} labels={pack.labels}
           value={records} change={values => { invalidate(); chooseRecords(values) }} />
         {pack.records.length > 1 && <div>
@@ -254,6 +260,7 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
         </div>}
       </>}
       {count > 0 && <p className="text-sm text-muted">{b('selectedRecords')} · {count} / {selectionLimit}</p>}
+      {(!importing || pack) && empty && <p className="text-sm text-muted">{b('emptySelection')}</p>}
       {scopeError && <p className="text-sm text-muted">{b('permissionHint')}</p>}
       {missingRole && <p className="text-sm text-muted">{b('selectRoleHint')}</p>}
       {overLimit && <Alert dark={dark} tone="error" title={b('selectionLimit')} />}
@@ -265,7 +272,11 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
       {receipt && <Alert inline dark={dark} tone="success" title={i18n._('backup.accepted')}
         description={b('modified') + ' · ' + receipt.objects.length + '. ' + i18n._('backup.imported') + ' · ' + receipt.records} />}
       {error && <TransferError dark={dark} error={error} />}
-      {actions && <footer className="flex flex-wrap justify-end gap-2">{actions}</footer>}
+      <footer className="flex flex-wrap justify-end gap-2 empty:hidden">
+        {pack && !!report?.differences?.length && <TransferDifferences {...field} nodes={report.differences} choices={choices}
+          change={next => { apply.reset(); setChoices(next); check.mutate(next) }} />}
+        {actions}
+      </footer>
       {confirm && ready && result && <SettingsDialog dark={dark} title={b('confirmImportTitle')} explicit
         cancelLabel={t('cancel')} onClose={() => ask(false)}
         actions={<ButtonControl label={b('confirmImport')} appearance={primary} onClick={() => { ask(false); apply.mutate() }} />}>

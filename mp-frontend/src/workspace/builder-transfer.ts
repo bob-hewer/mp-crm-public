@@ -14,6 +14,7 @@ const properties = z.record(z.string(), z.unknown())
 // reasons as apply. Catalog labels are optional for building selectors.
 const bundle = exported.loose().extend({
   catalogs: z.unknown().optional(),
+  messages: z.record(z.string(), z.record(z.string(), z.string())).optional(),
   roles: z.record(z.guid(), z.object({
     name: z.string(), key: z.string(), permissions: z.record(z.string(), z.unknown()),
   })).default({}),
@@ -26,8 +27,9 @@ const bundle = exported.loose().extend({
 export function parsePackage(source: string) {
   const data = bundle.parse(JSON.parse(source))
   const objects = Object.keys(data.objects)
+  const hasMessages = !!data.messages && !!Object.keys(data.messages).length
   const records = data.records.map(row => row.id)
-  if (objects.length > selectionLimit || !objects.length && !records.length && !Object.keys(data.roles).length ||
+  if (objects.length > selectionLimit || !objects.length && !records.length && !Object.keys(data.roles).length && !hasMessages ||
     new Set(records).size !== records.length) throw new InvalidPackage()
 
   const titles = new Map(objects.map(key => {
@@ -41,14 +43,23 @@ export function parsePackage(source: string) {
   const owners = Object.fromEntries(data.records.map(row => [row.id, row.object]))
   const lists = exported.shape.catalogs.safeParse(data.catalogs)
   const catalogs = Object.fromEntries(catalogLabels(lists.data ?? {}))
-  return { source: source.trim(), objects, records, labels, owners, catalogs, roles: data.roles }
+  return { source: source.trim(), objects, records, labels, owners, catalogs, roles: data.roles, hasMessages }
 }
 
 export type Package = ReturnType<typeof parsePackage>
 const match = z.object({
   id, version: z.int().nonnegative(), fields: z.string().array(), unique: z.boolean(), groupId: z.int().optional(),
 })
+const difference = z.object({
+  path: z.string().startsWith('/'), label: z.string(),
+  kind: z.enum(['object', 'role', 'setting', 'field', 'record', 'catalog']),
+  get children(): z.ZodOptional<z.ZodArray<typeof difference>> { return z.array(difference).optional() },
+})
+export type Difference = z.infer<typeof difference>
+export type Choices = Record<string, 'keep' | 'replace'>
+
 export const review = z.object({
+  differences: difference.array().optional(),
   revision: z.string().regex(/^[0-9a-f]{64}$/), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative().max(selectionLimit),
   settings: z.string().array().optional(),
@@ -64,8 +75,9 @@ export type RoleScope = { permissions?: string[]; fields?: Record<string, string
 export type RolePlan = Record<string, ({ action: 'create'; name: string; key: string } |
   { action: 'merge'; target: string }) & RoleScope | { action: 'skip' }>
 export type Selection = {
+  includeMessages?: boolean
   roles?: RolePlan
-  objects: string[]; records: string[]; keepExisting: string[]; decisions: Decisions; replacements: Record<string, string>
+  objects: string[]; records: string[]; choices: Choices; decisions: Decisions; replacements: Record<string, string>
 }
 
 // A version-zero match points at a package row. Reusing that row is valid

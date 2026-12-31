@@ -1659,7 +1659,7 @@ it('reviews package peers, preserves integer tokens and rechecks the decisions b
   expect(apply[1].body).toContain(source)
   expect(JSON.parse(String(apply[1].body))).toEqual({ ...JSON.parse(String(calls.mock.calls[2][1].body)), digest: candidate })
   expect(JSON.parse(String(apply[1].body))).toMatchObject({
-    objects: [], records: [first, second], keepExisting: [], decisions: { [second]: first }, replacements: {},
+    objects: [], records: [first, second], choices: {}, decisions: { [second]: first }, replacements: {},
   })
 })
 

@@ -3473,9 +3473,11 @@ for (const locale of ['ru', 'en']) {
         issues: [{ code: catalog.extra ? 'unknown_property' : 'invalid_catalog_key',
           path: '/catalogs/' + id + (catalog.extra ? '/extra' : '/key'), severity: 'error' }] } })
       expect(body.package).toEqual(pack)
-      kept.push(body.keepExisting)
-      return route.fulfill({ json: { revision, digest: candidate, objects: body.keepExisting.length ? [] : ['Order'],
-        creationChanges: body.keepExisting.length ? undefined : [{ object: 'Order', field: 'position', targets: ['Position'] }], records: 0, conflicts: [],
+      const keep = keys.filter(key => body.choices['/objects/' + key] === 'keep')
+      kept.push(keep)
+      return route.fulfill({ json: { revision, digest: candidate, objects: keep.length ? [] : ['Order'],
+        differences: keys.map(label => ({ kind: 'object', label, path: '/objects/' + label })),
+        creationChanges: keep.length ? undefined : [{ object: 'Order', field: 'position', targets: ['Position'] }], records: 0, conflicts: [],
         dependencies: { Deal: ['Order'], Order: ['Deal', 'Position'] }, matches: {}, external: {} } })
     })
     await page.goto('/crm/settings/transfer')
@@ -3489,12 +3491,13 @@ for (const locale of ['ru', 'en']) {
     const warning = page.getByText(ru ? /Исключения по типам сняты/ : /Type exclusions removed/)
     await expect(warning).toContainText('Order.position')
     await expect(warning).toContainText('Position')
+    await page.getByRole('button', { name: ru ? 'Посмотреть различия' : 'Review differences' }).click()
+    const dialog = page.getByRole('dialog')
     for (const key of keys) {
-      await page.getByRole('combobox', { name: ru ? /Сохранить текущие настройки/ : /Keep existing settings/ }).click()
-      await page.getByRole('option', { name: new RegExp(key) }).click()
-      await page.keyboard.press('Escape')
+      const row = dialog.getByRole('group', { name: (ru ? 'Объект · ' : 'Object · ') + key })
+      await row.getByRole('button', { name: ru ? 'Оставить' : 'Keep', exact: true }).click()
     }
-    await preview.click()
+    await dialog.getByRole('button', { name: ru ? 'Применить выбор' : 'Apply choices' }).click()
     await expect(unchanged).toBeVisible()
     await expect(warning).toHaveCount(0)
     expect(kept).toEqual([[], keys])
