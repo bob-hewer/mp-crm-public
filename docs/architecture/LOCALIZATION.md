@@ -98,6 +98,6 @@ wrapped cause. Never expose that diagnostic directly.
   invalid links, cycles, malformed plurals and size limits. Keep unsaved
   text available for correction. Each message allows 32 parameters,
   each path or list 32 elements, nesting 8 levels and an evaluation budget
-  of 256 message, token and atom visits. Strings and results are bounded
+  of 256 message, token and atom visits. Count each separator template once per list. A pair uses only `crm.listPair`. Strings and results are bounded
   to 16,384 UTF-8 bytes. Invalid input, missing keys and overflow return an
   em dash while leaving operation codes and causes intact.

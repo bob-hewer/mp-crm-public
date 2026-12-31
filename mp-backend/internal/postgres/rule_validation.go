@@ -406,6 +406,9 @@ func (in *ruleInputs) allowedOptions(ref records.Ref, rule expressions.FieldRule
 func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (records.RuleState, error) {
 	f, ft, _ := in.t.cat.RecordField(ref.Object, rule.Field)
 	state := records.RuleState{}
+	if rule.InitiallyHidden {
+		state.Visible = new(false)
+	}
 	if in.t.actor.KeyID != "" {
 		rule.ToggleCreate = nil
 	}
@@ -419,7 +422,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 		base      bool
 		out       **bool
 	}{
-		{rule.Visible, true, &state.Visible},
+		{rule.Visible, !rule.InitiallyHidden, &state.Visible},
 		{rule.ToggleCreate, string(f.Settings["allowCreateRelation"]) != "false", &state.AllowCreateRelation},
 		{rule.Required, string(f.Settings["required"]) == "true", &state.Required},
 		{rule.Editable, f.BaseEditable(), &state.Editable},
@@ -485,7 +488,7 @@ func (in *ruleInputs) states(ref records.Ref) (map[string]records.RuleState, err
 }
 
 func hasRuleState(rule expressions.FieldRules) bool {
-	return rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
+	return rule.InitiallyHidden || rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
 }
 
 func (in *ruleInputs) statesFor(ref records.Ref, rules []expressions.FieldRules) (map[string]records.RuleState, error) {

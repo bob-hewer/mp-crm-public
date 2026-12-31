@@ -399,6 +399,8 @@ func TestRelatedCreationBetweenPeers(t *testing.T) {
 func TestDynamicEditabilityInvertsBaseWithinChannel(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "conditional":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "hidden":{"type":"short_text","settings":{"hidden":true,"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
  "manual":{"type":"short_text","settings":{"editability":"editable","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "initial":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
@@ -409,6 +411,12 @@ func TestDynamicEditabilityInvertsBaseWithinChannel(t *testing.T) {
 		check := func(states map[string]records.RuleState, create bool) {
 			t.Helper()
 			enabled := name == "Sample" || name == "Sample again"
+			if visible := states["conditional"].Visible; visible == nil || *visible == enabled {
+				t.Fatalf("%s visibility: %v", name, visible)
+			}
+			if visible := states["hidden"].Visible; visible != nil && *visible {
+				t.Fatal("condition disclosed a globally hidden field")
+			}
 			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": !enabled, "external": false} {
 				if got := states[key].Editable; got == nil || *got != want {
 					t.Fatalf("%s create=%t %s: got %v, want %t", name, create, key, got, want)

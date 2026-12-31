@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -123,7 +124,7 @@ func parseNode(m map[string]any, depth int, nodes *int, taskRelations bool) (*No
 		if err != nil {
 			return nil, err
 		}
-	} else if n.Field, _ = m["field"].(string); !validPath(n.Field) {
+	} else if n.Field, _ = m["field"].(string); !validPath(n.Field) && n.Field != metadata.PersistedOperand {
 		return nil, records.ErrInvalid
 	}
 	if n.Op == "isNull" {

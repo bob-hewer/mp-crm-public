@@ -57,7 +57,7 @@ func (t *recordTx) describeLocalRules(view records.RecordSchema) error {
 				key, base string
 				test      *expressions.Predicate
 			}{
-				{"visible", "", rule.Visible},
+				{"visible", "visible", rule.Visible},
 				{"required", "required", rule.Required},
 				{"editable", "editability", rule.Editable},
 			} {

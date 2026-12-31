@@ -112,7 +112,7 @@ func BindColumnPredicate(c *metadata.Catalog, object string, raw json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil || len(list) > 100 {
 		return nil, records.ErrInvalid
 	}
-	return bindPredicate(c, object, "", list, object == "Task")
+	return bindPredicate(c, object, "", list, object == "Task", false)
 }
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {

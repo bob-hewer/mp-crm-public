@@ -27,13 +27,17 @@ const optionRules = z.object({
   input: z.enum(['current', 'persisted']).optional(), conditions, optionKeys: z.string().array(),
 }).array()
 
-export function Predicate({ object, owner, dark, csrfToken, label, value, change }: Context & {
-  owner?: string
+export function Predicate({ object, owner, dark, csrfToken, label, value, change, editability }: Context & {
+  owner?: string; editability?: boolean
   label: string; value?: Settings[string]; change: (next?: Settings[]) => void
 }) {
   const subject = useSubject()
-  const { action, t, problem, i18n } = useBuilderLabels(dark)
+  const { b, action, t, problem, i18n } = useBuilderLabels(dark)
   const result = useQuery(schemaQuery(subject, object, i18n.locale))
+  const schema = editability && result.data ? { ...result.data, fields: { ...result.data.fields,
+    $persisted: { type: 'boolean', settings: { label: b('persisted') }, multiple: false, create: false, update: false,
+      attributes: [{ key: '$persisted', role: 'value', kind: 'boolean', sortable: false, operators: ['eq', 'ne'] }] },
+  } } : result.data
   const source = useQuery({ ...schemaQuery(subject, owner ?? '', i18n.locale), enabled: !!owner })
   const failed = result.isError ? result : source.isError ? source : undefined
   const nodes = conditions.optional().parse(value) ?? []
@@ -47,7 +51,7 @@ export function Predicate({ object, owner, dark, csrfToken, label, value, change
     else change([...terms, { op: 'matchesAllLinks', field, value: { source } }])
   }
   return <>
-    <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : result.data}
+    <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : schema}
       sourceSchema={source.data} label={label} value={terms}
       change={next => change(link ? [...next ?? [], link] : next)} />
     {owner && <div className="grid gap-2">
@@ -123,6 +127,7 @@ export function BuilderRules(props: Props) {
   const editing = base('editability')
   const automatic = objectValue(base('formula')).enabled === true
   const outcome = (key: string) => {
+    if (key === 'visible' && base('visible') === false) return 'shown'
     if (key === 'required' && base('required')) return 'optional'
     if (key === 'editable' && editing === 'read_only') return 'writable'
     return key
@@ -142,7 +147,7 @@ export function BuilderRules(props: Props) {
     {expanded && <>
       {['visible', 'required', 'editable'].filter(key => Object.hasOwn(members, key) && !(key === 'editable' && automatic)).map(key =>
         <div key={key} className="grid gap-1">
-          <Predicate {...context} label={b('rules.' + outcome(key))}
+          <Predicate {...context} editability={key === 'editable'} label={b('rules.' + outcome(key))}
             value={rules[key]} change={value => rule(key, value)} />
           {key === 'visible' && base('hidden') === true && <p>{b('rules.hiddenHint')}</p>}
           {key === 'editable' && editing === 'api_only' && <p>{b('rules.lockedHint')}</p>}

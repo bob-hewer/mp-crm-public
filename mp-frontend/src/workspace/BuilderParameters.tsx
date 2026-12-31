@@ -93,7 +93,7 @@ function DefaultValue({ dark, csrfToken, object, settings, update, type, optionV
     }} />
 }
 
-const commonFlags = ['protected', 'hidden', 'showInFeed']
+const commonFlags = ['protected', 'hidden', 'visible', 'showInFeed']
 
 // Keep authored presentation settings when switching field types. A default,
 // formula, constraint or option binding may have a different value contract.
@@ -154,7 +154,10 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
           value={help} change={v => write('description', v)} />}
       </>}
       {pair(!stage && !automatic && (creating ? draftRequired : flag('required')), flag('protected'))}
-      {pair(flag('hidden'), flag('showInFeed'))}
+      {pair(flag('hidden'), can('visible') && <Toggle dark={dark} label={b('visible')}
+        disabled={(settings.hidden ?? setting(field, 'hidden')?.value) === true}
+        checked={(settings.visible ?? setting(field, 'visible')?.value) !== false} change={value => write('visible', value)} />)}
+      {pair(flag('showInFeed'), null)}
       {editing && pair(restriction('read_only'), restriction('api_only'))}
       {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
       {formula && <BuilderCalculation key={type} {...props} />}

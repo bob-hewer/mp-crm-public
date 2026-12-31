@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 5,
+  "RevisionVersion": 6,
   "attributes": [
     {
       "role": "value",
@@ -34,8 +34,7 @@
       "choices": [
         "editable",
         "read_only",
-        "api_only",
-        "read_only_after_create"
+        "api_only"
       ]
     },
     "precision": {
@@ -104,6 +103,9 @@
     },
     "currency": {
       "kind": "text"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

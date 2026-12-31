@@ -45,6 +45,7 @@ type OptionRule struct {
 }
 
 type FieldRules struct {
+	InitiallyHidden                                             bool
 	Field                                                       string
 	Visible, Required, Editable, Invalid, OnEnter, ToggleCreate *Predicate
 	RelatedObject, Message                                      string
@@ -80,6 +81,7 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 			}
 			var rule FieldRules
 			rule.Field = field
+			rule.InitiallyHidden = string(f.Settings["visible"]) == "false"
 			for _, setting := range []string{"rules", "optionRules", "filters", "toggleCreateWhen"} {
 				raw := f.Settings[setting]
 				if raw == nil {
@@ -90,7 +92,7 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 					return nil, metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer("fields", field, "settings", setting), issue))
 				}
 			}
-			if rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || rule.Invalid != nil || len(rule.Options) > 0 || len(rule.Filters) > 0 {
+			if rule.InitiallyHidden || rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || rule.Invalid != nil || len(rule.Options) > 0 || len(rule.Filters) > 0 {
 				plan[object] = append(plan[object], rule)
 			}
 		}
@@ -135,7 +137,7 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 		if r.Required, err = BindPredicate(c, object, "", v.Required); err != nil {
 			return err
 		}
-		if r.Editable, err = BindPredicate(c, object, "", v.Editable); err != nil {
+		if r.Editable, err = bindPredicate(c, object, "", v.Editable, false, true); err != nil {
 			return err
 		}
 		if len(v.Validation.InvalidWhen) == 0 {
@@ -228,10 +230,10 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 // BindPredicate compiles a conjunction of record conditions against the published schema.
 // An empty source disallows references to a second record.
 func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage) (*Predicate, error) {
-	return bindPredicate(c, object, source, list, false)
+	return bindPredicate(c, object, source, list, false, false)
 }
 
-func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage, taskRelations bool) (*Predicate, error) {
+func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage, taskRelations, editability bool) (*Predicate, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -243,10 +245,10 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	return bindTree(c, object, source, tree)
+	return bindTree(c, object, source, tree, editability)
 }
 
-func bindTree(c *metadata.Catalog, object, source string, tree *Node) (*Predicate, error) {
+func bindTree(c *metadata.Catalog, object, source string, tree *Node, editability bool) (*Predicate, error) {
 	p := &Predicate{Tree: tree, Inputs: map[string]Path{}}
 	kind := func(key string) (string, error) {
 		obj, path := object, key
@@ -272,7 +274,7 @@ func bindTree(c *metadata.Catalog, object, source string, tree *Node) (*Predicat
 			if _, err := LinkAttribute(c, object, n.Field); err != nil || !slices.Contains(c.RelationTargets(object, n.Field), object) {
 				return records.ErrInvalid
 			}
-			filter, err := bindTree(c, object, "", n.Args[0])
+			filter, err := bindTree(c, object, "", n.Args[0], false)
 			if err != nil {
 				return err
 			}
@@ -293,6 +295,12 @@ func bindTree(c *metadata.Catalog, object, source string, tree *Node) (*Predicat
 				}
 			}
 			return nil
+		}
+		if n.Field == metadata.PersistedOperand {
+			if !editability || n.Op != "eq" && n.Op != "ne" {
+				return records.ErrInvalid
+			}
+			return checkLiteral(n.Op, "boolean", n.Value)
 		}
 		_, _, singleLink := c.DisplayLink(object, n.Field)
 		if n.Op == "has" || n.Op == "isNull" && singleLink {

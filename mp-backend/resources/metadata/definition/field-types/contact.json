@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "attributes": [
     {
       "role": "kind",
@@ -40,8 +40,7 @@
       "choices": [
         "editable",
         "read_only",
-        "api_only",
-        "read_only_after_create"
+        "api_only"
       ]
     },
     "minLength": {
@@ -90,6 +89,9 @@
         "/validation/message",
         "/visible"
       ]
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }
