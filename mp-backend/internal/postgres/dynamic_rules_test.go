@@ -311,3 +311,87 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 		t.Fatalf("missing message: %+v %v", issues, err)
 	}
 }
+
+func TestRelationCreationCondition(t *testing.T) {
+	c := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"items":{"type":"relation_many","settings":{"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"review":{"type":"relation","settings":{"allowCreateRelation":false,"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"bill":{"type":"relation"}},"relations":{"items":{"targets":["Item"],"inverseOf":"order"},"review":{"targets":["Item"]},"bill":{"targets":["Bill"]}}}`)},
+		"definition/objects/Item.json":  {Data: []byte(`{"fields":{"order":{"type":"relation"}},"relations":{"order":{"targets":["Order"]}}}`)},
+		"definition/objects/Bill.json":  {Data: []byte(`{"settings":{"allowCreateRelation":false},"fields":{}}`)},
+	})
+	type v = map[string]any
+	order := fCreate(t, r, p, "Order", v{"name": "order", "closed": false})
+	for _, closed := range []bool{false, true, false} {
+		states, err := r.DraftRuleStates(c, p, records.Node{Object: "Order", ID: records.NewID(), Values: v{"name": "draft", "closed": closed}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]bool{"items": !closed, "review": closed} {
+			if got := states[key].AllowCreateRelation; got == nil || *got != want {
+				t.Fatal(key, states)
+			}
+		}
+	}
+	write := func(field, target string, closed bool, want bool) {
+		t.Helper()
+		id := records.NewID()
+		values := v{"closed": closed}
+		if field == "items" {
+			values[field] = []any{v{"id": id}}
+		} else {
+			values[field+"Id"] = id
+		}
+		row, err := r.Update(c, p, "Order", order.ID, records.Change{Version: order.Version, Values: values, Related: []records.Node{{Object: target, ID: id, Values: v{"name": "new"}}}})
+		if want {
+			if err != nil {
+				t.Fatal(field, err)
+			}
+			order = row
+		} else if !errors.Is(err, records.ErrForbidden) {
+			t.Fatal(field, err)
+		}
+	}
+	write("items", "Item", true, false)
+	write("items", "Item", false, true)
+	write("review", "Item", false, false)
+	write("review", "Item", true, true)
+	write("bill", "Bill", false, false)
+	bill := fCreate(t, r, p, "Bill", v{"name": "independent"})
+	if _, err := r.Update(c, p, "Order", order.ID, records.Change{Version: order.Version, Values: v{"billId": bill.ID}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRelatedCreationBetweenPeers(t *testing.T) {
+	ctx := t.Context()
+	repo, _, actor := recordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{
+			"fields":{"items":{"type":"relation_many"}},
+			"relations":{"items":{"targets":["Item"]}}
+		}`)},
+		"definition/objects/Item.json": {Data: []byte(`{
+			"fields":{"peer":{"type":"relation","settings":{"allowCreateRelation":false}}},
+			"relations":{"peer":{"targets":["Item"]}}
+		}`)},
+	})
+	type values = map[string]any
+	first, second := records.NewID(), records.NewID()
+	cmd := records.Change{
+		Values: values{"name": "order", "items": []any{values{"id": first}}},
+		Related: []records.Node{
+			{Object: "Item", ID: first, Values: values{"name": "first", "peerId": second}},
+			{Object: "Item", ID: second, Values: values{"name": "second"}},
+		},
+	}
+	if _, err := repo.Create(ctx, actor, "Order", cmd); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("creation through a restricted peer field: %v", err)
+	}
+	cmd.Values["items"] = []any{values{"id": first}, values{"id": second}}
+	if _, err := repo.Create(ctx, actor, "Order", cmd); err != nil {
+		t.Fatal(err)
+	}
+	row, err := repo.Get(ctx, actor, "Item", first)
+	if err != nil || row.Values["peerId"] != second {
+		t.Fatalf("independently created items lost their link: %v %v", row.Values, err)
+	}
+}

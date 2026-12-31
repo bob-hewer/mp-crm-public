@@ -116,7 +116,7 @@ func TestPolymorphicInverseUpgrade(t *testing.T) {
 			if enabled && object != "Item" {
 				want = []string{"Item"}
 			}
-			if !field.EditCreation || !slices.Equal(field.CreateTargets, want) || string(field.Settings["allowCreate"]) != fmt.Sprint(len(want) > 0) {
+			if !field.EditCreation || !slices.Equal(field.CreateTargets, want) || string(field.Settings["allowCreateRelation"]) != fmt.Sprint(len(want) > 0) {
 				t.Fatal(object, key, field)
 			}
 			if object != "Item" && field.InverseField != "owner" {
@@ -144,7 +144,7 @@ func TestPolymorphicInverseUpgrade(t *testing.T) {
 			link.CascadeDelete = enabled
 			item.Relations["owner"] = link
 			orderDoc := docs["Order"]
-			orderDoc.Fields["items3"].Settings["allowCreate"] = []byte(fmt.Sprint(enabled))
+			orderDoc.Fields["items3"].Settings["allowCreateRelation"] = []byte(fmt.Sprint(enabled))
 			orderDoc.Fields["items3"].Settings["label"] = []byte(`"Purchased items"`)
 			web.call("POST", manager, body{"revision": store.Snapshot().Digest(), "objects": body{"Item": item, "Order": orderDoc}}, 200, nil)
 		}
@@ -200,10 +200,10 @@ func TestPolymorphicInverseUpgrade(t *testing.T) {
 			t.Fatal("clearing the owner failed")
 		}
 	}
-	// Enabling Order must not lift the existing ban for Project or for Item.
+	// The common setting applies to every parent independently of the reverse fields.
 	item := export()["Item"]
-	item.Fields["owner"].Settings["allowCreate"] = []byte("true")
-	item.Fields["owner"].Settings["disabledCreateTargets"] = []byte(`["Project"]`)
+	item.Fields["owner"].Settings["allowCreateRelation"] = []byte("true")
+
 	web.call("POST", manager, body{"revision": store.Snapshot().Digest(), "objects": body{"Item": item}}, 200, nil)
 	if err = store.Publish(ctx); err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestPolymorphicInverseUpgrade(t *testing.T) {
 	var view records.RecordSchema
 	web.call("GET", web.recordsPath("Item")+"/schema", nil, 200, &view)
 	owner := view.Fields["owner"]
-	if !slices.Equal(owner.CreateTargets, []string{"Order"}) || !slices.Equal(owner.Targets, []string{"Order", "Project"}) {
+	if !slices.Equal(owner.CreateTargets, []string{"Order", "Project"}) || !slices.Equal(owner.Targets, []string{"Order", "Project"}) {
 		t.Fatal("mixed parent creation", owner)
 	}
 	for object, field := range map[string]string{"Order": "items3", "Project": "items"} {
@@ -224,7 +224,7 @@ func TestPolymorphicInverseUpgrade(t *testing.T) {
 	// A new multi-parent relation shares its edge table with the generated
 	// inverse even when a target's factory policy forbids manual fields.
 	web.call("POST", manager, body{"revision": store.Snapshot().Digest(), "objects": body{
-		"Note": body{"fields": body{"parents": body{"type": "parent_many", "settings": body{"allowCreate": false}}},
+		"Note": body{"fields": body{"parents": body{"type": "parent_many", "settings": body{"allowCreateRelation": false}}},
 			"relations": body{"parents": body{"targets": []string{"Order", "Project", "User"}}}},
 	}}, 200, nil)
 	var orderView records.RecordSchema

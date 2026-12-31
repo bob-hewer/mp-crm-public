@@ -62,7 +62,7 @@ func TestFactoryValidatesFieldSettings(t *testing.T) {
 		{"integer", `{"min":-2,"max":3,"precision":0}`, true}, {"integer", `{"min":"3","max":-2}`, false}, {"currency", `{"precision":13}`, false},
 		{"currency", `{"defaultCurrency":"EUR"}`, true}, {"currency", `{"defaultCurrency":"eur"}`, false},
 		{"duration", `{"min":-1}`, false}, {"duration", `{"max":315576000}`, true},
-		{"relation", `{"allowCreate":true,"editability":"api_only"}`, false}, {"relation", `{"allowCreate":true,"editability":"read_only_after_create"}`, true},
+		{"relation", `{"allowCreateRelation":true,"editability":"api_only"}`, false}, {"relation", `{"allowCreateRelation":true,"editability":"read_only_after_create"}`, true},
 	} {
 		t.Run(tc.kind+"/"+tc.raw, func(t *testing.T) {
 			edges := ""
@@ -136,15 +136,15 @@ func TestFactoryDeclaresLegacySettingsByType(t *testing.T) {
 		"multi_enum":    "options optionSource optionRules allowCustomOptions minItems maxItems formula",
 		"image":         "mode",
 		"attachments":   "minItems maxItems",
-		"relation":      "allowCreate filters",
-		"relation_many": "allowCreate filters",
+		"relation":      "allowCreateRelation filters",
+		"relation_many": "allowCreateRelation filters",
 		"uuid":          "version",
 		"auto_number":   "prefix suffix digits start",
 		"expression":    "expressionTemplate",
 		"lookup":        "calculation",
 		"rollup":        "calculation",
-		"parent":        "allowCreate filters",
-		"parent_many":   "allowCreate filters",
+		"parent":        "allowCreateRelation filters",
+		"parent_many":   "allowCreateRelation filters",
 	}
 	for kind, keys := range groups {
 		s := definitions[kind].Settings

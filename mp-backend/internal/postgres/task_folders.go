@@ -28,14 +28,15 @@ func (t *recordTx) taskPlacementVisible(args *[]any) string {
 }
 
 func (t *recordTx) taskFolderPlacements(args *[]any) string {
-	return "SELECT o.id,o." + attr("folderId") + " FROM " + objectTable("TaskList") + " o WHERE " +
+	return " FROM " + objectTable("TaskList") + " o WHERE " +
 		activeKeyPredicate("TaskList", "o") + "o." + attr("folderId") + " IS NOT NULL AND " + t.taskPlacementVisible(args)
 }
 
 func (t *recordTx) taskFolderVisibility(args *[]any) string {
 	// Only a physically empty folder is shared without a visible placement.
 	// Check all links, including those hidden by membership or field grants.
-	return "(o.id IN (SELECT " + attr("folderId") + " FROM (" + t.taskFolderPlacements(args) + ") placements)" +
+	// Legacy catalogs have a folder FK but no inverse list position yet.
+	return "(o.id IN (SELECT o." + attr("folderId") + t.taskFolderPlacements(args) + ")" +
 		" OR NOT EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl." + attr("folderId") + "=o.id))"
 }
 
@@ -48,7 +49,7 @@ func taskFolderInverse(b metadata.RelationBinding) bool {
 func (t *recordTx) projectedRelationStorage(b metadata.RelationBinding, args *[]any) (table, anchor, member string) {
 	table, anchor, member = relationStorage(b)
 	if taskFolderInverse(b) {
-		table = "(" + t.taskFolderPlacements(args) + ")"
+		table = "(SELECT o.id,o." + attr("folderId") + ",o." + positionColumn(b) + t.taskFolderPlacements(args) + ")"
 	}
 	return table, anchor, member
 }

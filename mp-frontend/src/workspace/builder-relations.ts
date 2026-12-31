@@ -1,6 +1,6 @@
 import {
   captionTarget, compileFields, existingFieldKeys, fieldCaption, fieldProblem, multipleRelation, newField,
-  objectValue, relation, reservedFieldKey, setting, taskScopeProblem, typeOf, withFieldTranslation, withSetting, withTaskFieldScope,
+  objectValue, relation, reservedFieldKey, setting, taskScopeProblem, typeOf, withFieldTranslation, withTaskFieldScope,
   type Definition, type DraftField, type FieldSummary, type Manager, type ObjectSummary,
 } from './builder-model'
 
@@ -36,17 +36,6 @@ export function pairedField(object: string, field: FieldSummary, target?: Object
     const peer = related(other)
     return peer?.targets.includes(object) && (link.inverseOf ? other.key === link.inverseOf : peer.inverseOf === field.key)
   })
-}
-
-// A polymorphic parent shares one field between several target types.
-// Expanding a historical blanket denial must keep the other targets denied.
-export function creationFor(field: DraftField, target: string, allowed: boolean) {
-  const disabled = field.settings.disabledCreateTargets
-  const excluded = field.targets.filter(key => key === target ? !allowed :
-    field.settings.allowCreate === false || Array.isArray(disabled) && disabled.includes(key))
-  const partial = excluded.length > 0 && excluded.length < field.targets.length
-  return withSetting({ ...field.settings, allowCreate: excluded.length < field.targets.length },
-    'disabledCreateTargets', partial ? excluded : undefined)
 }
 
 export function kindFor(type: string, other?: string, unique = false): RelationKind {

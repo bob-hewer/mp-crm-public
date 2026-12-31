@@ -123,7 +123,7 @@ func (in *queryInputs) visibleTypes(t *recordTx, refs []records.Ref) ([]records.
 	for _, r := range refs {
 		groups[r.Object] = append(groups[r.Object], r)
 	}
-	var visible []records.Ref
+	allowed := map[records.Ref]bool{}
 	for _, target := range sortedKeys(groups) {
 		if !t.cat.ObjectUse(target).Filterable {
 			continue
@@ -136,7 +136,13 @@ func (in *queryInputs) visibleTypes(t *recordTx, refs []records.Ref) ([]records.
 			return nil, err
 		}
 		for _, id := range ids {
-			visible = append(visible, records.Ref{Object: target, ID: id.(string)})
+			allowed[records.Ref{Object: target, ID: id.(string)}] = true
+		}
+	}
+	var visible []records.Ref
+	for _, ref := range refs {
+		if allowed[ref] {
+			visible = append(visible, ref)
 		}
 	}
 	return visible, nil

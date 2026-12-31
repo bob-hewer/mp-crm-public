@@ -107,6 +107,7 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
               ? edit.text.slice(0, edit.caret - start) + '$0' + edit.text.slice(edit.caret - start)
               : edit.text
             entries.push({ label: item.key, detail: item.kind === 'function' ? item.signature : item.qualifiedLabel ?? item.label,
+              documentation: item.kind === 'function' ? item.description : undefined,
               kind: item.kind === 'function' ? languages.CompletionItemKind.Function : languages.CompletionItemKind.Field,
               filterText: field ? '{' + item.key : item.key, range, insertText,
               ...(item.kind === 'function' && { insertTextRules: languages.CompletionItemInsertTextRule.InsertAsSnippet }) })

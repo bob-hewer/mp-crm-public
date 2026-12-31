@@ -406,6 +406,9 @@ func (in *ruleInputs) allowedOptions(ref records.Ref, rule expressions.FieldRule
 func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (records.RuleState, error) {
 	f, ft, _ := in.t.cat.RecordField(ref.Object, rule.Field)
 	state := records.RuleState{}
+	if in.t.actor.KeyID != "" {
+		rule.ToggleCreate = nil
+	}
 	for _, a := range ft.Attributes {
 		if !in.available(ref, rule.Field, rule.Field+a.Suffix) {
 			return state, records.ErrForbidden
@@ -417,6 +420,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 		out       **bool
 	}{
 		{rule.Visible, true, &state.Visible},
+		{rule.ToggleCreate, string(f.Settings["allowCreateRelation"]) != "false", &state.AllowCreateRelation},
 		{rule.Required, string(f.Settings["required"]) == "true", &state.Required},
 		{rule.Editable, string(f.Settings["editability"]) != `"read_only"`, &state.Editable},
 	} {
@@ -424,6 +428,10 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 			continue
 		}
 		flip, err := in.match(ref, records.Ref{}, v.predicate)
+		if v.out == &state.AllowCreateRelation && (errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, errRuleLinkLimit)) {
+			// An unavailable creation hint must not erase a visibility rule.
+			continue
+		}
 		if err != nil {
 			return state, err
 		}
@@ -468,7 +476,7 @@ func (in *ruleInputs) states(ref records.Ref) (map[string]records.RuleState, err
 }
 
 func hasRuleState(rule expressions.FieldRules) bool {
-	return rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
+	return rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
 }
 
 func (in *ruleInputs) statesFor(ref records.Ref, rules []expressions.FieldRules) (map[string]records.RuleState, error) {
@@ -484,7 +492,9 @@ func (in *ruleInputs) statesFor(ref records.Ref, rules []expressions.FieldRules)
 		if err != nil {
 			return nil, err
 		}
-		out[rule.Field] = state
+		if state != (records.RuleState{}) {
+			out[rule.Field] = state
+		}
 	}
 	return out, nil
 }

@@ -106,7 +106,7 @@ func (m *Model) PrepareTagUpgrade(prior, candidate []byte, next Model) ([]byte, 
 		table, edge := ObjectTable(object), RelationTable(object, "tags")
 		to := AttributeColumn("tags")
 		if m.Stage != nil || m.Tables[table] == nil || m.Tables[table][to] != "" || next.Tables[table][to] != "jsonb" ||
-			next.Tables[edge] != nil || !maps.Equal(m.Tables[edge], map[string]string{"source_id": "uuid", "target_id": "uuid"}) ||
+			next.Tables[edge] != nil || (!maps.Equal(m.Tables[edge], map[string]string{"source_id": "uuid", "target_id": "uuid"}) && !maps.Equal(m.Tables[edge], edgeColumns())) ||
 			!maps.Equal(m.References[edge], map[string]string{"source_id": table, "target_id": ObjectTable(target)}) {
 			return nil, plan, fmt.Errorf("incompatible legacy tag storage for %s", object)
 		}

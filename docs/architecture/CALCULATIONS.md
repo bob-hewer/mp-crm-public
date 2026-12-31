@@ -2,9 +2,15 @@
 
 A calculation belongs to the published definition of a field. Its [compiled program](GO_METADATA.md#field-expression-programs) binds paths and result types once per catalog revision. A record request supplies the current values. Stored calculations also need a write plan so that changes to another row can reach their dependents.
 
+## Relationship depth
+
+[Installation startup](../../mp-backend/internal/app/installation.go) reads [`MP_EXPRESSION_MAX_HOPS`](../../mp-backend/README.md#environment-variables) and the [accepted catalog, saved views, active automation and pending workflow versions](../../mp-backend/internal/postgres/expression_hops.go) in one database snapshot for the saved state. The [path scan](../../mp-backend/internal/core/expressions/hops.go) counts relationship steps, including a terminal relationship identity. A Rollup predicate starts at its member and consumes the remaining budget. The scan excludes unsaved drafts. Before migration, the scanner normalizes [legacy creation settings](GO_METADATA.md#manual-creation) in memory and leaves the stored definition intact. A database read error or an invalid accepted catalog stops startup so that the server cannot silently lower the limit.
+
+The publication service fixes the greater depth on the compiler until the next startup. New imports and edits use that same limit. The browser receives `maxHops` in record schemas and manager metadata. The [calculation editor](../../mp-frontend/src/workspace/builder-calculation.ts) builds the first two levels within this limit. It expands deeper paths when opened or already referenced, so a cycle does not enumerate the graph up to an arbitrarily high configured value. The environment endpoint returns the configured `value` and running `effective` depth separately. Display-only related columns retain [their independent limit](QUERY_API_GO.md#related-display-fields).
+
 ## Formula parsing
 
-The [formula parser](../../mp-backend/internal/core/expressions/formula/formula.go) and [function registry](../../mp-backend/internal/core/expressions/formula/functions.go) define the accepted language. Resolve each path against the published catalog. An author uses technical attribute keys and can traverse a maximum of two relation hops. A collection path requires a compatible reduction to produce a scalar field result.
+The [formula parser](../../mp-backend/internal/core/expressions/formula/formula.go) and [function registry](../../mp-backend/internal/core/expressions/formula/functions.go) define the accepted language. Resolve each path against the published catalog. An author uses technical attribute keys and can traverse relationships within the [installation limit](#relationship-depth). A collection path requires a compatible reduction to produce a scalar field result.
 
 See [grammar and evaluation](QUERY_FILTERS_GO.md#grammar-and-evaluation) for precedence, size limits, exact decimal operations, currency checks and null handling. The limits apply both to the individual formula and to its enclosing expression. Metadata also limits the size of the expanded dependency tree. An invalid definition leaves the current catalog active.
 
@@ -84,13 +90,13 @@ With a reciprocal collection called `purchases`, this field totals the customer'
 }
 ```
 
-Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+Use technical paths within the [installation limit](#relationship-depth) and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
 
 ### Filtering a Rollup
 
 The optional `settings.calculation.filter` is one [condition tree](QUERY_FILTERS_GO.md#shared-evaluation-contract) evaluated for each active member of the to-many relation. For `purchases`, `purchases.amount` and `purchases.product.price` the condition starts at each purchase. The [builder](../../mp-frontend/src/workspace/BuilderCalculation.tsx) uses that object's authorized schema and clears the condition when switching to another member object. Omit the setting to include all members. A primitive array has no member record and cannot carry this setting.
 
-Combine AND and OR groups with typed comparisons against literals or compatible fields, including membership in a member's scalar list or one role of a collection. The overall two-hop limit includes the route to the member. If one hop remains, a condition can follow a fixed single relation or check its active target using `has` with a specific UUID or `isNull`. The smart filter selector omits an entire preset if any condition depends on the viewer, the current time or another unsupported input. Each input must allow both calculation and filtering. Additional plural relations, polymorphic paths, formula operands, request context and source-card values are excluded. Both stored and virtual results must depend only on inputs tracked by the calculation graph.
+Combine AND and OR groups with typed comparisons against literals or compatible fields, including membership in a member's scalar list or one role of a collection. The overall relationship limit includes the route to the member. If one hop remains, a condition can follow a fixed single relation or check its active target using `has` with a specific UUID or `isNull`. The smart filter selector omits an entire preset if any condition depends on the viewer, the current time or another unsupported input. Each input must allow both calculation and filtering. Additional plural relations, polymorphic paths, formula operands, request context and source-card values are excluded. Both stored and virtual results must depend only on inputs tracked by the calculation graph.
 
 The [catalog](../../mp-backend/internal/core/metadata/rollup_filter.go) binds both sides of comparisons into the dependency graph so cycles and excessive expansion fail early. The [rule compiler](../../mp-backend/internal/core/expressions/rules.go) checks the predicate types before publication. Changing the predicate rebuilds affected stored results. [SQL](../../mp-backend/internal/postgres/computation_filter.go) and [draft evaluation](../../mp-backend/internal/postgres/rule_inputs.go) filter before projecting and reducing the selected values. The standalone formula program cannot express this step, so the record schema withholds it for filtered Rollups. Use the server result and the private draft preview.
 
@@ -111,6 +117,26 @@ During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the
 | `copy_on_relation_change` | Stored | X | X | Z | null |
 
 A missing link postpones the first capture. A complete path with a null source value captures null. The private JSONB state holds the ordered IDs of the path, including any intermediate record. Replacing either link changes the identity sequence. Saving an unrelated field or resubmitting the same link preserves the copy. Clearing and later restoring a link triggers a new capture in the relation-change mode. A single atomic save observes only the final graph.
+
+### Indexed projections and clocks
+
+The parser separates a numeric segment from relationship hops. The catalog binds it only to a multi-relation with a scalar suffix. SQL selects the requested ordinal. Source graphs preserve blank slots through single links and reconstruct the input order after authorization and batched reads. Lookup and Rollup retain their respective scalar-link and aggregate restrictions.
+
+An indexed filter first ranks readable records. If the projected attribute is hidden, the comparison remains unknown even under negation or a null test. A missing position is an accessible null. In a logical call, the first decisive readable argument skips later inputs. It cannot override an earlier access denial.
+
+Integer powers use exact decimal multiplication. SQL halves the exponent at each step to avoid rounding by the native power function. The allowed range of 0 to 100 limits the recursion to seven steps.
+
+The catalog propagates clock usage when binding dependencies, including both sides of a Rollup condition. The live query checks these dependencies in its selection, filters, ordering and field rules. NOW and TODAY use one UTC clock per evaluation. Go truncates the clock to microseconds before validation. SQL keeps native date and timestamp types until template rendering. A stored calculation cannot follow a clock-dependent virtual result through a member projection.
+
+### Date differences
+
+DATE_DIFF compares UTC instants. Go compares whole Unix seconds and the remaining fraction independently so long intervals cannot saturate a time.Duration. PostgreSQL rounds the absolute numeric epoch of the interval before conversion to bigint. Arithmetic in a filter promotes an integer function result to numeric in the same way as an integer field. NOW and TODAY take no arguments.
+
+### Ordered collections
+
+The [record graph](../../mp-backend/internal/postgres/relation_order.go) assigns positions under the same transaction and version checks as membership edits. A foreign key has a position for its inverse. An edge has independent source and target positions. A NULL rank keeps pre-upgrade rows before appended rows, ordered by object type and UUID. Projection version 4 adds these nullable columns and rebuilds stored results. Trash retains physical slots. An explicit replacement permutes the active slots after access checks. A stale or unauthorized edit fails atomically. The editor uses a complete replacement only for a changed order with a known baseline and continues to submit membership deltas for ordinary additions and removals.
+
+Record pages, graph previews and SQL projections use those ranks. FIRST, LAST and JOIN consume explicit ordinals. Ordinary JSON arrays retain native ordinality. A table sort is local to its view.
 
 ### Transaction and invalidation
 

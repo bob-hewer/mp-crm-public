@@ -86,6 +86,8 @@
   "contact": "Контакт",
   "enum": "Статус",
   "relation": "Ответственный",
+  "moveMemberUp": "Переместить вверх",
+  "moveMemberDown": "Переместить вниз",
   "recordLabel": "Запись",
   "relations": "Одиночные связи",
   "relationTags": "Одиночные связи · тег",

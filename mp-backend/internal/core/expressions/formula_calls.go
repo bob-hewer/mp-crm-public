@@ -183,11 +183,19 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		if err != nil {
 			return Value{}, err
 		}
-		if startKind == "date" && endKind == "date" {
-			result.Data = end.Unix() - start.Unix()
-		} else {
-			result.Data = int64(end.Sub(start) / time.Second)
+		// Sub saturates at the duration limit. Separate epoch seconds and
+		// fractions to round the absolute interval just once over the full date range.
+		if start.After(end) {
+			start, end = end, start
 		}
+		seconds := end.Unix() - start.Unix()
+		nanos := end.Nanosecond() - start.Nanosecond()
+		if nanos >= 500000000 {
+			seconds++
+		} else if nanos < -500000000 {
+			seconds--
+		}
+		result.Data = seconds
 		return result, nil
 	case "DATE_ADD", "DATE_SUBTRACT":
 		if args[0].Data == nil || args[1].Data == nil {
@@ -314,7 +322,7 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 			result.Data = a.number.Mod(b.number)
 		} else {
 			// Bound exact integer powers to prevent unbounded intermediate values.
-			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(100)) || !b.number.Equal(b.number.Truncate(0)) {
+			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(formula.MaxExponent)) || !b.number.Equal(b.number.Truncate(0)) {
 				return result, nil
 			}
 			power := decimal.NewFromInt(1)

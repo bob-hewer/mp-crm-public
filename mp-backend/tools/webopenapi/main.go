@@ -379,6 +379,7 @@ func browserSchemas() map[string]obj {
 						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_TTL_MINUTES", obj{"pattern": "^[0-9]+$", "description": "1 to 153722867 minutes for new sessions."}),
 						whenSetting("SESSION_IDLE_MINUTES", obj{"pattern": "^[0-9]+$", "description": "0 to 153722867 minutes. Reserved, no idle lock."}),
+						whenSetting("MP_EXPRESSION_MAX_HOPS", obj{"pattern": "^[0-9]+$", "description": "Relationship hops from 0 through 2147483647. Applied after restart."}),
 						whenSetting("MAX_UPLOAD_SIZE_MIB", obj{"pattern": "^[0-9]+$", "description": "1 to 8589934591 whole MiB per new file."}),
 						{"if": obj{"properties": obj{"name": obj{"pattern": "^LOGIN_"}}},
 							"then": obj{"properties": obj{"value": obj{"pattern": "^[0-9]+$", "description": "1 to 2147483647 failed attempts."}}}},
@@ -399,8 +400,9 @@ func browserSchemas() map[string]obj {
 				"apply":      obj{"enum": []string{"restart", "address", "live"}},
 				"editable":   obj{"type": "boolean", "description": "Accepts a replacement or reset in this CRM. Other inputs require the installation operator."},
 				"original":   obj{"description": "Source and value restored by reset. Secret settings report presence only."},
+				"effective":  obj{"type": "integer", "minimum": 0, "description": "Running expression depth including accepted paths."},
 				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
-				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},
+				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB", "hops"}},
 				"default":    str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
 			},
 			"oneOf": []obj{

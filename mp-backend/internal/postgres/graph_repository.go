@@ -131,6 +131,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err != nil {
 		return nil, err
 	}
+	for _, rec := range graph.Records() {
+		g.nodeOrder = append(g.nodeOrder, rec.Ref().ID)
+	}
 	edits := graph.MembershipEdits()
 	if len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid
@@ -186,6 +189,11 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	inputs := t.ruleInputs(nil)
+	if g.relatedCreation {
+		if err := g.checkRelatedCreation(inputs); err != nil {
+			return nil, err
+		}
+	}
 	rulesErr := inputs.validateRules(prior, nil)
 	if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
 		return nil, rulesErr

@@ -1572,9 +1572,8 @@ test('grouped List aligns nested fields, retains selection and respects grants w
   await expect(child).toHaveAttribute('aria-level', '2')
   const x = async (el: Locator) => (await el.boundingBox())!.x
   expect(await x(child.getByRole('checkbox')) - await x(rows.first().getByRole('checkbox'))).toBe(28)
-  for (const text of ['artist', 'genre', 'due', 'Budget', 'Recording']) {
-    expect(await x(child.getByText(text, { exact: true }))).toBe(await x(rows.first().getByText(text, { exact: true })))
-  }
+  expect(await x(child) - await x(rows.first())).toBe(28)
+  await expect(child.getByText('artist')).toHaveCount(0)
   await expect(child).toHaveCSS('border-top-width', '1px')
   await expect(child).toHaveCSS('border-inline-start-width', '0px')
   await expect(child).toHaveCSS('border-bottom-width', '0px')
@@ -1605,11 +1604,11 @@ test('grouped List aligns nested fields, retains selection and respects grants w
   await expect(rows.nth(2).getByRole('checkbox')).toBeChecked()
   await page.setViewportSize({ width: 390, height: 820 })
   await expect(rows.nth(2)).toBeInViewport({ ratio: 1 })
-  expect(await x(rows.nth(2).getByText('artist'))).toBe(await x(rows.first().getByText('artist')))
+  await expect(rows.nth(2).getByText('artist')).toHaveCount(0)
   expect(await group.evaluate(node => node.scrollWidth)).toBe(await group.evaluate(node => node.clientWidth))
 })
 
-test('List keeps earlier fields, adds a detail and two badges, and fits a narrow panel after reload', async ({ page }) => {
+test('List preserves legacy settings without displaying their fields and fits a narrow panel after reload', async ({ page }) => {
   await page.setViewportSize({ width: 1536, height: 900 })
   await savedRowViews(page)
   const pairs = { top: ['due', 'artist'], bottom: ['budget', 'genre'] }
@@ -1641,48 +1640,24 @@ test('List keeps earlier fields, adds a detail and two badges, and fits a narrow
   await page.getByRole('tab', { name: 'List', exact: true }).click()
   const rows = page.locator('li[data-record]')
   const first = rows.first()
-  await expect(first).toContainText('Quartet')
+  await expect(first).toHaveText('Concert')
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Configure' }).click()
   const settings = page.getByRole('dialog', { name: 'Configure' })
-  await settings.getByRole('group', { name: 'Below the title' }).getByRole('button', { name: 'Visible fields' }).click()
-  await page.locator('[data-visible-fields]').getByRole('button', { name: 'kind', exact: true }).click()
-  await page.keyboard.press('Escape')
-  for (const [label, value] of [['Badge after the title', 'Rank'], ['Badge on the right', 'Stage']]) {
-    await settings.getByRole('combobox', { name: label }).click()
-    await expect(page.getByRole('option', { name: /Private|artist|Subject/ })).toHaveCount(0)
-    await page.getByRole('option', { name: value, exact: true }).click()
-  }
+  await expect(settings.getByRole('button', { name: 'Visible fields' })).toHaveCount(0)
   await settings.getByRole('button', { name: 'Apply' }).click()
-  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
-    [listId]: { ...saved, listFields: { ...pairs, detail: 'kind', badge: 'rank', endBadge: 'stage' } },
-  } } })
+  expect(snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: { [listId]: saved } } })
   await page.reload()
-  await expect(first.getByText('Tour')).toBeVisible()
-  await expect(first.getByText('Subject')).toHaveCount(0)
-  await expect(rows.last()).not.toContainText(/Tour|High/)
+  await expect(first).toHaveText('Concert')
+  await expect(rows.last()).not.toContainText(/Tour|High|Long artist/)
   const box = async (text: string) => (await first.getByText(text, { exact: true }).boundingBox())!
   const frame = (await first.boundingBox())!
   expect(frame.height).toBeGreaterThanOrEqual(69)
   expect((await rows.last().boundingBox())!.y - frame.y - frame.height).toBe(6)
   const title = await box('Concert')
   expect(title.x - frame.x).toBe(15)
-  expect((await box('High')).x).toBeGreaterThan(title.x + title.width)
-  expect((await box('High')).x).toBeLessThan((await box('artist')).x)
-  expect((await box('new')).x).toBeGreaterThan((await box('July')).x)
-  for (const [caption, value, lower] of [['kind', 'Tour', ''], ['artist', 'Quartet', 'genre'], ['due', 'July', 'budget']]) {
-    expect((await box(caption)).x).toBeLessThan((await box(value)).x)
-    if (lower) expect((await box(caption)).x).toBe((await box(lower)).x)
-    const font = (text: string) => first.getByText(text, { exact: true }).evaluate(el => parseFloat(getComputedStyle(el).fontSize))
-    expect(await font(caption)).toBeLessThan(await font(value))
-  }
-  await page.setViewportSize({ width: 520, height: 768 })
-  expect((await box('Quartet')).y).toBe((await box('Jazz')).y)
-  expect((await box('July')).y).toBeGreaterThan((await box('Jazz')).y)
   await page.setViewportSize({ width: 390, height: 768 })
   await expectListFit(page.locator('[data-shell=filters]'), first, rows.last())
-  expect((await box('Jazz')).y).toBeGreaterThan((await box('Tour')).y)
-  expect((await box('new')).y).toBeGreaterThan((await box('100')).y)
 })
 
 test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {
@@ -1699,10 +1674,10 @@ test('tab order and list layout survive a reload without persisting search or ro
   await filterView(page, 'Sensitive text')
   await list.hover()
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Single line' }).click()
-  await expect.poll(() => snapshot.personal.revision).toBe(4)
+  await expect(page.getByRole('menuitem', { name: 'Single line' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   expect(snapshot.personal.values).toEqual({ 'recordViews.Order': {
-    order: [listId, 'table', galleryId], tabs: { [listId]: { mode: 'list', layout: 'singleLine' }, [galleryId]: { mode: 'gallery' } },
+    order: [listId, 'table', galleryId], tabs: { [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' } },
   } })
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('Sensitive text')
   await page.reload()
@@ -1710,7 +1685,7 @@ test('tab order and list layout survive a reload without persisting search or ro
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await list.hover()
   await page.getByRole('button', { name: 'View options' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Two lines' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Two lines' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Clear search' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   const rail = page.locator('[data-shell=rail]')
@@ -2423,7 +2398,8 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(list).toHaveText('List')
   await list.hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Single line' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Single line' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   const title = row.getByRole('button', { name: 'First' })
   await title.hover()
   await expect(title).toHaveCSS('color', 'rgb(16, 128, 96)')

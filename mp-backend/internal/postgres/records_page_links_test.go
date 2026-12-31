@@ -60,6 +60,8 @@ func TestPageRelationBatchCost(t *testing.T) {
 	values["ownerId"] = admin.SubjectID
 	values["name"] = "B"
 	values["party0Id"] = open.ID
+	// Opposite orders on the two rows rule out UUID sorting for any pair of IDs.
+	values["people9"] = []any{map[string]any{"id": closed.ID}, map[string]any{"id": open.ID}}
 	b := fCreate(t, repo, admin, "Batch", values)
 	reader, tr := costReader(t, repo.RecordRepository, pool)
 	page := func(selected []string) (map[string]records.Row, int64) {
@@ -102,7 +104,7 @@ func TestPageRelationBatchCost(t *testing.T) {
 			t.Fatal("missing members", items)
 		}
 		first, second := items[0], items[1]
-		if open.ID > closed.ID {
+		if row.ID == b.ID {
 			first, second = second, first
 		}
 		if !reflect.DeepEqual(first, map[string]any{"name": "Open", "canOpen": true, "id": open.ID}) || !reflect.DeepEqual(second, map[string]any{"name": "Closed", "canOpen": false}) {

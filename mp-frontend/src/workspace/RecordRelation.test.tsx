@@ -60,7 +60,7 @@ function mount(name: string, saved?: { name: string; id: string; canOpen: boolea
 
 afterEach(() => vi.unstubAllGlobals())
 
-const artistField = { ...field, targets: ['Artist'], settings: { allowCreate: true } }
+const artistField = { ...field, targets: ['Artist'], settings: { allowCreateRelation: true } }
 const soloArtist = { ...artistField, relation: 'one', type: 'relation', multiple: false,
   attributes: [{ ...field.attributes[0], key: 'artistId' }] }
 
@@ -409,4 +409,14 @@ it('omits unavailable fields from the candidate projection and never uses a hidd
   expect(screen.queryByText(/Vasya/)).toBeNull()
   expect(bodies('PlanningResource/query')[0].fields).toEqual(['name', 'kind'])
   expect(bodies('ResourceSection/query')).toHaveLength(0)
+})
+
+it.each([false, true])('honours evaluated creation on a draft with base %s', async base => {
+  const user = userEvent.setup()
+  artistInput({ field: { ...artistField, conditionalCreation: true, settings: { allowCreateRelation: base } },
+    row: { object: 'Contact', id: task, values: {}, ruleStates: { artists: { allowCreateRelation: !base } } } })
+  await user.click(screen.getByRole('combobox'))
+  expect(await screen.findByRole('option', { name: /Existing/ })).toBeVisible()
+  if (base) expect(screen.queryByRole('option', { name: 'Create' })).toBeNull()
+  else expect(await screen.findByRole('option', { name: 'Create' })).toBeVisible()
 })

@@ -271,3 +271,51 @@ func TestLoadAcceptedIsReadOnly(t *testing.T) {
 		t.Fatal("validation mutated sources or application", string(b), err, applied, prepared)
 	}
 }
+
+func TestCreationUpgradeReportsOnlyAcceptedChangesOnce(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	const file = "definition/objects/Lead.json"
+	old := []byte(`{"FormatVersion":1,"RevisionVersion":4,"settings":{"allowManualCreate":false},"fields":{"contact":{"type":"parent","settings":{"allowCreate":true,"disabledCreateTargets":["Lead"]}}},"relations":{"contact":{"targets":["User","Lead"]}}}`)
+	files := f.service.Snapshot().SourceFiles()
+	files[file] = old
+	if err := os.WriteFile(filepath.Join(f.files.directory, file), old, 0660); err != nil {
+		t.Fatal(err)
+	}
+	reject := true
+	f.db.SourceFiles = func(context.Context) (string, map[string][]byte, error) { return f.accepted, files, nil }
+	f.db.Verify = func(context.Context, *metadata.Catalog) error { return nil }
+	f.db.Apply = func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error {
+		if reject {
+			return metadata.ErrInvalidChange
+		}
+		files, f.accepted = c.SourceFiles(), c.Digest()
+		return nil
+	}
+	start := func() *publication.Service { return publication.New(resources.Factory(), f.files, f.db, nil) }
+	ctx := t.Context()
+	var review []metadata.CreationChange
+	report := func(change metadata.CreationChange) { review = append(review, change) }
+	if err := start().LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("expected pending migration", err)
+	}
+	if _, err := start().PublishWithReview(ctx, report); !errors.Is(err, metadata.ErrInvalidChange) || len(review) != 0 {
+		t.Fatal("rejected migration", err, review)
+	}
+	reject = false
+	if _, err := start().PublishWithReview(ctx, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(review) != 1 || review[0].Object != "Lead" || review[0].Field != "contact" || len(review[0].Targets) != 1 || review[0].Targets[0] != "Lead" {
+		t.Fatal("missing review", review)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, files[file]); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(compact.Bytes(), []byte(`"allowCreateManual":false`)) || !bytes.Contains(compact.Bytes(), []byte(`"allowCreateRelation":true`)) || bytes.Contains(files[file], []byte("disabledCreateTargets")) {
+		t.Fatal(string(files[file]))
+	}
+	if _, err := start().PublishWithReview(ctx, report); err != nil || len(review) != 1 {
+		t.Fatal("migration repeated", err, review)
+	}
+}

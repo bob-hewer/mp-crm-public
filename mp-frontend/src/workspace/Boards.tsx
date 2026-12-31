@@ -58,7 +58,7 @@ export type PipelineColumn = {
 
 type Props = Screen & {
   open: (id: string) => void
-  quickEntry?: (preset: RecordValues) => ReactNode
+  quickEntry?: (preset: RecordValues, required?: string[]) => ReactNode
   createInLane?: (preset: RecordValues) => void
   criteria: Criteria
   membersOf?: BoardRequest['membersOf']
@@ -329,7 +329,7 @@ function Columns(props: Props & {
     if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage, props.colorEditor?.keys.has(stage)))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
-      quickEntry: preset && stage !== null && allowsQuickEntry(props.options, stage) && props.quickEntry?.(preset),
+      quickEntry: preset && stage !== null && allowsQuickEntry(props.options, stage) && props.quickEntry?.(preset, routes.required(stage)),
       aggregate: !totalError && totals.data ? total?.format(first.total, byLane.get(stage)) : undefined,
       actions: <>
         {props.createInLane && props.item?.actions.includes('create') &&

@@ -86,6 +86,8 @@
   "contact": "Contact",
   "enum": "Status",
   "relation": "Owner",
+  "moveMemberUp": "Move up",
+  "moveMemberDown": "Move down",
   "recordLabel": "Record",
   "relations": "Single relations",
   "relationTags": "Single relations · tag",

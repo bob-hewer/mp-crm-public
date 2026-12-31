@@ -86,7 +86,8 @@ func TestBookingAccess(t *testing.T) {
 	if _, err := repo.Update(ctx, employee, "PlanningResource", room.ID, records.Change{Version: room.Version, Values: values{"name": "Changed"}}); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("booking granted resource management", err)
 	}
-	if _, err := repo.Reserve(ctx, employee, cmd); err != nil {
+	visibleBooking, err := repo.Reserve(ctx, employee, cmd)
+	if err != nil {
 		t.Fatal("read-only resource should allow reservations", err)
 	}
 	slots.Requirements[0].ResourceID = studio.ID
@@ -122,6 +123,16 @@ func TestBookingAccess(t *testing.T) {
 	}
 	if rows, err := repo.TaskAssignments(ctx, employee, task.ID); err != nil || len(rows.Items) > 0 {
 		t.Fatal("restricted reservation exposed on task", rows, err)
+	}
+	editing := slots
+	editing.Requirements = []planning.Requirement{{ResourceID: room.ID, Quantity: 2}}
+	editing.BookingID, editing.BookingVersion = visibleBooking.ID, visibleBooking.Version
+	if free, err := repo.Availability(ctx, employee, editing); err != nil || len(free) != 0 {
+		t.Fatal("hidden booking should still occupy capacity", free, err)
+	}
+	editing.BookingID, editing.BookingVersion = booking.ID, booking.Version
+	if _, err := repo.Availability(ctx, employee, editing); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("hidden booking excluded", err)
 	}
 	cal, err := repo.ResourceCalendar(ctx, employee, planning.Calendar{Interval: cmd.Interval, ResourceIDs: []string{room.ID}})
 	if err != nil || len(cal.Items) != 1 {
@@ -191,8 +202,11 @@ func TestBookingAccess(t *testing.T) {
 	if err := repo.publishACL(ctx, admin, "Booking", policy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.Get(ctx, employee, "Booking", booking.ID); err != nil {
-		t.Fatal("additional read grant ignored", err)
+	if row, err := repo.Get(ctx, employee, "Booking", booking.ID); err != nil || len(row.BookingActions) > 0 {
+		t.Fatal("read-only booking should have no write actions", row, err)
+	}
+	if _, err := repo.Availability(ctx, employee, editing); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("read-only booking excluded", err)
 	}
 	if _, err := repo.Reserve(ctx, employee, reservationFixture(studio)); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("read-only role cancelled write exception", err)

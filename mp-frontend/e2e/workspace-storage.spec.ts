@@ -736,7 +736,11 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   const signIn = async () => {
     await expect(dialog.getByLabel('Access token')).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Sign in with Yandex' }).click()
-    await page.getByRole('link', { name: 'Return' }).click()
+    const [resume] = await Promise.all([
+      page.waitForResponse('**/api/web/admin/storage/oauth/resume'),
+      page.getByRole('link', { name: 'Return' }).click(),
+    ])
+    expect(resume.ok()).toBe(true)
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
   }
@@ -1264,6 +1268,7 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
       headers: { ETag: '"' + revision + '"', ...writes.length >= 2 ? { 'X-Settings-Restart': revision } : {} },
       json: [
         row(size, '2', '1', '200', 'MiB'),
+        { ...row('MP_EXPRESSION_MAX_HOPS', '2', '2', '2', 'hops'), effective: 4 },
         row(lifetime, '37', '13', '1440', 'minutes'),
         { ...row(client, 'original', 'changed', ''), apply: 'live', oauthReady: false },
         { ...row('METADATA_DIR', '/metadata', '', '/metadata'), source: 'process', editable: false, original: undefined },
@@ -1279,6 +1284,8 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   await expect(field('METADATA_DIR')).not.toBeEditable()
   await expect(row('METADATA_DIR').getByRole('button')).toHaveCount(0)
   await expect(field(size)).toHaveValue('2')
+  await expect(field('MP_EXPRESSION_MAX_HOPS')).toHaveValue('2')
+  await expect(row('MP_EXPRESSION_MAX_HOPS')).toContainText('Effective depth is 4. Changes apply after restart.')
   await expect(field(lifetime)).toHaveValue('37')
   await expect(field(client)).toHaveValue('original')
   await field(client).fill('changed')
@@ -1297,11 +1304,15 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   await expect(field(client)).toHaveValue('changed')
   for (const name of [client, lifetime, size]) await row(name).getByRole('button', { name: 'Use original source' }).click()
   await expect(field(size)).toHaveValue('2')
+  await expect(field('MP_EXPRESSION_MAX_HOPS')).toHaveValue('2')
+  await expect(row('MP_EXPRESSION_MAX_HOPS')).toContainText('Effective depth is 4. Changes apply after restart.')
   await expect(field(lifetime)).toHaveValue('37')
   await expect(field(client)).toHaveValue('original')
   await Promise.all([waitForRestartedEnvironment(page), save.click()])
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
   await expect(field(size)).toHaveValue('2')
+  await expect(field('MP_EXPRESSION_MAX_HOPS')).toHaveValue('2')
+  await expect(row('MP_EXPRESSION_MAX_HOPS')).toContainText('Effective depth is 4. Changes apply after restart.')
   await expect(field(lifetime)).toHaveValue('37')
   await expect(field(client)).toHaveValue('original')
   await expect(area.getByRole('button', { name: 'Use original source' })).toHaveCount(0)

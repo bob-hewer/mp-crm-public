@@ -107,6 +107,22 @@ it('keeps link and create distinct in the single heading of a related table', as
   expect(table.getByText('New member')).toBeVisible()
 })
 
+it.each(['rows', 'tags'] as const)('swaps only open neighbors in %s and preserves unloaded draft IDs', async presentation => {
+  const user = userEvent.setup()
+  const onValuesChange = vi.fn()
+  const hidden = { label: 'Private', canOpen: false } as const
+  const unloaded = { ...hidden, id: 'c' }
+  const field = (last: typeof hidden | typeof unloaded) => <RelationCollection {...props} presentation={presentation}
+    values={[...records, last]} moveLabels={{ up: 'Up', down: 'Down' }} removeLabel="Remove" onValuesChange={onValuesChange} />
+  const { rerender } = render(field(hidden))
+  expect(screen.queryByRole('button', { name: /^(Up|Down) / })).toBeNull()
+  rerender(field(unloaded))
+  expect(screen.getAllByRole('button', { name: /^(Up|Down) / })).toHaveLength(2)
+  expect(screen.queryByRole('link', { name: 'Private' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Up Alex' }))
+  expect(onValuesChange).toHaveBeenCalledWith([records[1], records[0], unloaded])
+})
+
 it('keeps protected tags navigable but prevents removal by chip, keyboard or picker', async () => {
   const user = userEvent.setup()
   const onValuesChange = vi.fn()

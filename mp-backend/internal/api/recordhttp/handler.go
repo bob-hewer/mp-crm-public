@@ -20,6 +20,7 @@ import (
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
+	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -697,6 +698,10 @@ func Failure(err error) Problem {
 		return Problem{Status: 409, Code: "CASCADE_LIMIT", Message: "More than 2048 records would change. Split the operation."}
 	case errors.Is(err, records.ErrInUse):
 		return Problem{Status: 409, Code: "RECORD_IN_USE", Message: "The record still has required dependencies."}
+	case errors.Is(err, planning.ErrOutsideHours):
+		return Problem{Status: 409, Code: "BOOKING_OUTSIDE_HOURS", Message: "The interval falls outside working hours."}
+	case errors.Is(err, planning.ErrBusy):
+		return Problem{Status: 409, Code: "BOOKING_BUSY", Message: "The selected resources are busy."}
 	case errors.Is(err, records.ErrConflict):
 		return Problem{Status: 409, Code: "RECORD_CONFLICT", Message: "The record identity or concurrent operation conflicts with existing data."}
 	default:

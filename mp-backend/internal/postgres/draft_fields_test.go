@@ -117,7 +117,7 @@ func TestRelatedCreationAppliesPipelineAndInverse(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Contact.json": {Data: []byte(`{
-			"fields":{"artists":{"type":"relation_many","settings":{"allowCreate":true}}},
+			"fields":{"artists":{"type":"relation_many","settings":{"allowCreateRelation":true}}},
 			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
 		"definition/objects/Artist.json": {Data: []byte(`{
 			"fields":{"contacts":{"type":"relation_many","settings":{"required":true}},
@@ -328,5 +328,42 @@ func TestDraftPreviewReportsOnlyFailedCalculation(t *testing.T) {
 	want := []records.FieldError{{Object: root.Object, ID: root.ID, Field: "square", Code: "calculation_overflow", CausedBy: []records.IssueCause{{Object: root.Object, ID: root.ID, Field: "amount", Action: "create"}}}}
 	if err != nil || !reflect.DeepEqual(out.Issues, want) || len(out.Preview) != 1 || !reflect.DeepEqual(out.Preview[0].Values, map[string]any{"other": int64(2), "mirror": int64(2)}) {
 		t.Fatalf("preview = %+v, error %v", out, err)
+	}
+}
+
+func TestDraftIndexedMemberDistinguishesHiddenFromMissing(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"alias":{"type":"short_text"}},"relations":{"owner":{"targets":["User"]}}}`)},
+		"definition/objects/Song.json": {Data: []byte(`{"fields":{
+ "artists":{"type":"relation_many"},
+ "firstAlias":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.0.alias}"}}},
+ "secondAlias":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.1.alias}"}}},
+ "missingAlias":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.2.alias}"}}}
+ },"relations":{"artists":{"targets":["Artist"]}}}`)},
+	})
+	actor, role := costActor(t, r, admin)
+	closed := fCreate(t, r.RecordRepository, admin, "Artist", map[string]any{"name": "A", "alias": "secret", "ownerId": admin.SubjectID})
+	open := fCreate(t, r.RecordRepository, admin, "Artist", map[string]any{"name": "B", "alias": "visible", "ownerId": actor.SubjectID})
+	if err := r.publishACL(ctx, admin, "Artist", records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{
+		{RoleID: role, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"alias": metadata.AccessOwn}},
+		{RoleID: role, Action: "relate", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishACL(ctx, admin, "Song", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role, Action: "read", Scope: "all"}, {RoleID: role, Action: "create", Scope: "all"}, {RoleID: role, Action: "relate", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	links := []any{map[string]any{"id": closed.ID}, map[string]any{"id": open.ID}}
+	node := records.Node{Object: "Song", ID: records.NewID(), Values: map[string]any{"name": "song", "artists": links}}
+	for _, visible := range []string{"secondAlias", "firstAlias"} {
+		draft, err := r.ProjectDraft(ctx, actor, node, nil, nil)
+		want := map[string]any{visible: "visible", "missingAlias": nil}
+		if err != nil || len(draft.Issues) != 0 || len(draft.Preview) != 1 || !reflect.DeepEqual(draft.Preview[0].Values, want) {
+			t.Fatalf("want %v, got %+v, %v", want, draft, err)
+		}
+		links[0], links[1] = links[1], links[0]
 	}
 }

@@ -112,6 +112,9 @@ func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 	}
 	plan.preview = graph
 	in := t.ruleInputs(graph)
+	if err := plan.checkRelatedCreation(in); err != nil {
+		return err
+	}
 	rulesErr := in.validateRules(prior, nil)
 	if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
 		return rulesErr

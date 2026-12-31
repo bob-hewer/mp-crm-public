@@ -76,6 +76,7 @@ type Attribute struct {
 // Catalog is an immutable compiled snapshot. Its digest covers normalized
 // definitions, including the templates used to derive every attribute.
 type Catalog struct {
+	maxHops          int
 	taskFieldScopes  map[string]string
 	overrideSources  map[string]json.RawMessage
 	serviceFields    map[string]map[string]bool
@@ -106,6 +107,7 @@ type Catalog struct {
 	attributes                            map[string][]Attribute
 }
 
+func (c *Catalog) MaxHops() int                         { return c.maxHops }
 func (c *Catalog) Definitions() Definitions             { return cloneDefinitions(c.definitions) }
 func (c *Catalog) Digest() string                       { return c.digest }
 func (c *Catalog) Attributes(object string) []Attribute { return slices.Clone(c.attributes[object]) }

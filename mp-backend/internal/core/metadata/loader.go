@@ -42,7 +42,7 @@ func LoadChangesWithRoleKeys(factory, custom fs.FS, objects, policies map[string
 	return LoadPublication(factory, custom, objects, policies, nil, nil, nil, roles)
 }
 
-func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, error) {
+func (definitions sourceDefinitions) compileCatalog(roles RoleKeys, compiler Compiler) (*Catalog, error) {
 	if len(definitions.roleDefinitions) > 0 {
 		b, err := json.Marshal(definitions.roleDefinitions)
 		if err != nil {
@@ -51,12 +51,12 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 		sum := sha256.Sum256(b)
 		definitions.RoleDefinitionsDigest = hex.EncodeToString(sum[:])
 	}
-	catalog, err := Compile(definitions.Definitions)
+	catalog, err := compiler.Compile(definitions.Definitions)
 	if err != nil {
 		return nil, err
 	}
 	if definitions.installProtectedInverses(catalog) {
-		catalog, err = Compile(definitions.Definitions)
+		catalog, err = compiler.Compile(definitions.Definitions)
 		if err != nil {
 			return nil, err
 		}
@@ -245,6 +245,7 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 		} else {
 			name := definitionName(file)
 			added[file] = map[string]bool{}
+			NormalizeCreationSettings(patch)
 			filtered, delta, err := filterObjectDocument(base.definitions[file], patch, result, name, added[file])
 			if err != nil {
 				return sourceDefinitions{}, fmt.Errorf("custom %w", &SourceFileError{"definition/" + file, err})
@@ -459,6 +460,13 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 		if err != nil {
 			return &SourceFileError{file, err}
 		}
+		if factory && dir == "objects/" {
+			if policy {
+				normalizeCreationProtection(obj)
+			} else {
+				NormalizeCreationSettings(obj)
+			}
+		}
 		if policy {
 			layer.protection[definition] = obj
 		} else {
@@ -579,4 +587,16 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 		}
 	}
 	return nil
+}
+
+func normalizeCreationProtection(obj document) {
+	settings, _ := obj["settings"].(document)
+	renameCreation(settings, "/settings/allowManualCreate", "/settings/allowCreateManual")
+	fields, _ := obj["fields"].(document)
+	for _, raw := range fields {
+		field, _ := raw.(document)
+		props, _ := field["settings"].(document)
+		renameCreation(props, "/settings/allowCreate", "/settings/allowCreateRelation")
+		delete(props, "/settings/disabledCreateTargets")
+	}
 }

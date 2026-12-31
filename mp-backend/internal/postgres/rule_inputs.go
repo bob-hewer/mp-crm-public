@@ -17,14 +17,15 @@ import (
 type ruleInputs struct {
 	// Detail pages can omit a hint on one row without losing the hints on
 	// other rows. A mutation or draft still requires complete inputs.
-	page     bool
-	t        *recordTx
-	draft    *records.Graph
-	values   map[records.Ref]map[string]any
-	members  map[endpoint][]records.Ref
-	masks    map[records.Ref]metadata.RowScopes
-	computed map[endpoint]map[string]any
-	numbers  map[endpoint]int64
+	page       bool
+	batchLinks bool
+	t          *recordTx
+	draft      *records.Graph
+	values     map[records.Ref]map[string]any
+	members    map[endpoint][]records.Ref
+	masks      map[records.Ref]metadata.RowScopes
+	computed   map[endpoint]map[string]any
+	numbers    map[endpoint]int64
 }
 
 func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
@@ -183,7 +184,7 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 	if !in.linkAllowed(ref, field) {
 		return nil, records.ErrForbidden
 	}
-	if in.page {
+	if in.page || in.batchLinks {
 		return in.pageLinks(ep)
 	}
 	if members, ok := in.members[ep]; ok {
@@ -305,9 +306,8 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			}
 			return ids, nil
 		}
-		refs = slices.Clone(refs)
-		slices.SortFunc(refs, func(a, b records.Ref) int { return strings.Compare(a.ID, b.ID) })
 		list := make([]any, 0, len(refs))
+		position := 0
 		for _, r := range refs {
 			if path.Target != "" && r.Object != path.Target {
 				continue
@@ -325,6 +325,13 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 				list = append(list, r.ID)
 				continue
 			}
+			if path.Index != nil {
+				if position == *path.Index {
+					return in.resolve(r, *path.Projection)
+				}
+				position++
+				continue
+			}
 			v, err := in.resolve(r, *path.Projection)
 			if err == errUnavailablePath {
 				// SQL filters this member before reducing the collection.
@@ -335,6 +342,9 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 				return nil, err
 			}
 			list = append(list, v)
+		}
+		if path.Index != nil {
+			return nil, nil
 		}
 		return list, nil
 	}

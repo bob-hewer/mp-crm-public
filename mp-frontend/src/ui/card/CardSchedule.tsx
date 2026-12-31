@@ -32,7 +32,11 @@ export type ScheduleProps = {
   columnWidth?: number
   disabled?: boolean
   summary?: string
-  available?: { interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
+  available?: {
+    recurrence?: { units: string[]; weekdays: string[]; every: boolean; nth: boolean; until: boolean; afterCompletion: boolean }
+    reminder?: boolean
+    milestone?: boolean
+    interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
 }
 
 type Labels = ReturnType<typeof useScheduleLabels>
@@ -70,6 +74,11 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
   const issue = (key?: Label) => key && attempted ? t(key) : undefined
   const { dark } = appearance
   const calendar = { t, locale, clearLabel: t('clear') }
+  function setMilestone(milestone: boolean) {
+    const day = draft.range.split(rangeSeparator)[0]
+    const start = draft.endpoints?.start ?? (day && (draft.allDay ? day : day + ' ' + draft.from))
+    update({ ...draft, duration: '', range: '', endpoints: milestone ? { start, milestone } : { start, milestone, end: '' } })
+  }
   const setDuration = (text: string) => update(changeDuration(draft, text))
   return (
     <>
@@ -78,7 +87,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
         if (value === undefined) return null
         const kind = draft.allDay ? 'date' : 'datetime'
         return <div key={key} className="col-span-4 @min-[26rem]:col-span-2">
-          <CrmField standalone dark={dark} widthUnits="full" fieldType={kind} disabled={!available?.[key]}
+          <CrmField standalone dark={dark} widthUnits="full" fieldType={kind} disabled={!available?.[key] && !available?.milestone}
             label={t(key === 'start' ? 'calendarFrom' : 'calendarTo')} issue={issue(issues.dates)}>
             {control => <CalendarControl {...control} {...calendar} kind={kind} value={value.slice(0, 16)}
               onValueChange={date => update({ ...draft, endpoints: { ...draft.endpoints, [key]: withPrecision(value, date, 16) } })} />}
@@ -86,13 +95,17 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
         </div>
       }) : <div className={available && !available.allDay ? 'col-span-4' : 'col-span-4 @min-[26rem]:col-span-3'}>
         <CrmField standalone dark={dark} widthUnits="full" fieldType="dateRange" label={t('scheduleDate')} issue={issue(issues.dates)}>
-          {control => <CalendarControl {...control} {...calendar} kind="dateRange" value={draft.range}
+          {control => <CalendarControl {...control} {...calendar} kind="dateRange" singleDay value={draft.range}
             onValueChange={range => update(changeDates(draft, { range }))} />}
         </CrmField>
       </div>}
       {(!available || available.allDay) && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
         <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
           onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
+      </div>}
+      {available?.milestone && <div className="col-span-4 w-fit">
+        <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('milestone')} checked={!!draft.endpoints?.milestone}
+          onCheckedChange={setMilestone} />
       </div>}
       {!draft.allDay && !draft.endpoints && <>
         <div className="col-span-2">
@@ -111,7 +124,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
           </CrmField>
         </div>
       </>}
-      {(!draft.endpoints || available?.duration) && <div className="col-span-4 @min-[22rem]:col-span-2">
+      {(!draft.endpoints || available?.duration && !draft.endpoints.milestone) && <div className="col-span-4 @min-[22rem]:col-span-2">
         {draft.allDay ? (
           <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('lengthDays')} issue={issue(issues.duration)}>
             {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={draft.duration}
@@ -150,6 +163,76 @@ function Choice<K extends Label>({ t, label, options, value, change, appearance,
         if (selected) change(selected)
       }} />
   )
+}
+
+const periods = { day: 'daily', week: 'weekly', month: 'monthly', year: 'yearly' } as const
+const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+
+function TaskTimers({ draft, update, issues, locale, t, appearance, attempted, available }: EditorProps) {
+  const { dark } = appearance
+  const rule = draft.recurrence
+  const config = available?.recurrence
+  const patch = (changes: Partial<NonNullable<typeof rule>>) => {
+    if (rule) update({ ...draft, recurrence: { ...rule, ...changes } })
+  }
+  const issue = (key?: Label) => attempted && key ? t(key) : undefined
+  const monthly = rule?.unit === 'month'
+  const items = Object.keys(periods).filter(key => config?.units.includes(key))
+  const labels = Object.fromEntries(Object.entries(periods).map(([key, label]) => [key, t(label)]))
+  const input = (label: Label, value: string, change: (next: string) => void, error?: Label, hint?: Label) => {
+    const text = label === 'repeatZone'
+    return <div className="col-span-4 @min-[22rem]:col-span-2">
+      <CrmField standalone dark={dark} widthUnits="full" fieldType={text ? 'short_text' : 'integer'}
+        label={t(label)} description={hint && t(hint)} issue={issue(error)}>
+        {control => <InputControl {...control} value={value} inputMode={text || label === 'repeatNth' ? 'text' : 'numeric'}
+          clear={{ label: t('clear'), onClear: () => change('') }} onValueChange={change} />}
+      </CrmField>
+    </div>
+  }
+  return <>
+    {config && rule && <>
+      <div className="col-span-4 @min-[22rem]:col-span-2">
+        <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('repeat')}
+          issue={issue(rule.unit ? issues.timerDate : undefined)}>
+          {control => <SelectControl appearance={control.appearance} label={t('repeat')} items={['none', ...items]}
+            value={rule.unit || 'none'} emptyLabel={t('empty')} itemLabels={{ ...labels, none: t('none') }}
+            onValueChange={unit => {
+              if (unit && unit !== rule.unit) patch({ unit: unit === 'none' ? '' : unit, weekdays: [], nth: '' })
+            }} />}
+        </CrmField>
+      </div>
+      {rule.unit && <>
+        {config.every && input('interval', rule.every, every => patch({ every }), issues.every)}
+        {input('repeatZone', rule.zone, zone => patch({ zone }), issues.zone)}
+        {config.until && <div className="col-span-4 @min-[22rem]:col-span-2">
+          <CrmField standalone dark={dark} widthUnits="full" fieldType="date" label={t('until')} issue={issue(issues.seriesEnd)}>
+            {control => <CalendarControl {...control} kind="date" locale={locale} t={t} value={rule.until}
+              clearLabel={t('clear')} onValueChange={until => patch({ until })} />}
+          </CrmField>
+        </div>}
+        {(rule.unit === 'week' || monthly && config.nth) && config.weekdays.length > 0 && <>
+          {monthly && input('repeatNth', rule.nth, nth => patch({ nth }), issues.nth, 'invalidNth')}
+          <div role="group" aria-label={t('weekDaysLabel')} className="col-span-4 flex flex-wrap gap-1">
+            {weekdays.map((key, i) => {
+              if (!config.weekdays.includes(key)) return null
+              const day = new Date(2024, 0, i + 1)
+              return <ToggleControl key={key} appearance={{ ...appearance, variant: 'soft' }}
+                label={day.toLocaleDateString(locale, { weekday: 'short' })}
+                aria-label={day.toLocaleDateString(locale, { weekday: 'long' })} pressed={rule.weekdays.includes(key)}
+                onPressedChange={selected => patch({ weekdays: selected ? monthly ? [key] : [...rule.weekdays, key]
+                  : rule.weekdays.filter(item => item !== key) })} />
+            })}
+          </div>
+        </>}
+        {config.afterCompletion && <div className="col-span-4">
+          <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('afterCompletion')}
+            checked={rule.afterCompletion} onCheckedChange={afterCompletion => patch({ afterCompletion })} />
+        </div>}
+      </>}
+    </>}
+    {available?.reminder && input('reminderMinutes', draft.reminderMinutes ?? '',
+      reminderMinutes => update({ ...draft, reminderMinutes }), issues.reminder ?? issues.timerDate, 'reminderHelp')}
+  </>
 }
 
 function RepeatOptions({ draft, update, issues, locale, t, appearance, attempted }: EditorProps) {
@@ -320,6 +403,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
             className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none ${popupSurface}`}>
             <FieldSet usage="admin" locale={locale} layout="tile">
               {(!available || available.interval) && <ScheduleDates {...props} />}
+              {available && <TaskTimers {...props} />}
               {!available && <RepeatOptions {...props} />}
               {!available && <Reminders {...props} />}
               {(!available || available.deadline) && <div className="col-span-4 grid grid-cols-subgrid border-t border-divider pt-2">

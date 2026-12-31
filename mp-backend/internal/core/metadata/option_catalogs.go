@@ -51,6 +51,14 @@ var catalogKey = regexp.MustCompile(`^[a-z][a-zA-Z0-9_]{0,127}$`)
 
 func ValidCatalogKey(key string) bool { return catalogKey.MatchString(key) }
 
+func ValidCatalogName(name string) bool {
+	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 128 && !strings.ContainsRune(name, 0)
+}
+
+func ValidCatalogTranslation(lang, name string) bool {
+	return (lang == "ru" || lang == "en") && ValidCatalogName(name)
+}
+
 type OptionCatalog struct {
 	Key     string            `json:"key,omitempty"`
 	Name    string            `json:"name"`
@@ -156,7 +164,7 @@ func (c *Catalog) bindOptionCatalogs() error {
 		if id == priorityCatalogID && !list.HasActiveOption("normal") {
 			return fmt.Errorf("%w: priority requires the active normal option", ErrInvalidChange)
 		}
-		if !ValidCatalogID(id) || strings.TrimSpace(list.Name) == "" || utf8.RuneCountInString(list.Name) > 128 || strings.ContainsRune(list.Name, 0) {
+		if !ValidCatalogID(id) || !ValidCatalogName(list.Name) {
 			return fmt.Errorf("invalid catalog identifier or name for %s", id)
 		}
 		if list.Key != "" {
@@ -166,7 +174,7 @@ func (c *Catalog) bindOptionCatalogs() error {
 			keys[list.Key] = true
 		}
 		for lang, name := range list.Names {
-			if lang != "ru" && lang != "en" || strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 128 || strings.ContainsRune(name, 0) {
+			if !ValidCatalogTranslation(lang, name) {
 				return fmt.Errorf("invalid localized catalog name for %s", id)
 			}
 		}

@@ -74,7 +74,7 @@ func (r *Record) Changed(key string) bool {
 		if before, known, err := ReadFieldValue(r.catalog, r.ref.Object, key, r.original); err == nil && known {
 			if after, ok, err := ReadFieldValue(r.catalog, r.ref.Object, key, r.effectiveField(key, ft)); err == nil && ok {
 				x, y := before.References(), after.References()
-				return !sameMembers(x, y)
+				return !slices.Equal(x, y)
 			}
 		}
 	}
@@ -289,7 +289,7 @@ func (g *Graph) FieldChanged(ref Ref, key string) (bool, error) {
 			return false, err
 		}
 		now, err := g.Links(ref, key)
-		return !sameMembers(before.References(), now), err
+		return !slices.Equal(before.References(), now), err
 	}
 	before, known, err := ReadFieldValue(g.catalog, ref.Object, key, r.original)
 	if err != nil {

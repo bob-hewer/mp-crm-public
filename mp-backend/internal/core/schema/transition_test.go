@@ -102,7 +102,7 @@ func TestExistingObjectSettingsChangeWithoutRewritingValues(t *testing.T) {
 	for _, tc := range []struct{ name, settings string }{
 		{"appearance", `{"color":"#12Ab4C","icon":"shopping-cart","label":"Payment","pluralLabel":"Payments",
 			"description":"Customer payments","showNavigation":false,"translations":{"ru":{"label":"Платёж"}}}`},
-		{"manual creation", `{"allowManualCreate":false}`},
+		{"manual creation", `{"allowCreateManual":false}`},
 		{"priority and history", `{"priorityEnabled":true,"priorityField":"rank","historyEnabled":false}`},
 		{"column directions", `{"kanbanColumns":[{"field":"stage","key":"a","disabledTargets":["b"]}]}`},
 		{"board", `{"kanbanEnabled":true,"kanbanField":"stage","kanbanColorColumns":true,

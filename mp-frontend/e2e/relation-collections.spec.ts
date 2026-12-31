@@ -232,3 +232,15 @@ test('a restricted chip survives keyboard deletion and picker edits without expo
   await expect(closed).toBeVisible()
   await expect(field.getByRole('link')).toHaveText('Соня Левина')
 })
+
+test('manual order follows the row across moves in the relation editor', async ({ page }) => {
+  await page.goto('/e2e/relations.html?all')
+  const field = collection(page, 'rows', 'relation_many')
+  const links = field.getByRole('link')
+  await expect(links).toHaveCount(2)
+  const original = await links.allTextContents()
+  await field.getByRole('button', { name: /Переместить вниз/ }).click()
+  await expect(links).toHaveText([original[1], original[0]])
+  await field.getByRole('button', { name: /Переместить вверх/ }).click()
+  await expect(links).toHaveText(original)
+})

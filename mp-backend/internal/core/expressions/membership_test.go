@@ -27,7 +27,7 @@ func TestMembershipOperands(t *testing.T) {
 			t.Error(a, b, err)
 		}
 	}
-	for _, s := range []string{"a oneOf [true,]", "a oneOf [,1]", "a oneOf [2 3]", "a oneOf [null]", "a oneOf [a]", "a oneOf [3", "a = [1]", "a oneOf 1", "a contains $source.", "a oneOf $source.a.b.c.d"} {
+	for _, s := range []string{"a oneOf [true,]", "a oneOf [,1]", "a oneOf [2 3]", "a oneOf [null]", "a oneOf [a]", "a oneOf [3", "a = [1]", "a oneOf 1", "a contains $source.", "a oneOf $source.a.b.c.1"} {
 		if _, err := Parse(nil, s); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted %q", s)
 		}

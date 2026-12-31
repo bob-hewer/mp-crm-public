@@ -1,21 +1,16 @@
-import { useContext, type ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import type { RecordRow } from '../records'
-import { recordAvatar } from '../record-images'
 import { CatalogIcon } from '../ui/CatalogIcon'
-import { ControlAvatar } from '../ui/ControlAvatar'
-import { Hint } from '../ui/Hint'
 import { Tag } from '../ui/Tag'
 import { PriorityTag } from '../ui/card/CardPriority'
-import { calendarFormats } from '../ui/calendar-values'
 import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { defaultAppearance } from '../ui/control-appearance'
 import { RecordLine } from '../ui/records/RecordLine'
-import { displayValues } from './display-path'
-import { localDateTime, useFieldDisplay } from './field-display'
-import { listGrouping, listModel, type ListFields } from './list-model'
-import { PreferencesContext } from './preferences'
-import type { galleryImage, ViewSettings } from './record-view-settings'
+import { CardSchedule } from '../ui/card/CardSchedule'
+import { useTaskTiming } from './useTaskHeader'
+import { listGrouping } from './list-model'
+import type { ViewSettings } from './record-view-settings'
 import { useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
 import { catalogOnly, label, options, type FieldInfo, type Schema } from './schema'
@@ -25,8 +20,6 @@ type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpe
   row: RecordRow
   dark: boolean
   schema?: Schema
-  fields?: ListFields
-  image?: ReturnType<typeof galleryImage>
   csrfToken: string
   access: 'checking' | 'granted' | 'denied'
   onTagsSaved?: () => void
@@ -86,63 +79,37 @@ export function useListGrouping(dark: boolean, schema: Schema | undefined,
   }
 }
 
-export function ListLine({ row, dark, schema, fields, image, csrfToken, access, onTagsSaved, ...line }: Props) {
-  const { i18n, t } = useLabels(dark)
-  const display = useFieldDisplay()
-  const { timeZone } = useContext(PreferencesContext)
+function TaskLine({ row, schema, dark, csrfToken, access, tags, ...line }: Omit<Props, 'onTagsSaved' | 'schema'> & {
+  schema: Schema
+  tags: ReactNode
+}) {
+  const { i18n } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  // The task inbox can supply its fixed summary before the object schema loads.
-  const model = schema ? listModel(schema, fields) : {
-    status: 'status', endBadge: undefined, detail: undefined, tags: undefined, priority: undefined,
-    top: ['assignee'], bottom: ['deadline', 'list'],
-  }
-  const visible = (key: string) => row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key.split('.')[0]]?.visible !== false
-  function content(key?: string | null, badge = false) {
-    if (!key || !visible(key)) return null
-    const field = schema?.fields[key]
-    const values = displayValues(row, key, field)
-    const raw = values[key]
-    let text = field && display(field, values, key)
-    if (field && model.priority === key && raw === null) {
-      text = options(field).find(item => item.key === 'normal')?.label ?? i18n._('tasks.normal')
-    } else if ((!schema || schema.object === 'Task' && text === raw) && key === 'status' && typeof raw === 'string' &&
-      ['open', 'in_progress', 'completed', 'cancelled'].includes(raw)) {
-      text = i18n._('tasks.' + raw)
-    } else if (!schema) {
-      if (key === 'deadline' && typeof raw === 'string' && Number.isFinite(Date.parse(raw))) {
-        text = calendarFormats[locale].display(localDateTime(new Date(raw).toISOString(), timeZone))
-      } else {
-        const name = row.values[key + 'Name']
-        if (typeof name === 'string') text = name
-      }
-    }
-    if (!text) return null
-    if (badge) {
-      const item = field && options(field).find(option => option.key === (model.priority === key && raw === null ? 'normal' : raw))
-      return listBadge(dark, text, item?.color, item?.icon)
-    }
-    const caption = field ? label(key, field) : i18n._('tasks.field.' + key)
-    return <Hint onlyOverflow content={caption + ' ' + text} trigger={
-      <span className="flex min-w-0 items-baseline gap-1.5 leading-5">
-        <span className="max-w-1/2 truncate text-xs text-muted">{caption}</span>
-        <span className="min-w-0 truncate font-medium text-record-ink tabular-nums">
-          {key === 'deadline' && typeof raw === 'string' ? <time dateTime={raw}>{text}</time> : text}
-        </span>
-      </span>
-    } />
-  }
-  const tags = model.tags
-  const showTags = line.layout === 'twoLines' && model.detail === tags
-  const thumbnail = image && fields?.image && fields.image !== 'none' && visible(image.field)
-    ? recordAvatar(line.title, row[image.mode]) : undefined
-  return <RecordLine {...line} workspace status={content(model.status, true)} endBadge={model.endBadge && content(model.endBadge, true)}
-    icon={thumbnail && <ControlAvatar avatar={thumbnail}
-      className={`size-[36px] text-(color:--shell-avatar) ${fields?.image === 'cover' ? 'rounded-md!' : ''}`} />}
-    detail={!showTags && line.layout === 'twoLines' && content(model.detail)}
-    tags={showTags && schema && tags && visible(tags) && Object.hasOwn(row.values, tags) &&
-      <RecordFields object={schema.object} csrfToken={csrfToken} snapshot={row} access={access}
-        error={t('error')} conflict={t('conflict')} onSaved={onTagsSaved}>
-        {current => <CompactTags schema={schema} row={current} name={tags} dark={dark} csrfToken={csrfToken} access={access} />}
-      </RecordFields>}
-    topRight={model.top.map(key => content(key))} bottomRight={line.layout === 'twoLines' ? model.bottom.map(key => content(key)) : undefined} />
+  const { task, feedback } = useTaskTiming({
+    row: { ...row, object: schema.object }, schema, dark, csrfToken, locale, draft: false, pending: access === 'checking',
+    grants: access === 'granted' && !row.bookingRestricted ? ['update'] : [], disabled: false, onChange: () => {},
+  })
+  return <>
+    <RecordLine {...line} workspace tags={tags}
+      date={task?.schedule && <CardSchedule key={task.recordKey} dark={dark} locale={locale} compact {...task.schedule} />}
+      status={task?.priority} />
+    {feedback}
+  </>
+}
+
+export function ListLine({ row, dark, schema, csrfToken, access, onTagsSaved, ...line }: Props) {
+  const { t } = useLabels(dark)
+  const name = schema?.tagField
+  const tags = name && schema.fields[name]?.type === 'multi_enum' && row.ruleStates?.[name]?.visible !== false &&
+    Object.hasOwn(row.values, name)
+  if (!schema || !tags && schema.object !== 'Task') return <RecordLine {...line} workspace />
+  return <RecordFields object={schema.object} csrfToken={csrfToken} snapshot={row} access={access}
+    error={t('error')} conflict={t('conflict')} onSaved={onTagsSaved}>
+    {current => {
+      const editor = tags && <CompactTags schema={schema} row={current} name={name} dark={dark} csrfToken={csrfToken} access={access} />
+      return schema.object === 'Task'
+        ? <TaskLine {...line} schema={schema} row={current} dark={dark} csrfToken={csrfToken} access={access} tags={editor} />
+        : <RecordLine {...line} workspace tags={editor} />
+    }}
+  </RecordFields>
 }

@@ -13,7 +13,7 @@ import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
-import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
+import { listGroupFields, listGrouping, listProjection } from './list-model'
 import { ListLine } from './ListLine'
 import { cardEntry, recordOpening } from './card-navigation'
 import { taskPlan } from './task-model'
@@ -735,17 +735,24 @@ it('keeps failed shared settings for correction and saves the corrected display 
   live()
   const team = { ...shared, editable: true, display: { mode: 'list', layout: 'twoLines' } }
   const current = { ...data, canCreateShared: true, items: [team], preferences: { ...data.preferences, defaultId: team.id } }
-  const { calls } = await open(current)
+  const { calls } = await open(current, { ...schema, fields: { name: field, parent } })
+  const apply = async (key: string) => {
+    await option('Configure')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Parent field' }))
+    await userEvent.click(await screen.findByRole('option', { name: key }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  }
   calls.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
-  await option('Single line')
+  await apply('parent')
   expect(await screen.findByText(/display changes have not been saved/)).toBeVisible()
   const next = { ...team, version: 3 }
   calls.mockResolvedValueOnce(Response.json(next))
-  await option('Two lines')
+  await apply('Flat list')
   await waitFor(() => expect(screen.queryByText(/display changes have not been saved/)).toBeNull())
   expect(calls.mock.calls[2][0]).toBe('/api/web/records/Order/views/' + team.id)
   expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({
-    name: team.name, scope: 'shared', version: team.version, display: team.display,
+    name: team.name, scope: 'shared', version: team.version, display: { ...team.display, parentField: null },
   })
 })
 
@@ -874,7 +881,6 @@ it('creates independent list tabs, reopens the last one on reload and recovers t
   firstVisit.unmount()
   const reload = mount()
   await screen.findByRole('tab', { selected: true, name: 'List 2' })
-  await option('Single line')
   reload.unmount()
   catalog.items.pop()
   mount()
@@ -1755,7 +1761,7 @@ it('preserves the exact group sum of visible values and drops unavailable or mix
   }
 })
 
-it('restores list detail and badges only while their fields remain available for that role', () => {
+it('keeps legacy detail and badge settings without requesting them in lists', () => {
   const dropdown = (key: string) => ({ ...field, type: 'enum', attributes: [{ ...field.attributes[0], key }] })
   const model = { ...schema, fields: {
     name: field, detail: field, state: dropdown('state'), rank: dropdown('rank'),
@@ -1764,63 +1770,46 @@ it('restores list detail and badges only while their fields remain available for
   const listFields = { top: [], bottom: [], detail: 'detail', badge: 'rank', endBadge: 'state' }
   const view = { listFields }
   expect(publishedViewSettings.parse({ tabs: { list: view } })).toEqual({ tabs: { list: view } })
-  expect(listProjection(model, view)).toEqual(['name', 'rank', 'state', 'detail'])
+  expect(listProjection(model, view)).toEqual(['name'])
   expect(shareableSettings(model, [], view)).toBe(true)
   const stale = { listFields: { ...listFields, detail: 'photos', badge: 'many', endBadge: 'detail' } }
   expect(listProjection(model, stale)).toEqual(['name'])
   expect(shareableSettings(model, [], stale)).toBe(false)
   const restricted = { ...model, fields: { name: field, state: dropdown('state') } }
-  expect(listProjection(restricted, view)).toEqual(['name', 'state'])
+  expect(listProjection(restricted, view)).toEqual(['name'])
   expect(shareableSettings(restricted, [], view)).toBe(false)
 })
 
-it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {
+it('shows only the title and tags regardless of legacy list slots, priority, pipeline or table columns', async () => {
   const phase = { ...field, type: 'enum', attributes: [{ ...field.attributes[0], key: 'phase' }] }
   const hidden = { ...field, settings: { presentation: { list: false } } }
   const tags = { ...hidden, type: 'multi_enum', multiple: true }
   const model = { ...schema, tagField: 'tags', views: { priorityEnabled: true, priorityField: 'priority' },
     fields: { phase, priority: { ...phase, attributes: [{ ...field.attributes[0], key: 'priority' }] }, name: field, tags, hidden, owner: field } }
   expect(listProjection({ ...model, views: { ...model.views, priorityEnabled: false } }, {})).toEqual(['name', 'tags'])
-  expect(listProjection(model, {})).toEqual(['name', 'priority', 'tags'])
+  expect(listProjection(model, {})).toEqual(['name', 'tags'])
   const pipeline = { ...model, pipelines: [{ field: 'phase', key: 'orders', start: 'new', stages: ['new'], label: 'Orders' }] }
-  expect(listModel(pipeline)).toMatchObject({ title: 'name', status: 'phase', tags: 'tags', choices: ['priority', 'owner'] })
   expect(listProjection(pipeline, { layout: 'singleLine', listFields: { top: ['owner'], bottom: ['priority'] } }))
-    .toEqual(['name', 'phase', 'owner'])
+    .toEqual(['name', 'tags'])
   expect(listProjection(pipeline, { listFields: { top: ['hidden', 'phase'], bottom: ['owner'] } }))
-    .toEqual(['name', 'phase', 'tags', 'owner'])
+    .toEqual(['name', 'tags'])
   expect(shareableSettings(model, [], { listFields: { top: ['owner'], bottom: ['hidden'] } })).toBe(false)
   const connect = live()
   await open({ ...data, items: [{ ...personal, sort: [{ field: 'name' }] }] }, { ...pipeline, fields: { ...pipeline.fields, parent } })
   await option('List · for me')
   const list = connect()
-  expect(list.sent[0]).toMatchObject({ query: { fields: ['name', 'phase', 'priority', 'tags'] } })
+  expect(list.sent[0]).toMatchObject({ query: { fields: ['name', 'tags'] } })
   list.page(1, 'First')
   expect(await screen.findByRole('listitem', { name: 'Move record First' })).toHaveAttribute('tabindex', '0')
   expect(screen.queryByText('Normal')).toBeNull()
   list.page(1, 'First', '', 2, { values: { name: 'First', priority: null } })
-  expect(await screen.findByText('Normal')).toBeVisible()
+  expect(screen.queryByText('Normal')).toBeNull()
   await option('Configure')
   const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
-  const top = within(dialog.getByRole('group', { name: 'Top row' }))
-  const bottom = within(dialog.getByRole('group', { name: 'Bottom row' }))
-  await userEvent.click(top.getByRole('button', { name: 'Visible fields' }))
-  const firstRow = within(await screen.findByRole('dialog', { name: 'Visible fields' }))
-  expect(firstRow.getByRole('button', { name: 'priority', pressed: true })).toBeVisible()
-  expect(firstRow.queryByRole('button', { name: /^(phase|name|hidden|tags)$/ })).toBeNull()
-  await userEvent.click(firstRow.getByRole('button', { name: 'owner', pressed: false }))
-  await userEvent.keyboard('{Escape}')
-  await userEvent.click(bottom.getByRole('button', { name: 'Visible fields' }))
-  const secondRow = within(await screen.findByRole('dialog', { name: 'Visible fields' }))
-  expect(secondRow.queryByRole('button', { name: /^(priority|owner)$/ })).toBeNull()
-  await userEvent.click(secondRow.getByRole('button', { name: 'parent', expanded: false }))
-  const related = within(await screen.findByRole('menu', { name: 'parent' }))
-  await userEvent.click(related.getByRole('button', { name: 'name', pressed: false }))
-  expect(secondRow.getByRole('button', { name: 'parent.name', pressed: true })).toBeVisible()
-  await userEvent.keyboard('{Escape}{Escape}')
+  expect(dialog.queryByRole('button', { name: 'Visible fields' })).toBeNull()
+  expect(dialog.queryByRole('group', { name: 'Top row' })).toBeNull()
   await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({ query: {
-    fields: ['name', 'phase', 'priority', 'owner', 'tags'], relatedFields: ['parent.name'],
-  } }))
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name', 'tags'] } })
 })
 
 it('edits tags in a list with the current row grant and sends only the tag keys at the accepted version', async () => {
@@ -1885,28 +1874,17 @@ const compactPath = '/api/web/records/Order/layouts/compact'
 const photo = { ...field, type: 'image', attributes: [{ ...field.attributes[0], key: 'photo', kind: 'json' }] }
 const withPhoto = { ...schema, titleField: 'name', fields: { name: field, photo: { ...photo, settings: { mode: 'avatar' } } } }
 
-it('requests an avatar only after enabling list images and drops it when a row rule hides the field', async () => {
+it('omits legacy list images and does not request the compact layout', async () => {
   const connect = live()
   const { calls } = await open(data, withPhoto)
   await option('List · for me')
   const list = connect()
   expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false } })
   list.page(1, 'First')
-  calls.mockResolvedValueOnce(new Response(null, { status: 404 }))
   await option('Configure')
   const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
-  await userEvent.click(await dialog.findByRole('combobox', { name: 'Row image' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Avatar' }))
-  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({
-    query: { fields: ['name', 'photo'], includeAvatar: true, includeCover: false },
-  }))
-  const avatar = { id: second, width: 100, height: 100 }
-  list.page(2, 'First', '', 1, { avatar })
-  const row = within(await screen.findByRole('listitem'))
-  expect(row.getByText('F')).toBeVisible()
-  list.page(2, 'First', '', 2, { avatar, ruleStates: { photo: { visible: false } } })
-  expect(row.queryByText('F')).toBeNull()
+  expect(dialog.queryByRole('combobox', { name: 'Row image' })).toBeNull()
+  expect(calls.mock.calls.map(([path]) => path)).not.toContain(compactPath)
 })
 
 it.each(['avatar', 'cover'])('shows only authorized gallery %ss, dropping the projection while hidden', async mode => {
@@ -2013,7 +1991,6 @@ it('continues a live list by cursor while Gallery still uses actual short-page o
   expect(list.sent[0]).not.toHaveProperty('query.includeTotal')
   list.page(1, 'First', 'next')
   expect(await screen.findByRole('listitem')).toHaveTextContent('First')
-  await option('Single line')
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   calls.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 1, values: { name: 'Second' } }] }))
   const viewport = document.querySelector('[data-list-scroll]')!

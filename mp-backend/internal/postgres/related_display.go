@@ -361,7 +361,7 @@ func (in *ruleInputs) projectRelatedDraft(out *records.DraftProjection, keys []s
 		return err
 	}
 	rows := []records.Row{{ID: root.ID}}
-	pending := make([][]displayRequest, formula.MaxHops)
+	pending := make([][]displayRequest, formula.DefaultMaxHops)
 	for i := range plan.paths {
 		err := in.projectDraftPath(root, &plan.paths[i], &rows[0], pending)
 		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {

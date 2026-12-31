@@ -49,15 +49,16 @@ type Conflict struct {
 }
 
 type NativeReview struct {
-	Revision     string                              `json:"revision"`
-	Digest       string                              `json:"digest,omitempty"`
-	Objects      []string                            `json:"objects"`
-	Catalogs     []string                            `json:"catalogs,omitempty"`
-	Dependencies map[string][]string                 `json:"dependencies"`
-	External     map[string]string                   `json:"external"`
-	Conflicts    []Conflict                          `json:"conflicts"`
-	Records      int                                 `json:"records"`
-	Matches      map[string][]records.DuplicateMatch `json:"matches"`
+	CreationChanges []metadata.CreationChange           `json:"creationChanges,omitempty"`
+	Revision        string                              `json:"revision"`
+	Digest          string                              `json:"digest,omitempty"`
+	Objects         []string                            `json:"objects"`
+	Catalogs        []string                            `json:"catalogs,omitempty"`
+	Dependencies    map[string][]string                 `json:"dependencies"`
+	External        map[string]string                   `json:"external"`
+	Conflicts       []Conflict                          `json:"conflicts"`
+	Records         int                                 `json:"records"`
+	Matches         map[string][]records.DuplicateMatch `json:"matches"`
 }
 
 type NativeRepository interface {
@@ -152,7 +153,10 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 // A missing selector then means no members of that kind.
 func (in NativeImport) selected() (map[string]json.RawMessage, []records.Node, error) {
 	pack := in.Package
-	if pack.Format != nativeFormat || pack.Version != 1 || len(pack.Objects) > records.MaxRequestRecords || len(pack.Records) > records.MaxRequestRecords {
+	if pack.Format != nativeFormat {
+		return nil, nil, &records.FieldError{Path: "/format", Code: "invalid_package_value"}
+	}
+	if pack.Version != 1 || len(pack.Objects) > records.MaxRequestRecords || len(pack.Records) > records.MaxRequestRecords {
 		return nil, nil, records.ErrInvalid
 	}
 	objects := map[string]json.RawMessage{}
@@ -163,13 +167,13 @@ func (in NativeImport) selected() (map[string]json.RawMessage, []records.Node, e
 	} else {
 		for _, key := range in.Objects {
 			if pack.Objects[key] == nil || objects[key] != nil {
-				return nil, nil, records.ErrInvalid
+				return nil, nil, &records.FieldError{Path: "/objects", Code: "incompatible_mapping"}
 			}
 			objects[key] = pack.Objects[key]
 		}
 		for _, id := range in.Records {
 			if ids[id] {
-				return nil, nil, records.ErrInvalid
+				return nil, nil, &records.FieldError{Path: "/records", Code: "incompatible_mapping"}
 			}
 			ids[id] = true
 		}
@@ -187,7 +191,7 @@ func (in NativeImport) selected() (map[string]json.RawMessage, []records.Node, e
 		}
 	}
 	if len(ids) > 0 || len(rows)+len(objects) == 0 {
-		return nil, nil, records.ErrInvalid
+		return nil, nil, &records.FieldError{Path: "/records", Code: "incompatible_mapping"}
 	}
 	return objects, rows, nil
 }
@@ -217,6 +221,12 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		}
 		candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
 		if err != nil {
+			// Do not expose compiler messages, file paths or unrelated objects.
+			if errors.Is(err, metadata.ErrInvalidChange) {
+				if issue, ok := metadata.ObjectChangeIssue(err); ok && objects[issue.Object] != nil {
+					return empty, &records.FieldError{Object: issue.Object, Field: issue.Field, Path: issue.Path, Code: issue.Code, Params: issue.Params}
+				}
+			}
 			return empty, err
 		}
 		if candidate.Digest() == out.Revision {

@@ -91,7 +91,7 @@ export function DraftRequired({ dark, field, conditions, update }: {
     <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />
 }
 
-export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, fieldTypes,
+export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, maxHops, fieldTypes,
   drafts, local, prepareBackground, canUpdateAll, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
@@ -100,6 +100,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   types: string[]
   object: string
   objects: ObjectSummary[]
+  maxHops?: number
   fieldTypes: Manager['fieldTypes']
   drafts?: DraftField[]
   local: string[]
@@ -144,7 +145,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
       prepareBackground?.()
       apply(field, changed)
     } } : undefined,
-    update: settings => update({ settings }), object, objects, fieldTypes, drafts, local, creating: true,
+    update: settings => update({ settings }), object, objects, maxHops, fieldTypes, drafts, local, creating: true,
     stage: field.pipeline, required: field.required || !!field.when }
   const catalog = catalogs[field.catalog]
   const requiredControl = !generated.has(field.type) && field.type !== 'image' && setting(summary, 'required')?.editable !== false &&

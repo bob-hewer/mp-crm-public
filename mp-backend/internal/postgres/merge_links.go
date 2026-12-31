@@ -103,9 +103,11 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string, plan *mergePlan
 			for _, id := range ids {
 				wanted := []records.Ref{target}
 				if members != nil {
-					wanted = slices.DeleteFunc(members[id], func(ref records.Ref) bool { return ref == source })
-					if !slices.Contains(wanted, target) {
-						wanted = append(wanted, target)
+					wanted = members[id]
+					if slices.Contains(wanted, target) {
+						wanted = slices.DeleteFunc(wanted, func(ref records.Ref) bool { return ref == source })
+					} else if at := slices.Index(wanted, source); at >= 0 {
+						wanted[at] = target
 					}
 				}
 				remaining -= len(wanted)

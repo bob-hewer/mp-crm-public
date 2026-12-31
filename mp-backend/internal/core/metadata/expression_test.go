@@ -90,6 +90,11 @@ func TestStoredCurrentTimeDependencies(t *testing.T) {
 		}))
 	}
 	for _, source := range []string{
+		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MAX({peers.today})"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
+		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers.today","aggregate":"max"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
+		`{"fields":{"clockDay":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},
+			"peers":{"type":"relation_many"},
+			"summary":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers","aggregate":"count","filter":{"op":"not","args":[{"field":"clockDay","op":"isNull"}]}}}}},"relations":{"peers":{"targets":["Item"]}}}`,
 		`{"fields":{"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"NOW()"}}}}}`,
 		`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{today}"}}}}}`,
 	} {
@@ -99,6 +104,17 @@ func TestStoredCurrentTimeDependencies(t *testing.T) {
 	}
 	if c, err := load(`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"live":{"type":"expression","settings":{"expressionTemplate":{"source":"{today}"}}}}}`); err != nil || c == nil {
 		t.Errorf("virtual clock dependency rejected: %v", err)
+	}
+}
+
+func TestIndexedProjectionDiagnostics(t *testing.T) {
+	for _, path := range []string{"children.-1.name", "children.01.name", "parent.0.name", "children.0.1.name"} {
+		raw := `{"fields":{"parent":{"type":"relation"},"children":{"type":"relation_many"},"result":{"type":"expression","settings":{"expressionTemplate":{"source":"{` + path + `}"}}}},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": raw}))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Field != "result" || issue.Code != "invalid_expression" || issue.Params["start"] == nil {
+			t.Errorf("%s: %v, %+v", path, err, issue)
+		}
 	}
 }
 
@@ -372,5 +388,43 @@ func TestExpressionCurrencyBinding(t *testing.T) {
 	issue, ok := ObjectChangeIssue(err)
 	if !ok || issue.Params["start"] != 6 || issue.Params["end"] != 20 || issue.Params["node"] != "field" || issue.Params["actual"] != "text" || issue.Params["expected"] == nil {
 		t.Error(issue, err)
+	}
+}
+
+func TestCatalogExpressionHopLimit(t *testing.T) {
+	const doc = `{"fields":{
+		"price":{"type":"decimal"},
+		"parent":{"type":"relation"},
+		"children":{"type":"relation_many"},
+		"cost":{"type":"lookup","settings":{"calculation":{"path":"parent.parent.parent.price"}}},
+		"total":{"type":"rollup","settings":{"calculation":{"path":"parent.children.price","aggregate":"sum","filter":{"op":"gt","field":"parent.parent.price","value":10}}}}
+	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+	files := sourceFiles(map[string]string{"definition/objects/Item.json": doc})
+	load := func(maxHops int) (*Catalog, error) {
+		return (Compiler{MaxHops: &maxHops}).LoadPublicationMessages(resources.Factory(), files, nil, nil, nil, nil, nil, nil, nil)
+	}
+	if _, err := load(3); err == nil {
+		t.Fatal("rollup condition starts two links away")
+	}
+	c, err := load(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ManagerView().MaxHops != 4 {
+		t.Fatal("manager lost the active limit")
+	}
+	for key, valid := range map[string]bool{
+		"parent.parent.parent.parent.price":            true,
+		"parent.parent.children.0.parent.price":        true,
+		"parent.parent.parent.parent.parent.price":     false,
+		"parent.parent.children.1.parent.parent.price": false,
+		"parent.children.1.children.price":             false,
+	} {
+		if _, err := c.QueryPath("Item", key, false); (err == nil) != valid {
+			t.Errorf("path %q: %v", key, err)
+		}
+	}
+	if _, err := Load(resources.Factory(), files); err == nil {
+		t.Fatal("one installation changed the default for another")
 	}
 }

@@ -335,7 +335,8 @@ it('releases a booking against both current versions and safely repeats a lost r
   const done = vi.fn()
   const keys: (string | null)[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, values: { name: 'Studio', taskId },
+    if (url.endsWith('Occupancy/query')) return Response.json({ items: [] })
+    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, bookingActions: ['delete'], values: { name: 'Studio', taskId },
       relationAccess: { task: { canOpen: true } } })
     if (url.endsWith('Task/' + taskId)) return Response.json({ id: taskId, version: 12, values: {} })
     expect(url).toBe('/api/web/planning/reservations/release')
@@ -345,6 +346,11 @@ it('releases a booking against both current versions and safely repeats a lost r
     return new Response(null, { status: 204 })
   }))
   mount(<BookingDialog {...booking} bookingId={id} done={done} />)
+  await screen.findByRole('dialog', { name: 'Booking details' })
+  expect(screen.queryByText('Release this booking for all its resources?')).toBeNull()
+  await userEvent.click(await screen.findByRole('button', { name: 'Release booking' }))
+  expect(keys).toEqual([])
+  await screen.findByText('Release this booking for all its resources?')
   const release = await screen.findByRole('button', { name: 'Release booking' })
   await waitFor(() => expect(release).toBeEnabled())
   await userEvent.click(release)
@@ -358,7 +364,8 @@ it('releases a booking against both current versions and safely repeats a lost r
 it('keeps the dates when releasing a closed task and does not offer a conflicting schedule change', async () => {
   const done = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, values: {
+    if (url.endsWith('Occupancy/query')) return Response.json({ items: [] })
+    if (url.endsWith('Booking/' + id)) return Response.json({ id, version: 7, bookingActions: ['delete'], values: {
       name: 'Studio', taskId, performerId: null, start: '2026-03-01T10:00:00Z', end: '2026-03-01T11:00:00Z',
     }, relationAccess: { task: { canOpen: true } } })
     if (url.endsWith('Task/' + taskId)) return Response.json({ id: taskId, version: 12, values: { status: 'completed' } })
@@ -369,6 +376,7 @@ it('keeps the dates when releasing a closed task and does not offer a conflictin
   mount(<BookingDialog {...booking} bookingId={id} done={done} />)
   await screen.findByText('Studio')
   expect(screen.queryByRole('button', { name: 'Edit booking' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Release booking' }))
   expect(screen.getByText('The closed task keeps its schedule.')).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Release booking' }))
   await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))

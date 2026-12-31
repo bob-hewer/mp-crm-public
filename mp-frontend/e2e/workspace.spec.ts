@@ -1,3 +1,4 @@
+import { expectRoundArrow } from './workspace-fixture'
 import { expect, test } from './iam'
 import { expectDanger, expectNonDestructive } from './danger'
 import { expectBoardFit } from './board-layout'
@@ -3432,6 +3433,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   expect(attached.bottom).toBe(closed.bottom)
   expect(attached.top).toBeLessThan(closed.top)
   await expect(send).toBeInViewport({ ratio: 1 })
+  await expectRoundArrow(send)
   await editor.press('Shift+Enter')
   const multiline = await bounds()
   expect(multiline.bottom).toBe(closed.bottom)
@@ -3450,6 +3452,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   for (let i = 0; i < 5; i++) await editor.dispatchEvent('drop', { dataTransfer: file })
   await expect(form.getByText('demo.zip')).toHaveCount(7)
   await expect(send).toBeInViewport({ ratio: 1 })
+  await expectRoundArrow(send)
   await expect(form.getByRole('button', { name: 'Attach files' })).toBeInViewport({ ratio: 1 })
 })
 
@@ -4669,12 +4672,12 @@ for (const concurrent of [false, true]) test(concurrent
 
 test('field and section menus edit one creation setting across placements', async ({ page }) => {
   let revision = 'a'.repeat(64)
-  let allowCreate = false
+  let allowCreateRelation = false
   const saved: unknown[] = []
   const owner = () => ({ ...schema, revision, fields: { ...fields,
-    people: { ...peopleField, inverseField: 'owner', createTargets: allowCreate ? ['Person'] : [], allowCreateEditable: true, settings: { ...peopleField.settings, allowCreate } },
+    people: { ...peopleField, inverseField: 'owner', createTargets: allowCreateRelation ? ['Person'] : [], allowCreateEditable: true, settings: { ...peopleField.settings, allowCreateRelation } },
   } })
-  const field = { type: 'relation_many', settings: { label: 'People', allowCreate, description: 'Address book' } }
+  const field = { type: 'relation_many', settings: { label: 'People', allowCreateRelation, description: 'Address book' } }
   const relations = { people: { targets: ['Person'], inverseOf: 'owner' } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
@@ -4693,13 +4696,13 @@ test('field and section menus edit one creation setting across placements', asyn
       revision, fieldTypes: [], relationTargets: ['Person'], objects: [{
         key: 'Order', open: true, instance: true, addRelations: true, addFields: true,
         fields: [{ key: 'people', open: true, properties: [
-          { path: '/settings/allowCreate', editable: true, value: allowCreate },
+          { path: '/settings/allowCreateRelation', editable: true, value: allowCreateRelation },
         ] }],
       }],
     } })
     const body = route.request().postDataJSON()
     saved.push(body)
-    allowCreate = body.objects.Order.fields.people.settings.allowCreate
+    allowCreateRelation = body.objects.Order.fields.people.settings.allowCreateRelation
     revision = 'b'.repeat(64)
     return route.fulfill({ json: { revision } })
   })
@@ -4744,7 +4747,7 @@ test('field and section menus edit one creation setting across placements', asyn
   await page.keyboard.press('Escape')
   await finishLayout(page)
   expect(saved).toEqual([{ revision: 'a'.repeat(64), objects: { Order: { relations, fields: {
-    people: { ...field, settings: { ...field.settings, allowCreate: true } },
+    people: { ...field, settings: { ...field.settings, allowCreateRelation: true } },
   } } } }])
   await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
   await editLayout(page)
@@ -4755,7 +4758,7 @@ test('field and section menus edit one creation setting across placements', asyn
 
 for (const restriction of ['field', 'inverse'] as const) {
   test('a to-many table respects the ' + restriction + ' restriction on creation independently of linking', async ({ page }) => {
-    const people = restriction === 'field' ? { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } } :
+    const people = restriction === 'field' ? { ...peopleField, settings: { ...peopleField.settings, allowCreateRelation: false } } :
       { ...peopleField, createTargets: [] }
     const owner = { ...schema, fields: { ...fields, people } }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -4998,7 +5001,7 @@ for (const [view, source, target] of [
     const person = { id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', version: 1, values: { name: 'Anna' } }
     const single = view === 'one'
     const other = target === 'dialog' ? 'panel' : 'dialog'
-    const people = { ...peopleField, settings: { label: 'People', allowCreate: true }, ...single && {
+    const people = { ...peopleField, settings: { label: 'People', allowCreateRelation: true }, ...single && {
       type: 'relation', relation: 'one', multiple: false, attributes: [
         { key: 'personId', role: 'id', kind: 'uuid', sortable: false },
         { key: 'personName', role: 'name', kind: 'text', sortable: false },
@@ -5090,7 +5093,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     const draft = view === 'draft'
     const submit = draft ? 'Add to draft' : 'Create record'
     const people = { ...peopleField, inverseField: 'orders',
-      settings: { label: 'People', ...view !== 'tags' && view !== 'rows' && { allowCreate: true } },
+      settings: { label: 'People', ...view !== 'tags' && view !== 'rows' && { allowCreateRelation: true } },
       ...single && { type: 'relation', relation: 'one', multiple: false, attributes: [
         { key: 'personId', role: 'id', kind: 'uuid', sortable: false },
         { key: 'personName', role: 'name', kind: 'text', sortable: false },
@@ -5115,7 +5118,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
-      { object: 'Person', navigation: false, allowManualCreate: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
+      { object: 'Person', navigation: false, allowCreateManual: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -5372,7 +5375,7 @@ for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps bot
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: fields.name, company: {
       type: 'relation', multiple: false, create: true, update: true, relation: 'one', targets: ['Company'],
-      settings: { label: 'Company', allowCreate: true }, attributes: [
+      settings: { label: 'Company', allowCreateRelation: true }, attributes: [
         { key: 'companyId', role: 'id', kind: 'uuid', sortable: false },
         { key: 'companyName', role: 'name', kind: 'text', sortable: false },
       ],
@@ -5465,6 +5468,10 @@ for (const mixed of [false, true]) test('a draft table reorders links without re
     return route.fulfill({ json: { id, revision: req.method() === 'PATCH' ? 2 : 1, related, values: { people } } })
   })
   await page.goto('/crm/Order/draft/' + id)
+  if (mixed) {
+    await expect(card.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+    await expect(table.getByRole('button', { name: 'Move down Ben' })).toHaveCount(0)
+  }
   await table.getByRole('button', { name: 'Move up Ben' }).click()
   if (mixed) {
     const retry = card.getByRole('button', { name: 'Retry', exact: true })

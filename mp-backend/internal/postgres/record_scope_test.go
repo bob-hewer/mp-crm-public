@@ -117,10 +117,10 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	}
 	links := ownValues["peers"].([]any)
 	// The link names are readable on this row. Its IDs are hidden, so even
-	// the shared member cannot be opened through the relation.
+	// the shared member cannot be opened. Masking must preserve link order.
 	if !reflect.DeepEqual(links, []any{
-		map[string]any{"name": "Hidden", "canOpen": false},
 		map[string]any{"name": "Shared", "canOpen": false},
+		map[string]any{"name": "Hidden", "canOpen": false},
 	}) {
 		t.Fatal("expected non-navigable labels", links)
 	}

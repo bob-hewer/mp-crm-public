@@ -103,10 +103,10 @@ func (t *recordTx) loadPageMembers(links []pageLink) error {
 	for i, link := range links {
 		table, key, value := t.projectedRelationStorage(link.binding, &args)
 		ids := addArg(&args, link.anchors)
-		parts[i] = fmt.Sprintf("SELECT %d AS slot,e.%s AS anchor,e.%s AS member FROM %s e WHERE e.%s = ANY(%s::text[]::uuid[])", i, key, value, table, key, ids)
+		parts[i] = fmt.Sprintf("SELECT %d AS slot,e.%s AS anchor,e.%s AS member,%s AS position FROM %s e WHERE e.%s = ANY(%s::text[]::uuid[])", i, key, value, relationPosition(link.binding, "e"), table, key, ids)
 		links[i].members = make(map[string][]records.Ref, len(link.anchors))
 	}
-	stmt := "SELECT e.anchor::text,i.object_key,i.id::text,e.slot FROM (" + strings.Join(parts, " UNION ALL ") + ") e" + activeMemberJoin("e.member") + " ORDER BY e.slot,e.anchor,i.object_key,i.id"
+	stmt := "SELECT e.anchor::text,i.object_key,i.id::text,e.slot FROM (" + strings.Join(parts, " UNION ALL ") + ") e" + activeMemberJoin("e.member") + " ORDER BY e.slot,e.anchor,e.position NULLS FIRST,i.object_key,i.id"
 	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return err

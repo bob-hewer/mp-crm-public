@@ -171,7 +171,7 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Activity.json": {Data: []byte(`{"fields":{
-		  "customer":{"type":"relation","settings":{"label":"Customer","allowCreate":true,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}},
+		  "customer":{"type":"relation","settings":{"label":"Customer","allowCreateRelation":true,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}},
 		  "links":{"type":"parent_many"},
 		  "private":{"type":"relation"},
 		  "noLabel":{"type":"relation_many"},
@@ -200,7 +200,7 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 	}
 	for key, label := range map[string]string{"customer": "customerName", "links": "linksNames"} {
 		field := schema.Fields[key]
-		if field.Create || field.Update || field.Multiple != (key == "links") || len(field.Targets) != 0 || len(field.Rules) != 0 || field.Settings["allowCreate"] != nil || len(field.Attributes) != 1 {
+		if field.Create || field.Update || field.Multiple != (key == "links") || len(field.Targets) != 0 || len(field.Rules) != 0 || field.Settings["allowCreateRelation"] != nil || len(field.Attributes) != 1 {
 			t.Errorf("%s should only describe a read-only label: %+v", key, field)
 			continue
 		}
@@ -215,6 +215,50 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 	for _, key := range []string{"private", "noLabel", "internal"} {
 		if field, ok := schema.Fields[key]; ok {
 			t.Errorf("unexpected %s in schema: %+v", key, field)
+		}
+	}
+}
+
+// A one-sided multi-link must keep the submitted order even when the
+// members have different concrete types or point back to the same object.
+func TestRelationOrderPolymorphicAndSelf(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, typeFixture())
+	makeRow := func(object, name string) records.Row {
+		t.Helper()
+		return fCreate(t, repo, p, object, map[string]any{"name": name})
+	}
+	a, b := makeRow("Activity", "first"), makeRow("Activity", "second")
+	order, project := makeRow("Order", "order"), makeRow("Project", "project")
+	root := makeRow("Activity", "root")
+	links := []any{map[string]any{"id": project.ID, "parentType": "Project"}, map[string]any{"id": order.ID, "parentType": "Order"}}
+	items := []any{map[string]any{"id": b.ID}, map[string]any{"id": a.ID}}
+	for _, field := range []string{"both", "links", "items"} {
+		change := map[string]any{"links": links, "items": items}
+		if field != "both" {
+			slices.Reverse(change[field].([]any))
+			change = map[string]any{field: change[field]}
+		}
+		if _, err := repo.Update(ctx, p, "Activity", root.ID, records.Change{Version: root.Version, Values: change}); err != nil {
+			t.Fatal(field, err)
+		}
+		var err error
+		root, err = repo.Get(ctx, p, "Activity", root.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string][]any{"links": links, "items": items} {
+			got, _ := root.Values[key].([]any)
+			if len(got) != len(want) {
+				t.Fatalf("after %s, %s: %v", field, key, got)
+			}
+			for i, item := range want {
+				for attr, value := range item.(map[string]any) {
+					if got[i].(map[string]any)[attr] != value {
+						t.Fatalf("after %s, %s: want %v, got %v", field, key, want, got)
+					}
+				}
+			}
 		}
 	}
 }

@@ -8,13 +8,15 @@ import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { missingInput, TransitionDialog } from './TransitionDialog'
+import { missingFields } from './pipeline'
 import { RecordInput } from './RecordInput'
 import { CrmField } from '../ui/CrmField'
 import { SelectControl } from '../ui/ChoiceControls'
 import { canReassignTask } from './task-summary'
 import { proposedTaskPlacement } from './task-fields'
 import { allowsTaskStatus } from './task-completion'
-import { stageOutcome, useTaskStages } from './task-stages'
+import { stageOutcome, useTaskStages, useTaskColumnRules } from './task-stages'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
@@ -61,6 +63,8 @@ export function useTaskEditor({ dark, csrfToken, fields }: Base & { fields?: rea
 }
 
 type QuickEntry = {
+  required?: string[]
+  stage?: RecordRow
   initial: RecordValues; compact?: boolean; onCreated?: (row: RecordRow) => void
   taskContext?: { object: string; id: string }; parentTitle?: string; onClose?: () => void
 }
@@ -339,6 +343,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     mutationFn: async () => taskDraft.parse(await request(root + '/drafts',
       { method: 'POST', csrfToken, idempotencyKey: key({}) })),
     onSuccess: draft => updateDraft(draft),
+    onError: () => setAsking(false),
   })
   function ensureDraft() {
     if (draft) return
@@ -351,6 +356,29 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const permitted = useRef(authorized)
   useLayoutEffect(() => { permitted.current = authorized && !rights.isFetching })
   const attempted = useRef<TaskChange[]>([])
+  const [requested, setRequested] = useState<string[]>([])
+  const [asking, setAsking] = useState(false)
+  function dismissPrompt() {
+    setAsking(false)
+    setRequested([])
+    save.reset()
+    if (hint.isEnabled) void hint.refetch()
+  }
+  const compact = inline && edit.compact
+  // Reuse the authorized column editor projection only after input starts.
+  // A hidden rule or a slow response must not block server-side validation.
+  const hint = useTaskColumnRules(schema, destination, compact && schema.kanban?.manage && schema.kanban.entryRequired &&
+    (draft || input.name) ? edit.stage : undefined)
+  function askForFields(keys: string[]) {
+    if (!compact || !keys.length) return false
+    setRequested(old => [...new Set([...old, ...keys])])
+    setAsking(true)
+    return true
+  }
+  function draftMissing(current: TaskDraft) {
+    const issue = new RecordRequestError(422, undefined, current.issues)
+    return missingFields(issue, 'Task', current.id)
+  }
   const writing = useRef(false)
   const save = useMutation({
     ...quiet,
@@ -366,10 +394,22 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         const current = draft ?? await opening.current!
         const draftPath = root + '/drafts/' + current.id
         let accepted = current
-        if (Object.keys(commands).length) {
-          const body = { revision: current.revision, values: commands }
-          accepted = taskDraft.parse(await request(draftPath, { method: 'PATCH', csrfToken, body }))
-          if (accepted.id !== current.id) throw new RecordRequestError(409)
+        try {
+          if (Object.keys(commands).length) {
+            const body = { revision: current.revision, values: commands }
+            accepted = taskDraft.parse(await request(draftPath, { method: 'PATCH', csrfToken, body }))
+            if (accepted.id !== current.id) throw new RecordRequestError(409)
+          }
+        } catch (reason) {
+          if (askForFields(missingFields(reason, 'Task', current.id))) return
+          throw reason
+        }
+        // Draft validation may already know every missing input. Do not
+        // consume the draft or wait for an additional failed create request.
+        if (askForFields(draftMissing(accepted))) {
+          updateDraft(accepted)
+          setEdits({})
+          return
         }
         try {
           return recordRow.parse(await request(draftPath + '/save', {
@@ -380,6 +420,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           // save closes the form without refetching candidates for a deleted draft.
           updateDraft(accepted)
           setEdits({})
+          if (askForFields(missingFields(reason, 'Task', current.id))) return
           throw reason
         }
       } else if (edit.row && edit.object === 'Task') {
@@ -446,6 +487,19 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   // renders isPending. Only one operation may consume this draft revision.
   function writeDraft(operation: 'apply' | 'submit' | 'discard' | { backlog: string }) {
     if (writing.current) return
+    if (compact && operation === 'submit' && !asking) {
+      // A conditional requirement belongs to the exact preview that
+      // produced it. Re-evaluate edited drafts on the server after cancel.
+      const preview = draft && draft.revision > 1 && Object.keys(commands).length ? undefined : draft
+      const known = [...edit.required ?? [], ...hint.isError ? [] : hint.data?.required ?? [],
+        ...preview ? draftMissing(preview) : [],
+        ...Object.keys(schema.fields).filter(name => editableTaskField(schema, name, true) &&
+          (preview?.ruleStates?.[name]?.required ?? schema.fields[name].settings?.required === true))]
+      if (askForFields(known.filter(name => missingInput(schema.fields[name], name, values)))) {
+        ensureDraft()
+        return
+      }
+    }
     writing.current = true
     save.mutate(operation)
   }
@@ -536,8 +590,18 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       !((edit.initial.parentTaskId || edit.taskContext) && (name === 'list' || name === 'parentTask')) &&
       editableTaskField(schema, name, true) && source?.ruleStates?.[name]?.visible !== false &&
       source?.ruleStates?.[name]?.editable !== false
+    const prompt = asking && !!visible && !!draft
+    const denied = requested.some(name => !available(name))
     return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
-      <QuickTaskForm dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
+      {asking && !draft && <Modal open title={title} onClose={dismissPrompt}>
+        <ShellLoading>{t('loading')}</ShellLoading>
+      </Modal>}
+      {prompt && <TransitionDialog dark={dark} schema={schema} csrfToken={csrfToken} title={title}
+        row={visible} required={requested} draftRevision={draft.revision} pending={busy} denied={denied}
+        fieldFor={name => localize(name, schema.fields[name])} confirmLabel={text('save')}
+        error={error} clear={save.reset} close={dismissPrompt}
+        onDraftChange={change} submit={() => writeDraft('submit')} />}
+      <QuickTaskForm reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}
         submit={() => writeDraft('submit')} discard={() => {
           if (!draft && !opening.current) close()
@@ -549,7 +613,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           candidateIds={name === 'assignee' ? eligible : undefined}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
-        {bookingConflict || !!error && <Alert inline={edit.compact} dark={dark} tone="error" title={problem(error)} description={issueText} />}
+        {bookingConflict || !prompt && !!error && <Alert inline={edit.compact} dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>
     </FieldSet>
   }

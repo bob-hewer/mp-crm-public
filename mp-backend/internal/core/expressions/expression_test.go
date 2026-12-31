@@ -32,7 +32,7 @@ func TestSharedTreeAndPaths(t *testing.T) {
 func TestRejectInvalidCondition(t *testing.T) {
 	for _, raw := range []string{
 		`{"field":"name","op":"eq","value":{"field":"name","other":1}}`,
-		`{"field":"name","op":"eq","value":{"field":"a.b.c.d"}}`,
+		`{"field":"name","op":"eq","value":{"field":"a.b.c.2"}}`,
 		`{"field":"name","op":"eq","value":null}`,
 		`{"field":"name","op":"isNull","value":null}`,
 		`{"op":"and","args":[]}`,
@@ -44,7 +44,7 @@ func TestRejectInvalidCondition(t *testing.T) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
-	for _, s := range []string{"a = null", "a = 1..3", "a = 1#", "a = .b", "a = a..b", "a = b.c.d.e", "a.b.c.d = 1", "a has b", "a = 1 or", "(a = 1", "a = 1)", strings.Repeat("not ", 10) + "a = 0", strings.Repeat("a = 1 or ", 63) + "a = 1", strings.Repeat(" ", 16<<10) + "a = 1"} {
+	for _, s := range []string{"a = null", "a = 1..3", "a = 1#", "a = .b", "a = a..b", "a = b.c.d.2", "a.b.c.2 = 1", "a has b", "a = 1 or", "(a = 1", "a = 1)", strings.Repeat("not ", 10) + "a = 0", strings.Repeat("a = 1 or ", 63) + "a = 1", strings.Repeat(" ", 16<<10) + "a = 1"} {
 		if _, err := Parse(nil, s); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted %.80q", s)
 		}

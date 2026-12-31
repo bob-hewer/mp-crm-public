@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/metadata/instance"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/storage"
@@ -24,10 +26,11 @@ import (
 
 // Installation settings belong to the daemon, never the calling CLI process.
 type installation struct {
-	app      *App
-	cfg      config.Config
-	dir      string
-	settings *config.Settings
+	app                  *App
+	cfg                  config.Config
+	dir                  string
+	settings             *config.Settings
+	reportCreationChange func(metadata.CreationChange)
 }
 
 type installed struct {
@@ -108,7 +111,10 @@ func requiresMigration(err error) bool {
 	return errors.Is(err, publication.ErrMigrationRequired) || errors.Is(err, postgres.ErrServiceMigrationRequired)
 }
 
-func (i installation) migrate(ctx context.Context) error {
+func (i installation) migrate(ctx context.Context, output io.Writer) error {
+	i.reportCreationChange = func(change metadata.CreationChange) {
+		fmt.Fprintf(output, "Review %s.%s: %s now follow the field creation switch. Target settings and permissions still apply.\n", change.Object, change.Field, strings.Join(change.Targets, ", "))
+	}
 	migration, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	db, err := postgres.Open(migration, i.cfg.Postgres)
@@ -152,7 +158,12 @@ func (i installation) prepare(ctx context.Context, db *postgres.Service, apply b
 			source = ""
 		}
 	}
+	hops, err := db.ExpressionMaxHops(ctx, i.cfg.ExpressionMaxHops)
+	if err != nil {
+		return nil, installError("read stored expression paths", err)
+	}
 	catalog := databaseCatalogService(source, metadataDir, db)
+	catalog.ConfigureExpressionDepth(hops)
 	keyReader := storage.ReadCredentialKey
 	if !apply {
 		if err := catalog.LoadAccepted(ctx); err != nil {
@@ -185,7 +196,7 @@ func (i installation) prepare(ctx context.Context, db *postgres.Service, apply b
 		return nil, installError("read the private webhook key", err)
 	}
 	if apply {
-		if err := catalog.Publish(ctx); err != nil {
+		if _, err := catalog.PublishWithReview(ctx, i.reportCreationChange); err != nil {
 			return nil, installError("publish CRM metadata and record schema", err)
 		}
 	}

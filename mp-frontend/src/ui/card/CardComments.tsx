@@ -328,7 +328,7 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
             </Field.Root>}
             <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
               onMouseDown={event => event.preventDefault()} pressed={format} onPressedChange={setFormat} disabled={busy} />
-            <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconArrowUp />}
+            <ButtonControl type="submit" className="ms-auto rounded-full!" label={t('send')} iconOnly leading={<IconArrowUp />}
               disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
           </div>
         </div>

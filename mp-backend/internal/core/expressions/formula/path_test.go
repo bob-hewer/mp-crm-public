@@ -6,7 +6,7 @@ import (
 )
 
 func TestPathAndBindingBoundaries(t *testing.T) {
-	for path, want := range map[string]bool{"a": true, "company.region.code": true, "company.region.city.code": false, "": false, "test.": false, "$source.name": false} {
+	for path, want := range map[string]bool{"a": true, "artists.0.company.name": true, "artists.1.company.owner.name": true, "artists.01.name": false, "artists.1.2.name": false, "artists.2": false, "company.region.code": true, "company.region.city.code": true, "": false, "test.": false, "$source.name": false} {
 		if ValidPath(path) != want {
 			t.Error(path)
 		}

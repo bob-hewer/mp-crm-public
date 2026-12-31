@@ -16,8 +16,23 @@ import (
 )
 
 type systemSettings struct {
+	expressionMaxHops int
 	*config.Settings
 	installation installation
+}
+
+func (s systemSettings) Environment() (string, []config.Variable) {
+	revision, rows := s.Settings.Environment()
+	s.includeEffectiveDepth(rows)
+	return revision, rows
+}
+
+func (s systemSettings) includeEffectiveDepth(rows []config.Variable) {
+	for i := range rows {
+		if rows[i].Name == "MP_EXPRESSION_MAX_HOPS" {
+			rows[i].Effective = &s.expressionMaxHops
+		}
+	}
 }
 
 func (s systemSettings) Save(revision string, changes []config.Change, admin web.EnvironmentAdmin) (string, []config.Variable, error) {
@@ -54,7 +69,9 @@ func (s systemSettings) Save(revision string, changes []config.Change, admin web
 		return "", nil, err
 	}
 	if !restart {
-		return s.Publish(revision, next)
+		revision, rows, err := s.Publish(revision, next)
+		s.includeEffectiveDepth(rows)
+		return revision, rows, err
 	}
 	if err := s.Stage(revision, next); err != nil {
 		if !errors.Is(err, config.ErrSettingsConflict) {

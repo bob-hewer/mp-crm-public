@@ -1,6 +1,9 @@
 package postgres
 
-import "mpcrm/internal/core/records"
+import (
+	"errors"
+	"mpcrm/internal/core/records"
+)
 
 func (t *recordTx) allowBooking() error {
 	if err := t.allow("Booking", "read"); err != nil {
@@ -126,4 +129,90 @@ func lockBookingSchedule(row *records.Row) {
 		state.Editable = new(false)
 		row.RuleStates[key] = state
 	}
+}
+
+// Booking and Occupancy do not allow direct edits. Only the detail view
+// needs command hints for this specific set of resources and linked task.
+func (t *recordTx) bookingActions(id string) (actions []string, err error) {
+	unavailable := func(err error) bool {
+		return errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrConflict)
+	}
+	// A detail can be readable even if the linked task or slots aren't.
+	defer func() {
+		if unavailable(err) {
+			actions, err = nil, nil
+		}
+	}()
+	plan := &reservationPlan{id: id, prior: map[string]savedAllocation{}}
+	if err := t.planningRead("Booking", []string{id}, "taskId", "performerId"); err != nil {
+		return nil, err
+	}
+	if err := t.readReservation(plan); err != nil {
+		return nil, err
+	}
+	ids := sortedKeys(plan.prior)
+	if err := t.planningRead("PlanningResource", ids, "capacity", "wipLimit", "timeZone"); err != nil {
+		return nil, err
+	}
+	responsible, closed := plan.createdByActor, false
+	if plan.task != "" {
+		closed, responsible, err = t.reservationTask(plan.task)
+		if err != nil {
+			return nil, err
+		}
+		if !closed {
+			if err := t.checkAccess(records.Ref{Object: "Task", ID: plan.task}, "update", nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, action := range []string{"update", "delete"} {
+		if closed && action == "update" {
+			continue
+		}
+		if err := t.bookingAction(plan, ids, action, responsible); err != nil {
+			if unavailable(err) {
+				continue
+			}
+			return nil, err
+		}
+		actions = append(actions, action)
+	}
+	return actions, nil
+}
+
+func (t *recordTx) bookingAction(plan *reservationPlan, ids []string, action string, responsible bool) error {
+	if err := t.checkAccess(records.Ref{Object: "Booking", ID: plan.id}, action, nil); err != nil {
+		return err
+	}
+	if err := t.allow("Occupancy", action); err != nil {
+		return err
+	}
+	if err := t.checkReservationGrants(plan, ids, action); err != nil {
+		return err
+	}
+	if plan.requireOwner && !responsible {
+		return records.ErrForbidden
+	}
+	args := []any{plan.id}
+	scope := t.scopeFilter("Occupancy", t.decisions["Occupancy"], action, &args)
+	var allowed bool
+	query := "SELECT NOT EXISTS(SELECT FROM " + objectTable("Occupancy") + " o WHERE " + activeKeyPredicate("Occupancy", "o") + "o." + attr("bookingId") + "=$1 AND NOT (" + scope + "))"
+	if err := t.QueryRow(t.ctx, query, args...).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return records.ErrForbidden
+	}
+	return nil
+}
+
+func (t *recordTx) reservationTask(id string) (closed, responsible bool, err error) {
+	if err = t.planningRead("Task", []string{id}, "start", "end", "status"); err != nil {
+		return false, false, err
+	}
+	var status string
+	err = t.QueryRow(t.ctx, "SELECT "+attr("status")+",coalesce($2::uuid IN ("+attr("createdById")+","+attr("assigneeId")+"),false) FROM "+
+		objectTable("Task")+" WHERE id=$1", id, t.actor.SubjectID).Scan(&status, &responsible)
+	return status == "completed" || status == "cancelled", responsible, err
 }

@@ -58,8 +58,17 @@ export function BuilderCalculation(props: FieldParameters) {
   const catalog = useExpressionCatalog(expression && active && !!editable, 'sql')
   const calculation = objectValue(settings.calculation)
   const current = String(calculation.path ?? '')
-  const { fields, kinds, through, labels, branches, branch, targets, member, memberFor } = calculationPaths(expression ? { ...props, type: 'expression' } : props, current,
-    role => b('calculationPart.' + role))
+  const unavailable = b('calculationUnavailable')
+  const template = objectValue(settings.expressionTemplate)
+  const tagged = objectValue(formula.expression)
+  const source = ordinary ? formulaSource(settings) : typeof template.source === 'string' ? template.source : ''
+  const [expanded, expand] = useState<string[]>([])
+  const referenced = expression ? Array.from(source.matchAll(/\{([^{}\r\n]+)\}/g), match => match[1].trim()) : []
+  const follow = (key: string) => expand(previous => previous.includes(key) ? previous : [...previous, key])
+  const { fields, kinds, through, labels, branches, branch, targets, member, memberFor } = calculationPaths({
+    ...props, type: expression ? 'expression' : type, expanded: [...expanded, ...referenced],
+    onExpand: follow, emptyLabel: unavailable,
+  }, current, role => b('calculationPart.' + role), b('indexedMember'))
   const paths = branch ? branches.get(branch) ?? [] : []
   const available = paths.filter(key => key !== branch)
   const countMembers = branch && paths.includes(branch)
@@ -67,10 +76,6 @@ export function BuilderCalculation(props: FieldParameters) {
   const aggregates = [...aggregateChoices(kinds.get(current))]
   if (countMembers && !whole) aggregates.push('countRecords')
   const aggregate = String(calculation.aggregate ?? 'count')
-  const unavailable = b('calculationUnavailable')
-  const template = objectValue(settings.expressionTemplate)
-  const tagged = objectValue(formula.expression)
-  const source = ordinary ? formulaSource(settings) : typeof template.source === 'string' ? template.source : ''
   const blocked = !active && (props.required || settings.required === true || settings.defaultValue != null ||
     type === 'currency' && !settings.currency)
   function changeFormula(enabled: boolean, source: string) {
@@ -115,7 +120,7 @@ export function BuilderCalculation(props: FieldParameters) {
       {expression ? <>
         <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b(ordinary ? 'formula' : 'expressionSource')} required
           clearLabel={t('clear')} fxLabel={t('formulaMode')} insertLabel={t('insertFormula')}
-          fields={fields} formulas={catalog.formulas(t('formula'))}
+          fields={fields} formulas={catalog.formulas(t('formula'), undefined, ordinary || settings.materialized === true)}
           value={source} onValueChange={source => ordinary ? changeFormula(true, source) : setTemplate({ ...template, source })} />
         {!!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
       </> : <>
@@ -123,7 +128,13 @@ export function BuilderCalculation(props: FieldParameters) {
           <Choice dark={dark} label={b('through')} value={branch && paths.length ? branch : ''} items={[...branches.keys()]} disabled={!branches.size}
             display={key => key === '$here' ? b('sameObject') : targets.get(key)?.label ?? unavailable}
             change={key => {
-              const first = branches.get(key)?.[0]
+              let first = branches.get(key)?.[0]
+              if (!first) {
+                // A deeper branch can lead through an object with no usable
+                // field of its own. Reveal children without changing the draft.
+                follow(key)
+                first = calculationPaths(props, key).branches.get(key)?.[0]
+              }
               if (first && (key !== branch || !labels.has(current))) bind(first)
             }} />
           <Choice dark={dark} label={b('availableField')} value={whole ? '' : current} items={available} disabled={!available.length}

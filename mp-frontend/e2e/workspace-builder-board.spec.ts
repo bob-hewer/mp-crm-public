@@ -364,20 +364,24 @@ test('transfer package keeps exact values, matches existing records and maps ext
   expect(applied).toBe(1)
 })
 
-test('resumes background publication after reload and refreshes the editor when it succeeds', async ({ page }) => {
+for (const ru of [false, true]) test('resumes background publication after reload and refreshes the editor when it succeeds ' + (ru ? 'ru' : 'en'), async ({ page }) => {
+  if (ru) await russianManager(page)
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'amount', open: true, attributes: [{ key: 'amount', role: 'value', kind: 'decimal', storage: 'column', open: true }],
-      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] }],
+      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] },
+      { key: 'parts', open: true, properties: [{ path: '/type', editable: false, value: 'relation_many' },
+        { path: '/settings/label', editable: true, value: 'Parts' },
+        { path: '/relation', editable: false, value: { targets: ['Deal'] } }] }],
     properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
   const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
   let submissions = 0
   let submitted: Definition | undefined
   let complete = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
-  const signature = { result: 'decimal', arguments: [{ name: 'value', kinds: ['decimal'], required: true, variadic: false }] }
+  const signature = { result: 'decimal', arguments: [{ name: 'value', hintKey: 'expression.ABS.value', kinds: ['decimal'], required: true, variadic: false }] }
   await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [
     { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
   ] } }))
@@ -394,7 +398,7 @@ test('resumes background publication after reload and refreshes the editor when 
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(request.url()).toMatch(/\/admin\/metadata$/)
     expect(request.postDataJSON()).toMatchObject({ revision, background: true, objects: { Deal: { fields: { price: {
-      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
+      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({parts.0.amount})' } },
     } } } } })
     submitted = request.postDataJSON().objects.Deal
     submissions++
@@ -404,38 +408,44 @@ test('resumes background publication after reload and refreshes the editor when 
     ...job, state: complete ? 'succeeded' : 'running', attempts: 1, processed: complete ? 300 : 256,
   } }))
   await page.goto('/crm/settings/Deal')
-  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
-  await page.getByRole('button', { name: 'Add field' }).click()
-  await page.getByRole('textbox', { name: 'Field name' }).fill('Price')
-  await page.getByRole('textbox', { name: 'Field key' }).fill('price')
+  await page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true }).click()
+  await page.getByRole('button', { name: ru ? 'Добавить поле' : 'Add field' }).click()
+  await page.getByRole('textbox', { name: ru ? 'Название поля' : 'Field name' }).fill('Price')
+  await page.getByRole('textbox', { name: ru ? 'Ключ поля' : 'Field key' }).fill('price')
   const editor = page.locator('[data-field-type=formulaEditor]')
-  await expect(editor.getByRole('button', { name: 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
-  const insert = editor.getByRole('button', { name: 'Insert field or function' })
+  await expect(editor.getByRole('button', { name: ru ? 'Режим выражения' : 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
+  const insert = editor.getByRole('button', { name: ru ? 'Подставить поле или функцию' : 'Insert field or function' })
   await expect(insert).toBeEnabled()
   await insert.click()
-  await page.getByRole('menuitem', { name: 'Formula' }).hover()
-  await page.getByRole('menuitem', { name: 'Math' }).hover()
+  await page.getByRole('menuitem', { name: ru ? 'Формула' : 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: ru ? 'Математика' : 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'ABS' }).hover()
+  await expect(page.getByRole('tooltip')).toContainText(ru ? /модуль/ : /without its sign/)
   await page.getByRole('menuitem', { name: 'ABS' }).click()
   await insert.click()
-  await page.getByRole('menuitem', { name: 'Amount' }).click()
-  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
+  await page.getByRole('menuitem', { name: 'Parts' }).last().hover()
+  await page.getByRole('menuitem', { name: ru ? /Первая запись/ : /First record/ }).hover()
+  const amounts = page.getByRole('menuitem', { name: 'Amount' })
+  await expect(amounts).toHaveCount(3)
+  await amounts.last().click()
+  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({parts.0.amount})')
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
-  await page.getByRole('switch', { name: 'Store result' }).click()
-  await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Update all' }).click()
-  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await page.getByRole('switch', { name: ru ? 'Хранить результат' : 'Store result' }).click()
+  await page.getByRole('dialog', { name: ru ? 'Добавить поле' : 'Add field' }).getByRole('button', { name: ru ? 'Обновить все' : 'Update all' }).click()
+  await expect(page.getByText(ru ? 'Обновление выполняется в фоне. До его завершения действует прежняя схема.' : 'Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  await expect(page.getByRole('button', { name: ru ? 'Открыть опубликованный объект' : 'Open published object' })).toHaveCount(0)
   await expect(page.getByText(id, { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: 'Fields', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await expect(page.getByText(ru ? 'Обновление выполняется в фоне. До его завершения действует прежняя схема.' : 'Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  await expect(page.getByRole('button', { name: ru ? 'Открыть опубликованный объект' : 'Open published object' })).toHaveCount(0)
   complete = true
-  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page.getByText(ru ? 'Изменения сохранены' : 'Changes saved', { exact: true })).toBeVisible()
   await expect(page).toHaveURL('/crm/settings/Deal')
-  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
-  await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
+  await page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true }).click()
+  await expect(page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true, selected: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Price', exact: true })).toBeVisible()
   expect(submissions).toBe(1)
 })
@@ -911,7 +921,7 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
 
 test('disabling manual creation hides table, board and column actions while keeping navigation', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: {
-    revision: candidate, items: [{ ...object, allowManualCreate: false }],
+    revision: candidate, items: [{ ...object, allowCreateManual: false }],
   } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
@@ -2907,7 +2917,7 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
   expect(calls).toEqual(['sections', 'preview?restore=true', 'apply?restore=true&digest=' + candidate])
 })
 
-test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {
+test('dragging list rows preserves unused field slots and leaves formatted audit timestamps in the table', async ({ page }) => {
   const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const table = { sort: [{ field: 'name' }] }
   await savedTab(page, 'List')
@@ -2927,6 +2937,7 @@ test('dragging list rows persists a personal order without sending record values
     return route.fulfill({ json: state })
   })
   const stamp = '2026-12-14T22:25:59.677007Z'
+  const selections: string[][] = []
   const audit = { type: 'createdAt', component: 'datetime', multiple: false, create: false, update: false,
     attributes: [{ key: 'createdAt', role: 'value', kind: 'datetime', sortable: true }] }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
@@ -2937,6 +2948,7 @@ test('dragging list rows persists a personal order without sending record values
     let selection = 0
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
+      selections.push(query.fields)
       const items = [id, second].map((id, i) => ({ id, version: 1,
         values: { name: i ? 'Beta' : 'Alpha', ...query.fields.includes('createdAt') && { createdAt: stamp } } }))
       selection++
@@ -2947,12 +2959,14 @@ test('dragging list rows persists a personal order without sending record values
   const list = page.getByRole('tab', { name: 'List', exact: true })
   const rows = page.locator('li[data-record]')
   await page.goto('/crm/Deal')
+  const first = page.getByRole('row').filter({ hasText: 'Alpha' })
+  await expect(first).toContainText('12/14/2026, 22:25')
+  await expect(first).not.toContainText(stamp)
   await list.click()
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await expect(rows).toHaveCount(2)
-  await expect(rows.first()).toContainText('Alpha')
-  await expect(rows.first()).not.toContainText(stamp)
-  await expect(rows.first()).toContainText('12/14/2026, 22:25')
+  await expect(rows.first()).toHaveText('Alpha')
+  expect(selections.at(-1)).toEqual(['name'])
   const a = (await rows.first().boundingBox())!
   const b = (await rows.last().boundingBox())!
   const saved = page.waitForResponse('**/api/web/workspace/preferences')
@@ -3414,3 +3428,74 @@ test('pipeline record filter survives quick filters, search and a reload without
   await page.reload()
   await expect.poll(() => selection.filter).toEqual(base)
 })
+
+for (const locale of ['ru', 'en']) {
+  test(`reviews linked configuration and reports package issues in ${locale}`, async ({ page }) => {
+    const ru = locale === 'ru'
+    if (ru) await russianManager(page)
+    const keys = ['Deal', 'Order', 'Position']
+    const objects = keys.map(key => ({ key, instance: true, open: true, addFields: true, addRelations: true }))
+    const pack = {
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: {
+        Deal: { fields: { orders: { type: 'relation_many' } }, relations: { orders: { targets: ['Order'] } } },
+        Order: { fields: { position: { type: 'parent', settings: { allowCreate: true, disabledCreateTargets: ['Position'] } } }, relations: { position: { targets: ['Deal', 'Position'] } } },
+        Position: { fields: { rank: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } } },
+      },
+      catalogs: { [id]: { key: 'orderRank', name: 'Rank', names: { ru: 'Ранг', en: 'Rank' }, options: ['normal'] } },
+    }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+    await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision, objects, fieldTypes: [], relationTargets: [] } }))
+    const kept: string[][] = []
+    await page.route('**/api/web/admin/configuration/**', route => {
+      expect(route.request().url()).toMatch(/\/preview$/)
+      const body = route.request().postDataJSON()
+      const catalog = body.package.catalogs[id]
+      if (catalog.extra || typeof catalog.key !== 'string') return route.fulfill({ status: 400, json: { error: 'invalid_import',
+        issues: [{ code: catalog.extra ? 'unknown_property' : 'invalid_catalog_key',
+          path: '/catalogs/' + id + (catalog.extra ? '/extra' : '/key'), severity: 'error' }] } })
+      expect(body.package).toEqual(pack)
+      kept.push(body.keepExisting)
+      return route.fulfill({ json: { revision, digest: candidate, objects: body.keepExisting.length ? [] : ['Order'],
+        creationChanges: body.keepExisting.length ? undefined : [{ object: 'Order', field: 'position', targets: ['Position'] }], records: 0, conflicts: [],
+        dependencies: { Deal: ['Order'], Order: ['Deal', 'Position'] }, matches: {}, external: {} } })
+    })
+    await page.goto('/crm/settings/transfer')
+    const picker = page.getByLabel(ru ? 'Файл конфигурации' : 'Configuration file')
+    const upload = (value: unknown) => picker.setInputFiles({ name: 'transfer.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(value)) })
+    const preview = page.getByRole('button', { name: ru ? 'Предпросмотр' : 'Preview', exact: true })
+    const unchanged = page.getByText(ru ? 'Изменений для применения нет.' : 'No changes to apply.')
+    await upload(pack)
+    await preview.click()
+    const warning = page.getByText(ru ? /Исключения по типам сняты/ : /Type exclusions removed/)
+    await expect(warning).toContainText('Order.position')
+    await expect(warning).toContainText('Position')
+    for (const key of keys) {
+      await page.getByRole('combobox', { name: ru ? /Сохранить текущие настройки/ : /Keep existing settings/ }).click()
+      await page.getByRole('option', { name: new RegExp(key) }).click()
+      await page.keyboard.press('Escape')
+    }
+    await preview.click()
+    await expect(unchanged).toBeVisible()
+    await expect(warning).toHaveCount(0)
+    expect(kept).toEqual([[], keys])
+    await expect(page.getByRole('button', { name: ru ? 'Применить конфигурацию' : 'Apply configuration' })).toHaveCount(0)
+    await upload({ ...pack, catalogs: { [id]: { ...pack.catalogs[id], extra: 'secret' } } })
+    await preview.click()
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('/catalogs/' + id + '/extra')
+    await expect(alert).toContainText(ru ? 'Удалите неизвестное свойство' : 'Remove the unknown property')
+    await expect(alert).not.toContainText('secret')
+    await expect(unchanged).toHaveCount(0)
+    await upload({ ...pack, catalogs: { [id]: { ...pack.catalogs[id], key: 42 } } })
+    await preview.click()
+    await expect(alert).toContainText('/catalogs/' + id + '/key')
+    await expect(alert).toContainText(ru ? 'Начните ключ' : 'Start the list key')
+    await upload(pack)
+    await preview.click()
+    await expect(warning).toBeVisible()
+    await expect(page.getByText('/catalogs/' + id + '/key')).toHaveCount(0)
+    expect(kept).toEqual([[], keys, []])
+  })
+}

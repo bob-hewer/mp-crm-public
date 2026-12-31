@@ -71,7 +71,7 @@ func (t *recordTx) readMembers(ids []string, b metadata.RelationBinding, targets
 		stmt += " AND i.id IN (SELECT unnest($2::text[])::uuid)"
 		args = append(args, targets)
 	}
-	stmt += " ORDER BY e." + key + ",i.object_key,i.id"
+	stmt += " ORDER BY e." + key + "," + relationPosition(b, "e") + " NULLS FIRST,i.object_key,i.id"
 	if limit > 0 {
 		stmt += " LIMIT " + addArg(&args, limit)
 	}

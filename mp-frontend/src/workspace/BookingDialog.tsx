@@ -14,6 +14,7 @@ import {
   bookingInstant, bookingWindows, editAllocations, eligible, isClosedTask, projectedRange, reservation, validQuantity, validRange,
   type Allocation, type TaskStatus,
 } from './booking-model'
+import { Slots, TimeWindow } from './BookingDetails'
 import { canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
 import type { Interval } from './calendar-model'
 import { localDateTime } from './field-display'
@@ -72,19 +73,21 @@ export function BookingDialog(props: Props) {
   </FieldSet>
 }
 
+async function bookingSnapshot(bookingId: string, signal?: AbortSignal) {
+  const row = await getRecord('Booking', bookingId, {}, signal)
+  const task = row.ruleStates?.task?.visible !== false && row.relationAccess?.task?.canOpen && typeof row.values.taskId === 'string'
+    ? await getRecord('Task', row.values.taskId, {}, signal) : undefined
+  return { row, task }
+}
+
 function Existing(props: Props & { bookingId: string }) {
   const { bookingId, dark, close } = props
   const { t, problem, primary } = usePlanningLabels(dark)
   const write = useBookingWrite(props)
-  const [edit, setEdit] = useState(false)
+  const [confirm, setConfirm] = useState(false)
   const booking = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'booking', bookingId], refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      const row = await getRecord('Booking', bookingId, {}, signal)
-      const task = row.relationAccess?.task?.canOpen && typeof row.values.taskId === 'string'
-        ? await getRecord('Task', row.values.taskId, {}, signal) : undefined
-      return { row, task }
-    },
+    queryFn: ({ signal }) => bookingSnapshot(bookingId, signal),
   })
   const mismatch = props.task && booking.data && (booking.data.task?.id !== props.task.id || booking.data.row.ruleStates?.task?.visible === false)
   const data = mismatch ? undefined : booking.data
@@ -93,35 +96,41 @@ function Existing(props: Props & { bookingId: string }) {
   const range = data && projectedRange(data.row)
   const closed = isClosedTask(data?.task)
   const board = useBoardResources(bookingBoard(data?.task), props.csrfToken)
-  const canEdit = data && range && !closed && typeof data.row.values.name === 'string' &&
+  const canRelease = data && data.row.bookingActions?.includes('delete') && (data.row.values.taskId === null || !!data.task)
+  const canEdit = data && data.row.bookingActions?.includes('update') && range && !closed && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
     (data.row.values.taskId === null || !!data.task && board.ids.size > 0) &&
     (data.row.values.performerId === null || data.row.relationAccess?.performer?.canOpen)
-  const allocations = useQuery({
-    ...quiet, queryKey: ['crm', 'planning', 'allocations', bookingId, data?.row.version],
-    enabled: edit && !!canEdit, refetchOnWindowFocus: false,
-    queryFn: ({ signal }) => editAllocations(bookingId, props.csrfToken, signal),
+  // Keep the edited snapshot pinned even when a newer detail is cached.
+  const edit = useMutation({
+    mutationFn: async (snapshot: Omit<ExistingBooking, 'rows'>) => ({
+      ...snapshot, rows: await editAllocations(bookingId, props.csrfToken),
+    }),
   })
-  const error = booking.error ?? write.error ?? allocations.error
-  if (edit && canEdit && allocations.isSuccess) {
-    return <Editor {...props} existing={{ ...data, rows: allocations.data, range }}
-      refresh={() => { setEdit(false); void booking.refetch(); void allocations.refetch(); props.refresh?.() }} />
-  }
-  return <Modal open onClose={() => { if (!write.isPending) close() }} title={t('release')}>
+  const error = booking.error ?? write.error ?? edit.error
+  if (edit.data) return <Editor {...props} existing={edit.data} />
+  return <Modal open onClose={() => { if (!write.isPending) close() }} title={t(confirm ? 'release' : 'bookingDetails')}>
     <div className="grid w-96 max-w-full gap-3 p-4">
-      <h2 className="font-semibold">{t('confirmRelease')}</h2>
+      <h2 className="font-semibold">{t(confirm ? 'confirmRelease' : 'bookingDetails')}</h2>
       {mismatch && <Alert dark={dark} tone="warning" title={t('missing')} />}
-      {data && <p>{String(data.row.values.name ?? data.row.id)}</p>}
+      {data && <>
+        {data.row.ruleStates?.name?.visible !== false && <p>{String(data.row.values.name ?? t('Booking'))}</p>}
+        <TimeWindow row={data.row} />
+        {data.task && data.task.ruleStates?.name?.visible !== false && <p>{String(data.task.values.name ?? t('task'))}</p>}
+        {!confirm && <Slots booking={data.row} csrfToken={props.csrfToken} dark={dark} />}
+      </>}
       {performer && <p>{t('performer')} · {resourceName(performer, props.sections)}</p>}
-      {data?.task && <p>{t(closed ? 'releaseClosedTask' : 'releaseTask')}</p>}
-      {canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || allocations.isFetching}
-        onClick={() => { setEdit(true); if (allocations.isError) void allocations.refetch() }} />}
+      {confirm && data?.task && <p>{t(closed ? 'releaseClosedTask' : 'releaseTask')}</p>}
+      {!confirm && canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || edit.isPending}
+        onClick={() => edit.mutate({ ...data, range })} />}
       {!!error && <Alert dark={dark} tone="error" title={write.error instanceof RecordRequestError && write.error.status === 403
         ? t('bookingDenied') : problem(error)} />}
-      <ButtonControl label={t('release')} appearance={primary} disabled={!data || write.isPending}
-        onClick={() => data && write.mutate({ operation: 'release',
-          body: { id: data.row.id, version: data.row.version, taskVersion: data.task?.version } })} />
-      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={write.isPending} onClick={close} />
+      {canRelease && <ButtonControl label={t('release')} appearance={confirm ? primary : dialogSecondary(dark)}
+        disabled={write.isPending || booking.isFetching || edit.isPending}
+        onClick={() => confirm ? write.mutate({ operation: 'release',
+          body: { id: data.row.id, version: data.row.version, taskVersion: data.task?.version } }) : setConfirm(true)} />}
+      <ButtonControl label={t(confirm ? 'cancel' : 'close')} appearance={dialogSecondary(dark)} disabled={write.isPending}
+        onClick={() => { if (confirm) { setConfirm(false); write.reset() } else close() }} />
     </div>
   </Modal>
 }
@@ -166,6 +175,12 @@ function useBacklog(chooseTask: boolean, csrfToken: string, locale: string) {
   })
   const backlog = useBookingBacklog(csrfToken, enabled, source)
   return { source, setSource, objects, lists, backlog, error: chooseTask && (catalog.error ?? lists.error ?? backlog.error) }
+}
+
+function calendarIssue(error: unknown) {
+  if (!(error instanceof RecordRequestError)) return
+  if (error.code === 'booking_busy') return 'busyResources'
+  if (error.code === 'booking_outside_hours') return 'outsideHours'
 }
 
 function Editor(props: Props & { existing?: ExistingBooking }) {
@@ -238,9 +253,14 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const checked = !!body && available.isSuccess && hashKey([available.variables]) === hashKey([body])
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
-  const error = write.error ?? available.error ?? board.error ?? backlogError
+  const comparison = useMutation({
+    mutationFn: (id: string) => bookingSnapshot(id),
+  })
+  const issue = calendarIssue(write.error)
+  const stale = available.error instanceof RecordRequestError && available.error.code === 'record_version_conflict'
+  const error = comparison.error ?? available.error ?? write.error ?? board.error ?? backlogError
   // A concurrent claim of Booking.task is a field error on the new booking.
-  const conflict = write.error instanceof RecordRequestError && (write.error.status === 409 ||
+  const conflict = stale || !issue && write.error instanceof RecordRequestError && (write.error.status === 409 ||
     write.error.issues.some(issue => issue.object === 'Booking' && issue.field === 'task' && issue.code === 'relation_occupied'))
   const denied = write.error instanceof RecordRequestError && write.error.status === 403
   const requested = task && projectedRange(task)
@@ -256,7 +276,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   })
   const refresh = () => {
     if (existing) {
-      props.refresh?.()
+      comparison.mutate(existing.row.id)
       return
     }
     write.reset()
@@ -269,6 +289,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   }
   const shift = (offset: number) => {
     if (!range) return
+    write.reset()
     setDate(dates(range, timeZone, offset))
     setDrafts(drafts.map((draft, index) => {
       const window = rows[index]?.window
@@ -361,11 +382,23 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             onValueChange={id => setStatus(id === 'open' || id === 'in_progress' ? id : undefined)} />}
         </CrmField>
       </div>}
-      {!!error && <Alert dark={dark} tone="error" title={conflict ? t('conflict') : denied ? t('bookingDenied') : problem(error)} />}
-      {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} onClick={refresh} />}
+      {!!error && <Alert dark={dark} tone="error" title={issue && error === write.error ? t(issue) : conflict && !comparison.error ? t('conflict') : denied ? t('bookingDenied') : problem(error)} />}
+      {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} disabled={comparison.isPending} onClick={refresh} />}
+      {comparison.data && <section className="grid gap-1 rounded-md border border-divider p-2">
+        <h3 className="font-semibold">{t('currentBooking')}</h3>
+        {comparison.data.row.ruleStates?.name?.visible !== false && <p>{String(comparison.data.row.values.name ?? t('Booking'))}</p>}
+        <TimeWindow row={comparison.data.row} />
+        {comparison.data.task && <div className="grid gap-1">
+          <p>{t('task')} · {comparison.data.task.ruleStates?.name?.visible !== false && String(comparison.data.task.values.name ?? '')}
+            {' · '}{t('version')} {existing?.task?.id === comparison.data.task.id &&
+              existing.task.version !== comparison.data.task.version && existing.task.version + ' → '}{comparison.data.task.version}</p>
+          <TimeWindow row={comparison.data.task} />
+        </div>}
+        <Slots booking={comparison.data.row} csrfToken={csrfToken} dark={dark} compare={selected} />
+      </section>}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
-      {checked && !conflict && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
-      {checked && !free && range && !!available.data.length && <div className="grid gap-2">
+      {checked && !conflict && (!issue || free) && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
+      {checked && !conflict && !free && range && !!available.data.length && <div role="group" aria-label={t('alternatives')} className="grid gap-2">
         <p>{t('alternatives')}</p>
         <div className="flex flex-wrap gap-2">
           {available.data.map(offset => <ButtonControl key={offset} appearance={dialogSecondary(dark)}
@@ -376,11 +409,13 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
         {keep && <ButtonControl label={t('keepInBacklog')} appearance={dialogSecondary(dark)} onClick={keep} />}
-        {!existing && <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending}
-          onClick={() => body && available.mutate(body)} />}
+        <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending || conflict}
+          onClick={() => body && available.mutate(body)} />
         <ButtonControl label={t(existing ? 'saveChanges' : 'reserve')} appearance={primary}
           disabled={!body?.name || (!existing && !free) || conflict}
-          onClick={() => body && write.mutate({ operation: existing ? 'change' : 'create', body })} />
+          onClick={() => body && write.mutate({ operation: existing ? 'change' : 'create', body }, {
+            onError: error => { if (calendarIssue(error)) available.mutate(body) },
+          })} />
       </div>
     </div>
   </Modal>

@@ -36,7 +36,7 @@ export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
     ...cardSettings.partial().shape,
-    allowManualCreate: z.boolean().optional(),
+    allowCreateManual: z.boolean().optional(), allowCreateRelation: z.boolean().optional(),
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
     personalListsOnly: z.boolean().optional(), bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
@@ -46,7 +46,7 @@ export const catalog = z.object({
 export type CatalogItem = z.infer<typeof catalog>['items'][number]
 
 export function canCreateManually(item?: CatalogItem) {
-  return !!item && item.allowManualCreate !== false && item.actions.includes('create')
+  return !!item && item.allowCreateManual !== false && item.actions.includes('create')
 }
 
 const scheduleParts = z.object({
@@ -61,7 +61,7 @@ const field = z.object({
   calculated: z.boolean().optional(),
   program: z.object({ result: z.string() }).optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
-  inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
+  conditionalCreation: z.boolean().optional(), inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
@@ -79,11 +79,11 @@ export function relationCreationAllowed(value: unknown) {
   return value === undefined || value === true
 }
 
-// The field's server projection includes per-type exclusions and inverse
+// The field's server projection includes global target restrictions and inverse
 // write permissions. An empty list differs from a legacy, absent hint.
-export function canCreateRelated(field: FieldInfo, item?: CatalogItem) {
-  return !!item && item.actions.includes('read') && item.actions.includes('create') &&
-    relationCreationAllowed(field.settings?.allowCreate) && !!field.targets?.includes(item.object) &&
+export function canCreateRelated(field: FieldInfo, item?: CatalogItem, evaluated?: boolean) {
+  return !!item && item.allowCreateRelation !== false && item.actions.includes('read') && item.actions.includes('create') &&
+    (field.conditionalCreation ? evaluated === true : relationCreationAllowed(field.settings?.allowCreateRelation)) && !!field.targets?.includes(item.object) &&
     (!field.createTargets || field.createTargets.includes(item.object))
 }
 
@@ -95,7 +95,7 @@ export const recordSchema = z.object({
   }).optional(),
   schedule: scheduleParts.optional(),
   taskFieldScopes: z.record(z.string(), z.string()).optional(),
-  object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
+  object: objectKey, revision: z.string(), maxHops: z.int().nonnegative(), titleField: z.string().optional(), tagField: z.string().optional(),
   descriptionField: z.string().optional(), assigneeField: z.string().optional(), observeView: z.boolean().optional(),
   views: z.object({
     priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),

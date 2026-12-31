@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -123,6 +124,9 @@ func (r Resource) fits(quantity, count int64) bool {
 	return quantity <= r.Capacity && (r.WIPLimit == 0 || count <= r.WIPLimit)
 }
 
+var ErrOutsideHours = fmt.Errorf("outside working hours: %w", records.ErrConflict)
+var ErrBusy = fmt.Errorf("insufficient resource capacity: %w", records.ErrConflict)
+
 // Check validates the final occupancy set, including rows hidden by ACLs.
 func (r Resource) Check(loads []Load) error {
 	loc, err := r.Location()
@@ -135,7 +139,7 @@ func (r Resource) Check(loads []Load) error {
 		}
 		open := r.working(v.Interval, loc)
 		if len(open) != 1 || !v.inside(open[0]) {
-			return records.ErrConflict
+			return ErrOutsideHours
 		}
 	}
 	var used, count int64
@@ -143,7 +147,7 @@ func (r Resource) Check(loads []Load) error {
 		used += e.quantity
 		count += e.count
 		if !r.fits(used, count) {
-			return records.ErrConflict
+			return ErrBusy
 		}
 	}
 	return nil

@@ -1,9 +1,9 @@
 import { Button } from '@base-ui/react/button'
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
-import { IconArrowsMaximize, IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconArrowsMaximize, IconLink, IconListSearch, IconPlus, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { MemberChange } from '../records'
+import type { MemberChange, RecordValues } from '../records'
 import { readRelation, readRelationMembers, type RelationBinding } from '../relations'
 import { ActionMenu } from './ActionMenu'
 import { ButtonControl, InputFrame, segmentButtonAppearance } from './ActionControls'
@@ -18,7 +18,7 @@ import {
   creationChoice, filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
-import { Tag, type TagProps } from './Tag'
+import { Tag, tagDefaults, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
@@ -47,6 +47,7 @@ type Single = Options & {
 
 export type RelationTableSlot = (props: {
   values: readonly RelationValue[]
+  reorder?: (values: RelationValue[]) => void
   creations?: Selection['creations']
   pick?: () => void
   remove?: (record: RelationRecord) => void
@@ -114,6 +115,7 @@ type PillCollection = FieldControl & Pick<Options, 'records' | 'readOnly' | 'pal
 }
 
 type CollectionOptions = (PickerCollection | PillCollection) & {
+  moveLabels?: { up: string; down: string }
   memberLabel?: (record: RelationRecord) => string
 }
 type Multiple = CollectionOptions & {
@@ -160,8 +162,14 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
   )
 }
 
+// Drafts can retain an unloaded ID at its original position without granting
+// navigation or allowing that member to participate in a swap.
+function hasIdentity(value: RelationValue, polymorphic: Options['polymorphic']): value is RelationRecord {
+  return !!value.id && (!polymorphic || !!value.object)
+}
+
 function hasTarget(value: RelationValue, polymorphic: Options['polymorphic']): value is RelationRecord {
-  return !!value.id && value.canOpen && (!polymorphic || !!value.object)
+  return value.canOpen && hasIdentity(value, polymorphic)
 }
 
 function ReferenceTag({ value, options, remove, shape = 'badge' }: {
@@ -214,7 +222,8 @@ export function EditableRelationCollection({
     if (!left || !right) return left === right
     const a = members(left)
     const b = members(right)
-    return a.size === b.size && [...a.keys()].every(id => b.has(id))
+    const order = [...b.keys()]
+    return a.size === b.size && [...a.keys()].every((id, i) => order[i] === id)
   }
   const [values, onValuesChange] = useFieldDraft<RelationValue[] | undefined>(initialValues, {
     sameMembers,
@@ -226,8 +235,20 @@ export function EditableRelationCollection({
       // The server checks the final membership in one atomic delta.
       for (const [id, member] of after) if (!before.has(id)) changes.push({ ...member, add: true })
       for (const [id, member] of before) if (!after.has(id)) changes.push({ ...member, add: false })
-      if (!changes.length) return
-      return save.changeMembers(field, changes).then(async saved => {
+      const retained = [...before.keys()].filter(id => after.has(id))
+      const expected = [...retained, ...[...after.keys()].filter(id => !before.has(id))]
+      const reordered = [...after.keys()].some((id, i) => expected[i] !== id)
+      if (!changes.length && !reordered) return
+      // Membership deltas cannot express a permutation. Replace only a
+      // completely visible list whose ordered baseline is still current.
+      if (reordered && (before.size !== previous.length || after.size !== next.length)) return
+      const write = reordered
+        ? save({ [field]: [...after.values()].map(({ id, object }): RecordValues => polymorphic ? { id, parentType: object } : { id }) }, row => {
+          const current = readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback)
+          return current?.length === previous.length && sameMembers(current, previous)
+        })
+        : save.changeMembers(field, changes)
+      return write.then(async saved => {
         if (saved) await onCommitted?.()
         return saved
       })
@@ -289,6 +310,26 @@ function RelationRow({ appearance, label, disabled, prefix, className, segmentCl
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.
+function moveButton(options: Multiple, index: number, offset: number) {
+  const { values, moveLabels, readOnly, disabled, polymorphic } = options
+  const other = index + offset
+  if (!moveLabels || readOnly || disabled || !values[other] ||
+    !values.every(member => hasIdentity(member, polymorphic))) return
+  if (!values[index].canOpen || values[index].removable === false ||
+    !values[other].canOpen || values[other].removable === false) return
+  return <ButtonControl data-field-view="" iconOnly leading={offset < 0 ? <IconArrowUp /> : <IconArrowDown />}
+    label={(offset < 0 ? moveLabels.up : moveLabels.down) + ' ' + values[index].label}
+    appearance={options.presentation === 'tags'
+      ? { ...segmentButtonAppearance(options.appearance), size: tagDefaults.size, variant: 'ghost' }
+      : segmentButtonAppearance(options.appearance)}
+    onClick={() => {
+      const next = [...values]
+      next[index] = values[other]
+      next[other] = values[index]
+      options.onValuesChange(next)
+    }} />
+}
+
 function RelationRows({ options, focusEntry, children }: {
   options: Multiple & PickerCollection; focusEntry?: () => void; children?: ReactNode
 }) {
@@ -315,6 +356,8 @@ function RelationRows({ options, focusEntry, children }: {
                   <RelationName value={member} appearance={appearance} recordHref={recordHref} disabled={disabled || !accessible} />
                 </div>
               }>
+              {moveButton(options, index, -1)}
+              {moveButton(options, index, 1)}
               {accessible && member.removable !== false && !readOnly && (!required || values.length > 1) && (
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
@@ -506,6 +549,7 @@ function RelationEditor(props: Single | Multiple) {
     return <>
       {table({
         values: selected, creations: props.creations,
+        reorder: writable && selected.every(member => hasIdentity(member, polymorphic)) ? props.onValuesChange : undefined,
         pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
         remove: writable && (!required || selected.length > 1) ? record => {
           field?.begin()
@@ -595,6 +639,8 @@ function RelationEditor(props: Single | Multiple) {
                   }
                 }
               }}>
+              {moveButton(props, index, -1)}
+              {moveButton(props, index, 1)}
               <ReferenceTag value={member} options={props}
                 remove={canRemove ? { label: props.removeLabel + ' ' + member.label, icon: <IconX />, component: Combobox.ChipRemove } : undefined} />
             </Combobox.Chip>

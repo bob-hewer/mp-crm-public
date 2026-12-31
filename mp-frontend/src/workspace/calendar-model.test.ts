@@ -340,7 +340,7 @@ it('offers global calendar creation only with manual creation enabled and create
   const catalog = { object: 'Order', actions: ['read', 'create'], navigation: false }
   const settings = { objects: { Order: { startField: 'starts', endField: 'ends' } } }
   expect(calendarTargets(sources, [catalog], 'UTC', settings).map(item => item.key)).toEqual(['Order'])
-  expect(calendarTargets(sources, [{ ...catalog, allowManualCreate: false }], 'UTC', settings)).toEqual([])
+  expect(calendarTargets(sources, [{ ...catalog, allowCreateManual: false }], 'UTC', settings)).toEqual([])
   expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC', settings)).toEqual([])
 })
 

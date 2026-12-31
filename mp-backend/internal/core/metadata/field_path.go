@@ -12,8 +12,9 @@ import (
 // every step against the actual row or draft before reading its value.
 type FieldPath struct {
 	// Projection is the scalar suffix after one to-many hop. The suffix may
-	// contain a single to-one link but no further collection projection.
+	// contain to-one links but no further collection projection.
 	Projection *FieldPath
+	Index      *int   // Select one member of this projection, yielding a scalar.
 	Target     string // Concrete object selected at the collection hop.
 	Steps      []PathStep
 	Object     string
@@ -50,7 +51,7 @@ func (cat *Catalog) QueryPath(object, key string, collection bool) (FieldPath, e
 }
 func (cat *Catalog) QueryLink(object, key string) (Attribute, error) {
 	field, _, ok := cat.pathRelation(object, key, false)
-	if !ok {
+	if !ok || cat.MaxHops() == 0 {
 		return Attribute{}, formula.ErrInvalid
 	}
 	return cat.linkAttribute(object, field, false)
@@ -100,12 +101,12 @@ func (cat *Catalog) relationTarget(object, key string, calculation bool) (string
 
 func (cat *Catalog) resolveFieldPath(object, path string, collection bool, computed func(string, string) (string, error)) (FieldPath, error) {
 	var result FieldPath
-	parts := strings.Split(path, ".")
-	if !formula.ValidPath(path) {
+	parts, indexedHop, index, valid := formula.PathParts(path)
+	if !valid || len(parts)-1 > cat.MaxHops() || indexedHop >= 0 && collection {
 		return result, formula.ErrInvalid
 	}
 	part := &result
-	for _, key := range parts[:len(parts)-1] {
+	for hop, key := range parts[:len(parts)-1] {
 		field, target, ok := cat.pathRelation(object, key, computed != nil)
 		if !ok {
 			return result, formula.ErrInvalid
@@ -115,7 +116,9 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			return result, err
 		}
 		if !cat.SingularLink(object, field) {
-			if !collection {
+			if hop == indexedHop {
+				result.Index = &index
+			} else if !collection {
 				return result, formula.ErrInvalid
 			}
 			result.Object, result.Attribute, result.Target = object, link, target
@@ -123,6 +126,9 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			part = result.Projection
 			collection = false
 		} else {
+			if hop == indexedHop {
+				return result, formula.ErrInvalid
+			}
 			part.Steps = append(part.Steps, PathStep{object, link, target})
 		}
 		object = target
@@ -131,7 +137,7 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 	if collection {
 		if field, target, ok := cat.pathRelation(object, key, computed != nil); ok {
 			// A final membership lookup traverses the link to check target visibility.
-			if len(result.Steps) >= formula.MaxHops || cat.SingularLink(object, field) {
+			if len(result.Steps) >= cat.MaxHops() || cat.SingularLink(object, field) {
 				return result, formula.ErrInvalid
 			}
 			link, err := cat.linkAttribute(object, field, computed != nil)
@@ -154,23 +160,15 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 		}
 		f, ft, ok := cat.RecordField(object, a.Field)
 		if ok && computed == nil && a.Role == "type" && a.Storage == "reference" && (ft.Relation == "parent" || ft.Relation == "parents") {
-			if !QueryEnabled(f, "filter") || collection != (ft.Relation == "parents") || len(parts) > formula.MaxHops {
+			if !QueryEnabled(f, "filter") || collection != (ft.Relation == "parents") || len(parts) > cat.MaxHops() {
 				break
 			}
 			// Resolving the discriminator reads the target identity. It counts
 			// as a hop and uses both the ID and type attribute permissions.
 			a.Kind = "objectType"
-			part.Object, part.Attribute, part.Kind = object, a, a.Kind
-			result.Kind = part.Kind
-			if collection || result.Projection != nil {
-				result.Kind += "[]"
-			}
-			return result, nil
-		}
-		if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
+		} else if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
 			break
-		}
-		if computed != nil {
+		} else if computed != nil {
 			if !cat.AttributeUse(object, key).Calculable {
 				break
 			}
@@ -210,7 +208,7 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 		part.Attribute = a
 		part.Kind = a.Kind
 		result.Kind = a.Kind
-		if collection || result.Projection != nil {
+		if collection || result.Projection != nil && result.Index == nil {
 			result.Kind += "[]"
 		}
 		return result, nil
@@ -231,4 +229,17 @@ func (cat *Catalog) linkAttribute(object, key string, calculation bool) (Attribu
 		}
 	}
 	return Attribute{}, formula.ErrInvalid
+}
+
+// Hops counts relationship reads including terminal membership or identity.
+// An element index selects within a link that has already been counted.
+func (p FieldPath) Hops() int {
+	n := len(p.Steps)
+	if p.Projection != nil {
+		return n + 1 + p.Projection.Hops()
+	}
+	if p.Target != "" || p.Kind == "relation" || p.Kind == "objectType" || p.Kind == "objectType[]" {
+		n++
+	}
+	return n
 }
