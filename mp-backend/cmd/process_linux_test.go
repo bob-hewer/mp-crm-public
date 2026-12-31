@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/config"
 )
 
 var services = flag.Bool("services", false, "run process tests requiring PostgreSQL and Redis")
@@ -249,6 +253,15 @@ func TestOperatorMaintenanceSurvivesProcessRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A failed migration must leave both the operator channel and the pause intact.
+	failure := migrateWithoutCatalogReceipt(t, ctx, dir)
+	if !strings.Contains(failure, "MIGRATION_FAILED") || !strings.Contains(failure, "metadata") || !strings.Contains(failure, "retry mpcrm migrate") {
+		t.Fatal(failure)
+	}
+	if report := expectExit(t, ctx, dir, 0, "status"); !strings.Contains(report, "Application maintenance") || !strings.Contains(report, "metadata") {
+		t.Fatal(report)
+	}
+
+	// A legacy file added after activation must not affect migration or be retired.
 	obj := filepath.Join(os.Getenv("METADATA_DIR"), "definition", "objects", "BrokenInput.json")
 	if err := os.MkdirAll(filepath.Dir(obj), 0700); err != nil {
 		t.Fatal(err)
@@ -257,23 +270,47 @@ func TestOperatorMaintenanceSurvivesProcessRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(obj)
-	failure := expectExit(t, ctx, dir, 1, "--output", "ndjson", "migrate")
-	if !strings.Contains(failure, "MIGRATION_FAILED") || !strings.Contains(failure, "metadata") || !strings.Contains(failure, "retry mpcrm migrate") {
-		t.Fatal(failure)
-	}
-	if report := expectExit(t, ctx, dir, 0, "status"); !strings.Contains(report, "Application maintenance") || !strings.Contains(report, "metadata") {
-		t.Fatal(report)
-	}
-	if err := os.Remove(obj); err != nil {
-		t.Fatal(err)
-	}
 	if state := statusResult(t, expectExit(t, ctx, dir, 0, "--output", "ndjson", "migrate")); state.ApplicationState != "maintenance" {
 		t.Fatal(state)
 	}
+	if data, err := os.ReadFile(obj); err != nil || string(data) != "{" {
+		t.Fatalf("legacy file changed: %q, %v", data, err)
+	}
+
 	expectExit(t, ctx, dir, 0, "maintenance", "leave")
 	if current := activateInstallation(t, ctx, dir); current.InstanceID != pending.InstanceID {
 		t.Fatal(current)
 	}
+}
+
+// Hide the binding receipt only for the failed attempt on the disposable database.
+func migrateWithoutCatalogReceipt(t *testing.T, ctx context.Context, dir string) string {
+	t.Helper()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := cfg.Postgres
+	address := url.URL{Scheme: "postgres", User: url.User(db.User), Host: net.JoinHostPort(db.Host, strconv.Itoa(db.Port)), Path: "/" + db.Database}
+	settings, err := pgx.ParseConfig(address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Password = db.Password
+	conn, err := pgx.ConnectConfig(ctx, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	if _, err := conn.Exec(ctx, "ALTER VIEW mpcrm_metadata.binding_receipt RENAME TO hidden_receipt"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := conn.Exec(t.Context(), "ALTER VIEW mpcrm_metadata.hidden_receipt RENAME TO binding_receipt"); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	return expectExit(t, ctx, dir, 1, "--output", "ndjson", "migrate")
 }
 
 func TestDetachedLifecycleAndClientSignals(t *testing.T) {
