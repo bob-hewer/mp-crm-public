@@ -37,7 +37,8 @@ CRM_ENV = set("""
 """.split())
 OAUTH_SECRETS = {"GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_SECRET"}
 PRIVATE_ENV = OAUTH_SECRETS | {"DB_PASSWORD", "REDIS_PASSWORD"}
-FORMAT = "mpcrm-go-compose-v1"
+LEGACY_FORMAT = "mpcrm-go-compose-v1"
+FORMAT = "mpcrm-go-compose-v2"
 LABEL = "com.docker.compose."
 
 
@@ -85,21 +86,29 @@ def state_root(development):
     return "statehome/mpcrm/" if development else "mpcrm/"
 
 
-def components(development):
+def catalog_markers(development):
+    return tuple(state_root(development) + "metadata/" + name for name in ("installed", "maintenance"))
+
+
+def components(development, legacy=False):
     # Positive selection is important: preview storage lives alongside private state.
     prefix = state_root(development)
-    state = tuple(prefix + name for name in ("sessions", "filestore", "webhooks", "metadata"))
-    parts = {"db": (".",), "redis": (".",)}
+    state = tuple(prefix + name for name in ("sessions", "filestore", "webhooks"))
+    state += (prefix + "metadata",) if legacy else catalog_markers(development)
+    parts = {"db": (".",), "redis": (".",), "state": state}
     if development:
-        parts["custom"] = ("custom/metadata",)
-        parts["state"] = state + ("requested", "installed", "history", "serving")
-    else:
-        parts["state"] = state + ("mpcrm/custom/metadata",)
+        parts["state"] += ("requested", "installed", "history", "serving")
+    if legacy:
+        if development:
+            parts["custom"] = ("custom/metadata",)
+        else:
+            parts["state"] += ("mpcrm/custom/metadata",)
     return parts
 
 
-def check_members(path, roots, *, accepted=None):
+def check_members(path, roots, *, accepted=None, markers=()):
     # Only plain, relative, unique names from the chosen subtrees reach tar.
+    subtrees = set(roots) - set(markers)
     with tarfile.open(path, "r:") as archive:
         seen = set()
         for member in archive:
@@ -107,12 +116,13 @@ def check_members(path, roots, *, accepted=None):
             require((member.isfile() or member.isdir()) and not member.issparse() and
                     (name == "." or all(p not in ("", ".", "..") for p in name.split("/"))) and
                     name not in seen and len(seen) < 2_000_000 and
-                    ((name == accepted and member.isfile() and member.size > 0) or
-                     any(root == "." or name == root or name.startswith(root + "/") for root in roots)),
+                    (((name == accepted or name in markers) and member.isfile() and member.size > 0) or
+                     any(root == "." or name == root or name.startswith(root + "/") for root in subtrees)),
                     f"Unexpected member in {path.name}")
             seen.add(name)
         require(seen, f"Empty archive {path.name}")
         require(accepted is None or accepted in seen, "Missing accepted installation settings")
+        require(set(markers) <= seen, "Missing installation or maintenance marker")
 
 
 def checksum(path):
@@ -165,8 +175,10 @@ def seal(directory, config, private=None, encrypted=None):
             json.dump({name: settings[name] for name in PRIVATE_ENV if name in settings}, output)
         config = {**config, "environmentSha256": checksum(path),
                   "settings": {name: value for name, value in settings.items() if name not in PRIVATE_ENV}}
-    names = [name + ".tar" for name in components(config["development"])]
-    data = {"format": FORMAT, "config": config,
+    config = config.copy()
+    legacy = config.pop("legacy", False)
+    names = [name + ".tar" for name in components(config["development"], legacy)]
+    data = {"format": LEGACY_FORMAT if legacy else FORMAT, "config": config,
             "sha256": {name: checksum(directory / name) for name in names}}
     manifest = directory / "manifest.json"
     manifest.write_text(json.dumps(data, sort_keys=True) + "\n")
@@ -181,8 +193,11 @@ def verify(directory, private=None):
             checksum(manifest) == signature.read_text().strip() and manifest.stat().st_size <= 1024 * 1024,
             "Missing, oversized or corrupt manifest")
     data = json.loads(manifest.read_bytes())
-    require(data["format"] == FORMAT, "Unsupported backup format")
+    require(data["format"] in (FORMAT, LEGACY_FORMAT), "Unsupported backup format")
     cfg = data["config"]
+    require("legacy" not in cfg, "Unexpected backup layout override")
+    if data["format"] == LEGACY_FORMAT:
+        cfg["legacy"] = True
     if "environmentSha256" in cfg:
         values = json.loads(read_private(private, "environment.json", cfg["environmentSha256"]))
         require(isinstance(values, dict) and values.keys() <= PRIVATE_ENV and
@@ -202,7 +217,7 @@ def verify(directory, private=None):
             re.fullmatch("[0-9a-f]{64}", cfg["revision"]) and
             all(isinstance(value, str) for value in cfg["settings"].values()) and
             settings_for(cfg["settings"], cfg["development"]) == cfg["settings"], "Invalid installation manifest")
-    parts = components(cfg["development"])
+    parts = components(cfg["development"], cfg.get("legacy", False))
     expected = {key + ".tar" for key in parts}
     require(set(data["sha256"]) == expected and
             {item.name for item in directory.iterdir()} == expected | {"manifest.json", "manifest.sha256"},
@@ -210,7 +225,8 @@ def verify(directory, private=None):
     for item, roots in parts.items():
         path = directory / (item + ".tar")
         require(checksum(path) == data["sha256"][path.name], f"Checksum mismatch for {path.name}")
-        check_members(path, roots, accepted=accepted if item == "state" else None)
+        markers = catalog_markers(cfg["development"]) if item == "state" and data["format"] == FORMAT else ()
+        check_members(path, roots, accepted=accepted if item == "state" else None, markers=markers)
     return cfg
 
 
@@ -390,16 +406,29 @@ def wait_for(check, expected, message):
     raise Error(message)
 
 
-def database_revision(ids):
-    # Refuse to capture a shared cluster. The backup is a physical copy, including OIDs.
-    sql = """SELECT digest FROM mpcrm_data.publication_state WHERE singleton
-      AND NOT EXISTS (SELECT FROM pg_database WHERE NOT datistemplate
-                      AND datname NOT IN ('postgres',current_database()))"""
-    revision = docker("exec", ids["db"], "sh", "-ec",
+def database_catalog(ids):
+    def query(sql):
+        return docker("exec", ids["db"], "sh", "-ec",
                       'PGPASSWORD="$DB_PASSWORD" psql -XwAtq -h 127.0.0.1 -p "$DB_PORT" '
                       '-U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "$1"', "probe", sql)
-    require(re.fullmatch("[a-f0-9]{64}", revision), "Expected one installed CRM database in a dedicated cluster")
-    return revision
+
+    # Never infer a legacy installation from the presence of a working directory.
+    # An interrupted cleanup can leave those files after database activation.
+    revision, _, stored = query("""
+      SELECT digest, pg_catalog.to_regclass('mpcrm_metadata.catalog_revision') IS NOT NULL
+      FROM mpcrm_data.publication_state WHERE singleton
+      AND NOT EXISTS (SELECT FROM pg_database WHERE NOT datistemplate
+                      AND datname NOT IN ('postgres',current_database()))""").partition("|")
+    require(re.fullmatch("[a-f0-9]{64}", revision) and stored in ("t", "f"),
+            "Expected one installed CRM database in a dedicated cluster")
+    if stored == "t":
+        require(query("SELECT digest FROM mpcrm_metadata.catalog_revision WHERE singleton") == revision,
+                "Database catalog revision differs from the accepted schema")
+    return revision, stored == "f"
+
+
+def database_revision(ids):
+    return database_catalog(ids)[0]
 
 
 def redis_probe(redis):
@@ -418,6 +447,9 @@ COPY = """
     cd "$1"; shift
     for root do
         [ "$root" = . ] || test "$(readlink -f "$root")" = "$PWD/$root"
+        case "$root" in
+            */metadata/installed|*/metadata/maintenance) test -f "$root" && test -s "$root" || exit 1 ;;
+        esac
     done
     exec tar -cf - "$@"
 """
@@ -428,21 +460,21 @@ def copy_paused(ids, config, directory, private):
     status = application_status(server)
     require(status["applicationState"] == "maintenance", "Manual maintenance was not confirmed")
     encrypted = settings_snapshot(server, config, private, status.get("settingsRevision"))
-    config["revision"] = database_revision(ids)
+    config["revision"], config["legacy"] = database_catalog(ids)
     require(redis_probe(ids["redis"]) == "PONG", "Cannot verify the source Redis service")
     try:
         docker("stop", "-t", "90", ids["db"], ids["redis"])
         for item in ("db", "redis"):
             require(docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", ids[item]) == "exited 0",
                     f"{item} did not stop cleanly")
-        for item, roots in components(config["development"]).items():
+        for item, roots in components(config["development"], config["legacy"]).items():
             owner = ids.get(item, server)
             with (directory / (item + ".tar")).open("xb") as output:
                 helper(config["images"]["server"], owner + ":ro",
                        COPY, "copy", MOUNTS[item], *roots, stdout=output)
     finally:
         docker("start", ids["db"], ids["redis"])
-        wait_for(lambda: database_revision(ids), config["revision"], "PostgreSQL did not recover")
+        wait_for(lambda: database_catalog(ids), (config["revision"], config["legacy"]), "PostgreSQL did not recover")
         wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Redis did not recover")
     return encrypted
 
@@ -526,7 +558,7 @@ UNPACK = """
 
 def unpack(directory, cfg, ids, private):
     image = cfg["images"]["server"]
-    for part in components(cfg["development"]):
+    for part in components(cfg["development"], cfg.get("legacy", False)):
         owner = ids.get(part, ids["server"])
         with (directory / (part + ".tar")).open("rb") as source:
             layout = "split" if cfg.get("bind") and part == "state" else "empty"
@@ -541,8 +573,8 @@ def unpack(directory, cfg, ids, private):
         test -s sessions/identity
         test -s filestore/key
         test -s webhooks/key
-        chown 10001:10001 .
-        chmod 700 .
+        chown 10001:10001 . metadata
+        chmod 700 . metadata
         umask 077
         touch sessions/recovery-required
         chown 10001:10001 sessions/recovery-required
@@ -603,7 +635,8 @@ def restore(directory, target, private=None, *, trial=False):
                     not {"settingsRestart", "settingsFailure", "settingsLoginOrigin"}.intersection(status),
                     "The restored settings do not match the accepted configuration")
         wait_for(lambda: bool(database_revision(ids)), True, "Restored PostgreSQL did not become ready")
-        require(database_revision(ids) == cfg["revision"], "Restored database revision does not match")
+        require(database_catalog(ids) == (cfg["revision"], cfg.get("legacy", False)),
+                "Restored database revision or catalog storage does not match")
         wait_for(lambda: redis_probe(ids["redis"]), "PONG", "Restored Redis did not become ready")
         require(docker("exec", ids["server"], "mpcrm", "migrate", "status") == "current",
                 "Restored installation failed its compatibility checks")
