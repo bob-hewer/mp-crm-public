@@ -214,11 +214,12 @@ it('checks and runs a ready record button once without editor or queue grants, r
   ])
 })
 
-it('holds a record button during reconnect and rejects a different publication at preview', async () => {
+it('holds a record button during reconnect and starts the current publication without another check', async () => {
   const mock = vi.fn(async (url: string) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
     if (url === '/api/web/actions/quote/preview') return Response.json({ version: 4 })
-    throw new Error('Unreviewed action')
+    if (url.endsWith('/run')) return Response.json({ id: processId, version: 5 }, { status: 202 })
+    throw new Error(url)
   })
   vi.stubGlobal('fetch', mock)
   const client = new QueryClient()
@@ -230,8 +231,9 @@ it('holds a record button during reconnect and rejects a different publication a
   expect(button).toBeDisabled()
   view.rerender(card(false))
   await userEvent.click(button)
-  expect(await screen.findByRole('alert')).toHaveTextContent('process changed')
-  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview', '/api/web/actions/quote/run'])
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('rechecks a pending first step promptly without scanning unrelated assignments', async () => {
@@ -316,4 +318,19 @@ it('collects an approval comment and typed rows and hides unavailable decisions'
   await waitFor(() => expect(submitted).toEqual([{ node: 'accept', values: {
     approved: true, comment: 'OK', lines: [{ qty: 24 }],
   } }]))
+})
+
+it('offers the current form when a direct record command starts requiring input', async () => {
+  let reads = 0
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/web/actions') return Response.json({ items: [++reads === 1 ? { ...action, parameters: undefined } : action] })
+    if (url.endsWith('/preview')) return Response.json({ error: 'invalid_workflow' }, { status: 400 })
+    throw new Error(url)
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
+  expect(await screen.findByLabelText('Quantity')).toBeEnabled()
+  expect(screen.getByText(/The action form changed/)).toBeVisible()
 })
