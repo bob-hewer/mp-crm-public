@@ -356,3 +356,70 @@ for (const early of [true, false]) test('a minimal receipt confirms a revoked ca
   else expect(checks).toBe(1)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { name: 'Accepted' } } }, writes[0]])
 })
+
+test('an administrator without delegated grants leaves missing objects, records and trash sections on direct visits and reload', async ({ page }) => {
+  const reads: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/records/Removed/')) reads.push(request.url())
+  })
+  await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
+  for (const path of ['Removed', 'Removed/record/' + id, 'trash/Removed']) {
+    await page.goto('/crm/' + path)
+    await expect(page).toHaveURL('/crm/' + (path.startsWith('trash') ? 'trash' : 'Order'))
+    await expect(page.getByText(/Opened /)).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1 })).toBeAttached()
+    await expect(page).toHaveURL('/crm/' + (path.startsWith('trash') ? 'trash' : 'Order'))
+  }
+  expect(reads).toEqual([])
+})
+
+for (const back of [false, true]) test('deleting a linked card skips duplicate parents on ' + (back ? 'Back' : 'Close'), async ({ page }) => {
+  const rows = [id, second, person].map((id, index, ids) => ({
+    id, version: 1, values: { name: 'Order ' + index, ownerId: ids[index + 1], ownerName: 'Next ' + (index + 1) },
+    relationAccess: { owner: { canOpen: index < 2 } },
+  }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, owner: { ...one, targets: ['Order'] } },
+  } }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  const requests: string[] = []
+  const closed: string[] = []
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let record: string | undefined
+    let selection = 0
+    socket.onClose(() => { if (record) closed.push(record) })
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if (!body.query) return
+      if (body.id) requests.push(body.id)
+      record ??= body.id
+      const items = record ? rows.filter(row => row.id === record) : rows
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/' + person + '/lifecycle-preview', route =>
+    route.fulfill({ json: { total: 1, counts: { Order: 1 } } }))
+  await page.route('**/api/web/records/Order/' + person + '?version=1', route => route.fulfill({ status: 204 }))
+  await page.goto('/crm/Order/record/' + id)
+  await page.getByRole('link', { name: 'Next 1' }).click()
+  await page.getByRole('link', { name: 'Next 2' }).click()
+  await expect(page).toHaveURL('/crm/Order/record/' + person)
+  const card = page.getByRole('dialog', { name: 'Record', exact: true })
+  await expect(card.getByRole('textbox', { name: 'Subject' })).toHaveValue('Order 2')
+  await card.getByRole('button', { name: 'Record actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order/record/' + second)
+  await expect.poll(() => closed).toContain(person)
+  if (back) await page.goBack()
+  else await page.locator('[data-card-canvas] > header button[aria-label=Close]').last().click()
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await expect.poll(() => closed).toContain(second)
+  expect(requests.filter(record => record === person)).toHaveLength(1)
+})

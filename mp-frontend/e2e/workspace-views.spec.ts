@@ -270,11 +270,13 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
     capabilities++
     return route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions: writable ? actions : ['read'] }] } })
   })
+  let revoke!: () => void
   let push: () => void
   await page.routeWebSocket('**/api/web/live', socket => {
     let count = 0
     push = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
       page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    revoke = () => socket.send(JSON.stringify({ type: 'revoked' }))
     socket.onMessage(push)
   })
   const writes: unknown[] = []
@@ -295,7 +297,7 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
       row.version++
       push()
     },
-    capabilities: () => capabilities, deny: () => { writable = false } }
+    revoke: () => revoke(), capabilities: () => capabilities, deny: () => { writable = false } }
 }
 
 test('a live table highlights only a changed compound column and preserves focus, errors and cell size', async ({ page }) => {
@@ -2683,4 +2685,30 @@ test('an inline editor keeps a concurrent draft on cancellation and reconciles o
   await expect(table.getByRole('cell', { name: 'My memo' })).toBeVisible()
   expect(writes).toEqual([{ version: 2, values: { memo: 'My memo' } }])
   expect(capabilities()).toBe(1)
+})
+
+for (const early of [true, false]) test('a table cell receives a minimal receipt with revocation first: ' + early, async ({ page }) => {
+  const { table, input, revoke, capabilities } = await editableTable(page)
+  const writes: { key: string; body: unknown }[] = []
+  await page.route('**/api/web/records/Order/' + id, async route => {
+    const req = route.request()
+    writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
+    if (writes.length === 1) return route.abort()
+    expect(req.headers().prefer).toBe('return=minimal')
+    if (early) {
+      revoke()
+      await expect(input).toHaveCount(0)
+    }
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Confirmed')
+  await input.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  if (!early) revoke()
+  await expect(input).toHaveCount(0)
+  await expect(table.getByRole('cell', { name: 'Original' })).toHaveCount(0)
+  await expect(page.getByText(/data has changed/i)).toHaveCount(0)
+  expect(capabilities()).toBe(1)
+  expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { memo: 'Confirmed' } } }, writes[0]])
 })
