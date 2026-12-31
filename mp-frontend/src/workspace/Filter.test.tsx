@@ -342,6 +342,10 @@ it('restores a three-hop rollup condition and loads only the selected schema onc
 })
 
 it('keeps a saved related comparison editable alongside another condition and available as a quick filter', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url !== '/api/web/records/Person/schema') throw new Error('Unexpected request ' + url)
+    return Response.json({ revision: 'v1', maxHops: 2, object: 'Person', fields: { limit: field('limit', 'integer') } })
+  })
   const linked = { field: 'quantity', op: 'eq', value: { field: 'owner.limit' } }
   const guard = { op: 'not', args: [{ field: 'owner.limit', op: 'isNull' }] }
   const guarded = { op: 'and', args: [guard, linked] }
