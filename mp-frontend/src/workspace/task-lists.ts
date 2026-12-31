@@ -231,7 +231,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
     const appearance = overrides[id] ?? { label: item.pluralLabel || item.label || item.object, icon: item.icon, color: item.color }
     lists.push({ id, group: 'crm', ...appearance })
   }
-  return { items: [...filters, ...lists], filters, lists, order, isLoading: result.isLoading, isError: result.isError,
+  return { items: [...filters, ...lists], filters, lists, order, isFetching: result.isFetching, isError: result.isError,
     error: result.error, refetch: result.refetch }
 }
 
