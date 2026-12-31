@@ -598,3 +598,20 @@ it('asks again only for changed conflicts and accepts an identical final value w
   ])
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it('compares the next queued edit with the accepted row after a rebase without a socket update', async () => {
+  const current = { id: record.id, version: 4, values: { name: 'Remote', amount: '10' } }
+  const saved = { ...current, version: 5, values: { ...current.values, amount: '20' } }
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: 'record_version_conflict', current }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(saved))
+    .mockResolvedValueOnce(Response.json({ ...saved, version: 6, values: { ...saved.values, name: 'Local' } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn().mockResolvedValue('remote')
+  const patch = createRecordPatcher(record)
+  const first = patch({ amount: '20' }, { base: { amount: '10' }, choose })
+  const next = patch({ name: 'Local' }, { base: { name: 'Original' }, choose })
+  await expect(first).resolves.toMatchObject(saved)
+  await expect(next).resolves.toMatchObject(saved)
+  expect(choose).toHaveBeenCalledWith({ local: { name: 'Local' }, remote: { name: 'Remote' } })
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

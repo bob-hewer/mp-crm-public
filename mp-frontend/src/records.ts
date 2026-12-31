@@ -496,8 +496,9 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           return { ...live, object }
         }
         if (saved.version < currentVersion) throw new Error('Outdated record acknowledgement')
-        currentVersion = saved.version
-        live = undefined
+        // A successful retry may include another editor's change to a
+        // queued field even if no socket event has arrived yet.
+        observe(saved)
         return { ...saved, object }
       } catch (error) {
         if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error
