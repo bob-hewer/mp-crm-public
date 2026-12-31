@@ -1,4 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
+import { factorySettings, FactoryReset } from './FactoryReset'
 import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
@@ -74,7 +75,7 @@ export function PublishedFields(props: Props) {
     .map(field => ({ ...field, displayName: fieldCaption(item, field, i18n.locale, draft) }))
   const pipeline = objectValue(draft.settings?.pipeline)
   const locked = new Set([draft.settings?.titleField ?? setting(item, 'titleField')?.value ?? 'name',
-    pipeline.field, pipeline.selector, 'id', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'tags'])
+    pipeline.field, pipeline.selector])
   for (const { key, type } of primaryCardFields) {
     const field = draft.fields?.[key]
     if (field?.type === type && !field.settings?.archived) locked.add(key)
@@ -83,15 +84,15 @@ export function PublishedFields(props: Props) {
     const link = related(field, draft)
     if (link && (props.paired?.has(field.key) ||
       pairedField(item.key, field, props.objects.find(obj => obj.key === link.targets[0])))) return false
-    return props.update && field.open && !!draft.fields?.[field.key] && !locked.has(field.key) &&
+    return props.update && field.open && !locked.has(field.key) &&
       !setting(field, 'systemManaged')?.value && !link?.inverseOf && !link?.cascadeDelete && setting(field, property)?.editable
   }
   function mark(field: FieldSummary, property: 'archived' | 'deleted') {
     const original = draft.fields?.[field.key]
-    if (!original || !allowed(field, property)) return
-    const settings = { ...original.settings, [property]: !setting(field, property)?.value }
+    if (!allowed(field, property)) return
+    const settings = { ...original?.settings, [property]: !setting(field, property)?.value }
     if (property === 'deleted') delete settings.archived
-    const removeScope = settings[property] && item.key === 'Task' && !!draft.settings?.taskFieldScopes
+    const removeScope = settings[property] && !!draft.settings?.taskFieldScopes
     props.update?.({ ...draft, fields: { ...draft.fields, [field.key]: { ...original, settings } },
       ...removeScope && { settings: withTaskFieldScope(draft.settings ?? {}, field.key) } })
   }
@@ -136,11 +137,11 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
   const type = typeOf(field)
   const original = draft.fields?.[key]
   const targets = related(field, draft)?.targets
-  const [settings, configure] = useState(() => ({ ...original?.settings }))
-  // Only an authored field or the generated title supports an override.
-  // Never synthesize a writable definition for audit or closed fields.
-  const editable = Boolean(update && field.open && (original || key === 'name' && type === 'short_text'))
-  const scoped = editable && item.key === 'Task' && setting(item, 'taskFieldScopes')?.editable
+  const factory = item.instance === false && !original?.type
+  const effective = factorySettings(field, factory)
+  const [settings, configure] = useState<Settings>(() => ({ ...effective, ...original?.settings }))
+  const editable = Boolean(update && field.open && field.properties?.some(p => p.editable))
+  const scoped = editable && setting(item, 'taskFieldScopes')?.editable
   const originalScope = objectValue(draft.settings?.taskFieldScopes)[key]
   const [scope, setScope] = useState(typeof originalScope === 'string' ? originalScope : 'all')
   const activeScope = settings.hidden === true || settings.archived === true ? 'all' : scope
@@ -192,7 +193,14 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
     if (edits && catalogId) editCatalog?.(catalogId, edits)
     if (scoped && activeScope !== (originalScope ?? 'all')) objectSettings = withTaskFieldScope(objectSettings ?? {}, key, activeScope)
     if (edits && !catalogId) next.options = edits
-    const fields = { ...draft.fields, [key]: { ...(original ?? { type }), settings: next } }
+    // Factory values are shown in the form but only explicit edits belong
+    // in the override. Preserve a removal even if it clears the last key.
+    for (const name of Object.keys(effective)) {
+      if (!Object.hasOwn(original?.settings ?? {}, name) && JSON.stringify(next[name]) === JSON.stringify(effective[name])) delete next[name]
+    }
+    const fields = { ...draft.fields }
+    if (factory && !Object.keys(next).length && !original?.type && !draft.relations?.[key]) delete fields[key]
+    else fields[key] = { ...(original ?? (factory ? {} : { type })), settings: next }
     update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }) })
     close()
   }
@@ -230,6 +238,7 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
           change={value => changed('allowCustomOptions', value)} />}
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
+      {editable && factory && <FactoryReset dark={dark} item={field} overrides={original?.settings} settings={settings} update={configure} />}
       {editable && <BuilderParameters {...parameters} />}
       {editable && !!targets?.length && <CreationRule dark={dark} csrfToken={csrfToken} object={item.key}
         field={field} settings={settings} update={configure} />}

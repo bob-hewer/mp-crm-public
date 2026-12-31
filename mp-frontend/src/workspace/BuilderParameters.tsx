@@ -223,14 +223,16 @@ export function BuilderParameters(props: FieldParameters) {
         return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
       })}
       {['api', 'query', 'presentation'].map(group => {
-        const members = Object.keys(declaredMembers(field, group))
-        if (!can(group) || !members.length) return null
+        const prefix = '/settings/' + group + '/'
+        const members = can(group) ? Object.keys(declaredMembers(field, group)) :
+          field.properties?.filter(p => p.editable && p.path.startsWith(prefix)).map(p => p.path.slice(prefix.length))
+        if (!members?.length) return null
         const explicit = objectValue(settings[group])
         const effective = objectValue(setting(field, group)?.value)
         return <fieldset key={group} className="col-span-full grid min-w-0 gap-2 @min-[26rem]:grid-cols-2">
           <legend className="mb-2 font-semibold">{b(group)}</legend>
           {members.map(member => <Toggle key={member} dark={dark} label={b(group + '.' + member)}
-            checked={(explicit[member] ?? effective[member]) !== false}
+            checked={(explicit[member] ?? effective[member] ?? setting(field, group + '/' + member)?.value) !== false}
             change={value => write(group, { ...explicit, [member]: value })} />)}
         </fieldset>
       })}

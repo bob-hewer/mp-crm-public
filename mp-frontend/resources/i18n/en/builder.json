@@ -458,6 +458,7 @@
   "builder.parentheses": "With parentheses",
   "builder.api": "API access",
   "builder.api.read": "API reads",
+  "builder.resetFactory": "Reset to factory value",
   "builder.api.write": "API writes",
   "builder.query": "Queries",
   "builder.query.filter": "Filtering",

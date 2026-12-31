@@ -18,8 +18,8 @@ export function preparationAvailable(source: Definition, next: Definition) {
   for (const [key, field] of Object.entries(next.fields ?? {})) {
     const old = source.fields?.[key]
     if (old && old.type !== field.type || !!old?.settings?.archived !== !!field.settings?.archived) return false
-    if (!old && !computed.has(field.type)) return false
-    if (computed.has(field.type) && field.settings?.materialized === true) {
+    if (!old && !computed.has(field.type ?? '')) return false
+    if (computed.has(field.type ?? '') && field.settings?.materialized === true) {
       const calculation = field.type === 'expression' ? 'expressionTemplate' : 'calculation'
       if (!old?.settings?.materialized || JSON.stringify(field.settings[calculation]) !== JSON.stringify(old.settings[calculation])) stored = true
     }

@@ -1,3 +1,4 @@
+import { factorySettings, FactoryReset } from './FactoryReset'
 import { useState } from 'react'
 import { ColorIconField } from '../ui/ColorIconField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
@@ -42,11 +43,11 @@ type Props = {
 export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
   const { input, b, i18n: { locale } } = useBuilderLabels(dark)
-  const settings = draft.settings ?? {}
+  const settings = { ...factorySettings(item, item?.instance === false), ...draft.settings }
   const can = (key: string) => !item || setting(item, key)?.editable === true
   const text = (key: string) => typeof settings[key] === 'string' ? settings[key] : ''
   function set(values: Record<string, Settings[string] | undefined>) {
-    let next = settings
+    let next = draft.settings ?? {}
     for (const [key, value] of Object.entries(values)) next = withSetting(next, key, value)
     update({ ...draft, settings: next })
   }
@@ -86,8 +87,7 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
     const options = field?.settings
     const presentation = objectValue(options?.presentation)
     const active = field?.type === type && !options?.archived && !options?.deleted && !options?.hidden
-    // The factory Task projects its fixed fields outside the editable overrides.
-    const fixed = !field && item?.key === 'Task' && !!published && !published.open
+    const fixed = !field && item?.instance === false && !!published && !published.open
     const available = canCreate && allowed.has(type)
     if (!active && !fixed && !available) return null
     const canAdd = available && !published && !field && (!!item || firstTitle.key !== key)
@@ -131,6 +131,8 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
     set({ priorityEnabled: true, priorityField: key })
   }
   return <section className="@container grid min-w-0 gap-4">
+    {item?.instance === false && <FactoryReset dark={dark} item={item} overrides={draft.settings}
+      settings={draft.settings ?? {}} update={settings => update({ ...draft, settings })} />}
     <div className={columns}>
       {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} framed /> :
         <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}

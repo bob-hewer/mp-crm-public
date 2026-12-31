@@ -3069,3 +3069,29 @@ it('reopens a deletion condition and removes it without changing other object se
   const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   expect(JSON.parse(String(submit?.[1].body)).objects.Order.settings).toEqual(authored.settings)
 })
+
+it('opens a policy-enabled factory field, writes a sparse override and can reset that property', async () => {
+  const field = { key: 'memo', open: true, properties: [
+    { path: '/type', editable: false, value: 'short_text' },
+    { path: '/settings/label', editable: false, value: 'Memo' },
+    { path: '/settings/required', editable: true, value: true },
+    { path: '/settings/api/write', editable: true, value: true },
+  ] }
+  const item = { ...entry, instance: false, fields: [field], overrideSource: { fields: { memo: { settings: { required: true } } } } }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Memo/ }))
+  expect(screen.getByRole('switch', { name: 'Required' })).toBeChecked()
+  expect(screen.queryByRole('switch', { name: 'API reads' })).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'API writes' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to factory value · Required' }))
+  await click('Apply changes')
+  await autosaved(calls)
+  expect(calls).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields).toEqual({
+    memo: { settings: { api: { write: false } } },
+  })
+})

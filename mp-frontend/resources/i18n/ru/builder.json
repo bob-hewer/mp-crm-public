@@ -458,6 +458,7 @@
   "builder.parentheses": "Со скобками",
   "builder.api": "Доступ по API",
   "builder.api.read": "Чтение через API",
+  "builder.resetFactory": "Вернуть заводское значение",
   "builder.api.write": "Запись через API",
   "builder.query": "Запросы",
   "builder.query.filter": "Фильтрация",
