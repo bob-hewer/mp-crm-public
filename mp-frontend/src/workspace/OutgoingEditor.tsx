@@ -1,10 +1,11 @@
+import { withdrawPublication } from './withdraw-publication'
 import { PublicationTabs } from './PublicationTabs'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice } from './BuilderFields'
@@ -22,6 +23,11 @@ import type { CatalogItem } from './schema'
 const stored = outgoingSettings.extend({ ...versionFields, id: z.guid(), revision: z.int().positive() })
 type Snapshot = { source: z.infer<typeof stored>; version: number }
 type Settings = z.infer<typeof outgoingSettings>
+function ruleSettings(source: z.infer<typeof stored>) {
+  const { id: _, revision: __, versions: _versions, workingVersion: _working, activeVersion: _active, ...settings } = source
+  return settings
+}
+
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   canAddAction?: boolean; canEditAction?: boolean
   id?: string; origins: string[]; withdrawn: () => void; close: () => void; saved: () => void
@@ -31,6 +37,7 @@ export function OutgoingEditor(props: Props) {
   const { id, dark, close } = props
   const { t, text, problem } = useIntegrationLabels(dark)
   const [copy, open] = useState<Snapshot>()
+  const [generation, refresh] = useState(0)
   const catalog = useIntegrationCatalog()
   const subject = useSubject()
   const result = useQuery({
@@ -40,17 +47,21 @@ export function OutgoingEditor(props: Props) {
   const title = text(id ? 'editRule' : 'newRule')
   const objects = catalog.data?.items.filter(item => item.object !== 'User' && item.actions.includes('read')) ?? []
   const error = catalog.error ?? result.error
-  if (error || catalog.isPending || id && result.isPending) {
+  if (catalog.error || result.error && !result.data || catalog.isPending || id && result.isPending) {
     return <SettingsDialog title={title} dark={dark} onClose={close}>
       {error ? <Alert tone="error" dark={dark} title={problem(error)} /> :
         <ShellLoading>{t('loading')}</ShellLoading>}
     </SettingsDialog>
   }
-  return <RuleForm key={copy?.version ?? 0} version={copy?.version} open={open} {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={copy?.source ?? result.data} />
+  async function reload() {
+    await result.refetch({ throwOnError: true })
+    refresh(value => value + 1)
+  }
+  return <RuleForm key={copy?.version ?? 'current-' + generation} reload={reload} version={copy?.version} open={open} {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={copy?.source ?? result.data} />
 }
 
-function RuleForm({ version, open, id: initialID, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, withdrawn, savedRule }: Props & {
-  version?: number; open: (copy?: Snapshot) => void
+function RuleForm({ version, reload, open, id: initialID, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, withdrawn, savedRule }: Props & {
+  reload: () => Promise<void>; version?: number; open: (copy?: Snapshot) => void
   title: string; objects: CatalogItem[]; savedRule?: z.infer<typeof stored>
 }) {
   const { text, action, primary, t, problem } = useIntegrationLabels(dark)
@@ -59,17 +70,24 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
   const [id, identify] = useState(initialID)
   const [revision, advance] = useState(savedRule?.revision)
   const active = useRef(!version && !!savedRule?.active)
+  const [confirmReload, askReload] = useState(false)
+  const refresh = useMutation({ ...quiet, mutationFn: reload })
+  const path = outgoingPath + '/' + id
   const withdraw = useMutation({
-    ...quiet, mutationFn: async () => stored.parse(await request(outgoingPath + '/' + id, {
-      method: 'PATCH', csrfToken, body: { revision, active: false },
-    })),
+    ...quiet, mutationFn: async () => {
+      if (!savedRule) throw new RecordRequestError(409)
+      return withdrawPublication(savedRule,
+        async () => stored.parse(await request(path, { method: 'PATCH', csrfToken, body: { revision, active: false } })),
+        async () => stored.parse(await request(path, { method: 'GET' })),
+        // A concurrent draft save can also deactivate the previous publication
+        // and keep the same working version. Never adopt its revision blindly.
+        next => !next.active && JSON.stringify(ruleSettings(next)) ===
+          JSON.stringify({ ...ruleSettings(savedRule), active: false }))
+    },
     onSuccess: next => { advance(next.revision); withdrawn() },
   })
   const [rule, set] = useState<Settings>(() => {
-    if (savedRule) {
-      const { id: _, revision: __, versions: _versions, workingVersion: _working, activeVersion: _active, ...settings } = savedRule
-      return settings
-    }
+    if (savedRule) return ruleSettings(savedRule)
     return {
       label: '', object: objects[0]?.object ?? '', active: false, scope: objects.length ? 'record' : 'global',
       trigger: objects.length ? { events: ['create'] } : {},
@@ -137,7 +155,7 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
     return !!origin && origins.includes(origin) && (keep || !!path && !/[?#\s\\]/.test(path) &&
       (/^\/(?!\/)/.test(path) || path === origin || path.startsWith(origin + '/')))
   }
-  const valid = !withdraw.isPending && label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
+  const valid = !withdraw.isPending && !withdraw.isError && label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
     (source === 'action' || triggerKind(definition) !== 'subworkflow') &&
     (source !== 'action' || http.bodyMode !== 'changes' && (rule.actionKey || savedRule && !savedRule.actionKey && !Object.keys(savedRule.trigger).length)) &&
     (scope === 'record' || !['record', 'fields', 'changes'].includes(http.bodyMode ?? '')) &&
@@ -145,7 +163,8 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
       validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
   // Keep focus while the initial PATCH is pending. Only writes and previews need the new revision.
-  const busy = checking || save.isPending
+  const busy = checking || save.isPending || refresh.isPending
+  const conflict = withdraw.error instanceof RecordRequestError && withdraw.error.status === 409
   const canSave = !version && dirty && !!label.trim() && !unfinished && !withdraw.isPending && !withdraw.isError
   const current = !version && rule.active && savedRule?.activeVersion === savedRule?.workingVersion
   function submit() { if (canSave && !busy) save.mutate(false) }
@@ -191,18 +210,27 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
     <p className="text-sm text-muted">{text('pauseAddress')}</p>
   </div>
   const issues = workflowInputs(save.error).map(issue => workflowIssueLabel(issue.input, w))
-  return <SettingsDialog title={title} dark={dark} wide busy={busy} dirty={dirty} onClose={close}
+  return <SettingsDialog title={title} dark={dark} wide busy={busy} closingDisabled={withdraw.isPending} dirty={dirty} onClose={close}
     cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!canSave}
     actions={<>
       {(dirty || !current) && <span className="text-sm text-muted">{w(dirty ? 'unsaved' : 'notPublished')}</span>}
       {!version && <ButtonControl type="submit" label={w('save')} disabled={!canSave || busy} appearance={action} />}
-      <ButtonControl label={w('publish')} disabled={!valid || current || busy || withdraw.isError} appearance={primary}
+      <ButtonControl label={w('publish')} disabled={!valid || current || busy} appearance={primary}
+        leading={<span className={'size-2.5 rounded-full ring ring-current ' + (current ? 'bg-green-500' : 'bg-yellow-400')} />}
+        loading={withdraw.isPending ? 'left' : undefined}
         onClick={() => save.mutate(true)} />
     </>}>
     <div className="@container/inspector grid gap-2">
       {id && <PublicationTabs dark={dark} versions={savedRule?.versions} path={outgoingPath + '/' + id}
         parse={raw => stored.parse(raw)} open={open} disabled={busy || dirty || withdraw.isPending} version={version} />}
-      {withdraw.isError && <Alert tone="error" dark={dark} title={problem(withdraw.error)} />}
+      {withdraw.isError && <>
+        <Alert tone="error" dark={dark} title={problem(refresh.error ?? withdraw.error)} />
+        <ButtonControl label={t(conflict ? 'reload' : 'retry')} appearance={action} disabled={busy}
+          onClick={() => conflict ? askReload(true) : withdraw.mutate()} />
+      </>}
+      {confirmReload && <MessageDialog open dark={dark} tone="warning" title={t('unsaved')}
+        cancelLabel={t('cancel')} onClose={() => askReload(false)}
+        confirm={{ label: t('confirm'), onClick: () => { askReload(false); refresh.mutate() } }} />}
       <h3 className="font-semibold">{w('triggerSettings')}</h3>
       <WorkflowTriggerSettings outgoing dark={dark} csrfToken={csrfToken} items={objects} current="" value={definition}
         canRead={false} editAction={false} subscribe={canEditAction} createAction={canAddAction} source={source} selectSource={select} change={d => patch({

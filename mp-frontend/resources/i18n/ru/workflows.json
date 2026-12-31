@@ -327,7 +327,7 @@
   "workflows.actionSaved": "Экшен сохранён",
   "workflows.apiParameters": "Параметры API",
   "workflows.webhookQueued": "Вебхук поставлен в очередь",
-  "workflows.sendWebhook": "Отправить вебхук",
+  "workflows.sendWebhook": "Отправить",
   "workflows.editSteps": "Открыть автоматизацию",
   "workflows.linkStyle": "Ссылка",
   "workflows.activity": "Активность",

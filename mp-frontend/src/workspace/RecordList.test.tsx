@@ -2118,19 +2118,17 @@ it('launches only a published button for the active object or an explicit select
   expect(screen.getByRole('button', { name: 'Ship now' })).toBeDisabled()
   await userEvent.click(screen.getByRole('checkbox', { name: 'First' }))
   expect(screen.getByRole('button', { name: 'Process order' })).toBeEnabled()
-  calls.mockResolvedValueOnce(Response.json({ version: 3 })).mockResolvedValueOnce(Response.json({ id: second, version: 3 }))
+  calls.mockResolvedValueOnce(Response.json({ id: second, version: 3 }))
   await userEvent.click(screen.getByRole('button', { name: 'Ship now' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Ship now' }))
   expect(dialog.queryByRole('combobox')).toBeNull()
-  await userEvent.click(dialog.getByRole('button', { name: 'Check inputs' }))
-  await userEvent.click(await dialog.findByRole('button', { name: 'Run process' }))
   await dialog.findByText('Process started')
-  expect(calls.mock.calls.slice(1).map(([url]) => url)).toEqual(['/api/web/actions/ship/preview', '/api/web/actions/ship/run'])
+  expect(calls.mock.calls.slice(1).map(([url]) => url)).toEqual(['/api/web/actions/ship/run'])
   for (const [, init] of calls.mock.calls.slice(1)) {
     expect(JSON.parse(String(init.body))).toEqual({ ids: [first] })
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
   }
-  expect(new Headers(calls.mock.calls[2][1].headers).get('Idempotency-Key')).toBeTruthy()
+  expect(new Headers(calls.mock.calls[1][1].headers).get('Idempotency-Key')).toBeTruthy()
 })
 
 it('keeps reviewed versions for checked rows through updates and never broadens an empty selection', async () => {

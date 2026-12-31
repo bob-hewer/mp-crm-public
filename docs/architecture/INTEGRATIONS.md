@@ -58,7 +58,7 @@ For example, to keep protected personal fields out of an integration's discovery
 
 | Direction | Configuration and invocation |
 | --- | --- |
-| Client starts an action | Discover `GET /api/v1/actions`. Preview an action at `POST /api/v1/actions/{key}/preview`. Start it at `POST /api/v1/actions/{key}/run` with a required `Idempotency-Key`. Follow the run returned in the 202 response. |
+| Client starts an action | Discover `GET /api/v1/actions`. Optionally preview the input at `POST /api/v1/actions/{key}/preview`. Start it at `POST /api/v1/actions/{key}/run` with a required `Idempotency-Key`. Follow the run returned in the 202 response. |
 | Incoming webhook starts a process | Bind the published trigger's `webhookKey` to the dedicated API key UUID. Call `POST /api/v1/webhooks/{key}` with that credential and the same replay rules as an action start. The path identifies the process. |
 | CRM sends a standalone request | Configure a [rule](GO_WEBHOOKS.md#standalone-rules) with a session at `/api/web/admin/outgoing`. The worker uses the publisher’s current access. |
 | CRM sends a signed event | Manage subscriptions at `/api/web/admin/webhooks`. The configured API User needs access to the selected object's records and history. The delivery worker checks the subscription and current authorization before each attempt. |

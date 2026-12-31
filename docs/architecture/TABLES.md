@@ -58,7 +58,7 @@ The title column keeps its [link style](CLIENT_RUNTIME.md#typography-and-sizing)
 
 Opening a menu requests [capabilities](QUERY_API_GO.md#object-catalog-and-row-actions) for the loaded window in one batch. Scrolling alone issues no permission queries. Only matching IDs, row versions and catalog revisions enable commands. The server verifies each operation again.
 
-A process command opens the [usual workflow dialog](../../mp-frontend/src/workspace/Actions.tsx) with just the row ID. It uses the same preview and run steps as a card. Moving the row to the trash requires a delete grant, a [dependency preview](RECORDS.md#trash-and-restoration) and explicit confirmation. The command carries the previewed version. The live subscription supplies the new table contents. Only a successful deletion removes that ID from the checked selection.
+A process command uses just the row ID and follows the [same launch rules as a card](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Moving the row to the trash requires a delete grant, a [dependency preview](RECORDS.md#trash-and-restoration) and explicit confirmation. The command carries the previewed version. The live subscription supplies the new table contents. Only a successful deletion removes that ID from the checked selection.
 
 ## Column totals
 

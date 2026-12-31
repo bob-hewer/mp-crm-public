@@ -737,10 +737,9 @@ it('edits the button of an inactive copy without reading or replacing its unfini
   expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/admin/workflow-actions'))).toBe(true)
 })
 
-it('launches an object action after a successful preview without requesting the admin catalog', async () => {
+it('launches an object action in one click without requesting the admin catalog', async () => {
   const fetch = mount(false, (path, init) => {
     if (path === 'GET actions') return Response.json({ items: [action, { ...action, key: 'hidden', label: 'API', placements: ['api'] }] })
-    if (path === 'POST actions/review/preview') return Response.json({ version: 1 })
     expect(path).toBe('POST actions/review/run')
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
     expect(JSON.parse(String(init.body))).toEqual({})
@@ -750,11 +749,9 @@ it('launches an object action after a successful preview without requesting the 
   expect(screen.queryByText('API')).toBeNull()
   expect(screen.queryByRole('tab', { name: 'Automations' })).toBeNull()
   await click(action.label)
-  await click('Check inputs')
-  await click('Run process')
   await screen.findByText('Process started')
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    '/api/web/actions', '/api/web/actions/review/preview', '/api/web/actions/review/run',
+    '/api/web/actions', '/api/web/actions/review/run',
   ])
 })
 
@@ -764,25 +761,21 @@ it('edits typed workflow collections and distinguishes missing inputs from an ex
       count: { kind: 'integer[]', label: 'Count', required: true },
       notes: { kind: 'text[]', label: 'Notes' }, missing: { kind: 'boolean[]', label: 'Optional' },
     } }] })
-    expect(path).toBe('POST actions/review/preview')
+    expect(path).toBe('POST actions/review/run')
     expect(JSON.parse(String(init.body))).toEqual({ values: { count: [2, 4], notes: [] } })
-    return Response.json({ version: 1 })
+    return Response.json({ id, version: 1 })
   }, '/crm/Album')
   await click(action.label)
-  await click('Check inputs')
-  expect(fetch).toHaveBeenCalledTimes(1)
   fill('Count', '2')
   await click('Add · Count')
   fill('Count', 'bad')
-  await click('Check inputs')
-  expect(fetch).toHaveBeenCalledTimes(1)
+  await click('Run')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(0)
   fill('Count', '4')
   await click('Send empty collection · Notes', 'checkbox')
-  await click('Check inputs')
-  await screen.findByRole('button', { name: 'Run process' })
-  await click('Remove Count 1')
-  expect(screen.queryByRole('button', { name: 'Run process' })).toBeNull()
-  expect(fetch).toHaveBeenCalledTimes(2)
+  await click('Run')
+  await screen.findByText('Process started')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(1)
 })
 
 it('uses the shared currency choices for a manually launched workflow', async () => {
@@ -790,9 +783,9 @@ it('uses the shared currency choices for a manually launched workflow', async ()
     if (path === 'GET actions') return Response.json({ items: [{ ...action, parameters: {
       price: { kind: 'json', component: 'currency', label: 'Price' },
     } }] })
-    expect(path).toBe('POST actions/review/preview')
+    expect(path).toBe('POST actions/review/run')
     expect(JSON.parse(String(init.body))).toEqual({ values: { price: { value: '12.34', currency: 'EUR' } } })
-    return Response.json({ version: 1 })
+    return Response.json({ id, version: 1 })
   }, '/crm/Album', {}, { availableCurrencies: ['USD', 'EUR'], defaultCurrency: 'EUR' })
   await click(action.label)
   const unit = await screen.findByRole('combobox', { name: 'Currency' })
@@ -801,8 +794,8 @@ it('uses the shared currency choices for a manually launched workflow', async ()
   expect(screen.getAllByRole('option')).toHaveLength(2)
   await userEvent.keyboard('{Escape}')
   fill('Price', '12.34')
-  await click('Check inputs')
-  await screen.findByRole('button', { name: 'Run process' })
+  await click('Run')
+  await screen.findByText('Process started')
 })
 
 it('uses the workspace time zone for workflow prompts and rejects a missing daylight-saving hour', async () => {
@@ -810,19 +803,19 @@ it('uses the workspace time zone for workflow prompts and rejects a missing dayl
     if (path === 'GET actions') return Response.json({ items: [{ ...action, parameters: {
       when: { kind: 'datetime', label: 'When', required: true },
     } }] })
-    expect(path).toBe('POST actions/review/preview')
+    expect(path).toBe('POST actions/review/run')
     expect(JSON.parse(String(init.body))).toEqual({ values: { when: '2027-03-28T01:30:00.000Z' } })
-    return Response.json({ version: 1 })
+    return Response.json({ id, version: 1 })
   }, '/crm/Album')
   await click(action.label)
   const field = await screen.findByRole('textbox', { name: /^When/ })
   await userEvent.type(field, '032820270230')
-  await click('Check inputs')
-  expect(fetch).toHaveBeenCalledTimes(1)
+  await click('Run')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(0)
   await userEvent.clear(field)
   await userEvent.type(field, '032820270330')
-  await click('Check inputs')
-  await screen.findByRole('button', { name: 'Run process' })
+  await click('Run')
+  await screen.findByText('Process started')
 })
 
 it('uses a published button and the selected record rather than a draft definition', async () => {
@@ -835,18 +828,18 @@ it('uses a published button and the selected record rather than a draft definiti
       titleField: 'albumTitle', fields: { albumTitle: { type: 'short_text', create: true, update: true,
         multiple: false, attributes: [{ key: 'albumTitle', kind: 'text', role: 'value', sortable: true }] } } })
     if (path === 'POST records/Album/query') return Response.json({ items: [{ id: record, version: 1, values: { albumTitle: 'Spring' } }] })
-    expect(path).toBe('POST actions/review/preview')
+    expect(path).toBe('POST actions/review/run')
     expect(JSON.parse(String(init.body))).toEqual({ id: record })
-    return Response.json({ version: 1 })
+    return Response.json({ id, version: 1 })
   }, '/crm/workflows/review')
   await click('Run active version')
   expect(await screen.findByRole('dialog', { name: action.label })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Check inputs' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
   await userEvent.click(screen.getByRole('combobox', { name: 'Record' }))
   await click('Spring', 'option')
-  await click('Check inputs')
-  await screen.findByRole('button', { name: 'Run process' })
-  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/preview'))).toHaveLength(1)
+  await click('Run')
+  await screen.findByText('Process started')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(1)
 })
 
 it('saves references and native literals from the shared expression fields on an update command', async () => {

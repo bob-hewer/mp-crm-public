@@ -61,7 +61,7 @@ When the discussion has its own column, [CardSection](../../mp-frontend/src/ui/c
 
 ## Header commands
 
-An action preview checks input without reserving a publication or subscribers. A compatible publication can replace it before acceptance. On a rejected form the [action dialog](../../mp-frontend/src/workspace/Actions.tsx) refreshes the authorized button catalog, retains compatible values and asks for missing inputs. A removed or unavailable action cannot be submitted from that dialog. An uncertain launch retries the unchanged body and key without another preview, even across publication changes.
+The [action launch contract](GO_WORKFLOWS.md#editing-and-running-in-the-browser) covers one-click execution, compatible input after a publication change and safe retries after a lost response.
 
 On a saved record, the [card](../../mp-frontend/src/workspace/Card.tsx) combines the favorite toggle, resource availability, the applicable [directory commands](RECORD_VIEWS.md#users-and-access) and [published record buttons](GO_WORKFLOWS.md#editing-and-running-in-the-browser). The [action editor](GO_WORKFLOWS.md#editing-and-running-in-the-browser) lets authors choose the toolbar or the dropdown menu. Buttons with `placement: "menu"` stay under the arrow at every width. All other buttons enter the toolbar in position order. System buttons occupy position zero, before actions at the same position. The launch catalog supplies the order among tied actions. Navigation, presence and closing retain dedicated controls. The card tab menu offers a shortcut to [layout settings](LAYOUTS.md#editing-a-card).
 
