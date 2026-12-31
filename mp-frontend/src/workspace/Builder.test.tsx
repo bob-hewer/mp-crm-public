@@ -2089,6 +2089,9 @@ it('requires a separate decision for an irreversible stored result retype and re
 })
 
 it('edits limits, the private field switch, defaults and technical settings', async () => {
+  const technicalKeys = inventory.filter(row => row.control === 'technical').flatMap(row => row.properties)
+  expect([...technicalKeys].sort()).toEqual(['api', 'presentation', 'query'])
+  expect(inventory.filter(row => row.control === 'default').flatMap(row => row.properties)).toEqual(['defaultValue'])
   const technical = { presentation: { inlineEditable: false }, api: { write: false }, query: { sort: false } }
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: 'short_text' },
@@ -2096,7 +2099,7 @@ it('edits limits, the private field switch, defaults and technical settings', as
     { path: '/settings/defaultValue', editable: true },
     { path: '/settings/maxLength', editable: true, declaration: { minimum: 1 } },
     { path: '/settings/protected', editable: true },
-    ...['api', 'presentation', 'query'].map(key => ({ path: '/settings/' + key, editable: true,
+    ...technicalKeys.map(key => ({ path: '/settings/' + key, editable: true,
       declaration: { shape: { properties: key === 'api' ? { read: {}, write: {} } : key === 'query' ? { sort: {} } : { inlineEditable: {} } } } })),
   ] }
   const item = { ...custom, fields: [field] }
@@ -3123,7 +3126,7 @@ it('sets board defaults without configuring a pipeline or changing a board tab',
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'generated']).optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
@@ -3137,13 +3140,31 @@ it('connects every server-declared editor and submitter to a client component or
   }
 })
 
-it.each(['auto_number', 'uuid'])('edits inventoried generated values through the %s controls', async type => {
-  const keys = inventory.filter(item => item.control === 'generated').flatMap(item => item.properties)
+const parameterCases: { type: string; expected: Record<string, number | string | boolean> }[] = [
+  { type: 'auto_number', expected: { prefix: 'SO-', suffix: '-X', start: 101, digits: 5 } },
+  { type: 'uuid', expected: { version: 7 } },
+  { type: 'decimal', expected: { min: '2.2', max: '100.5', precision: 2, format: '0.00' } },
+  { type: 'multi_email', expected: { minLength: 4, maxLength: 50, minItems: 1, maxItems: 3 } },
+  { type: 'phone', expected: { defaultCountry: 'DE', displayFormat: 'international' } },
+  { type: 'currency', expected: { currency: 'EUR' } },
+  { type: 'currency', expected: { defaultCurrency: 'USD' } },
+  { type: 'boolean', expected: { displayMode: 'checkbox' } },
+  { type: 'image', expected: { mode: 'cover' } },
+  { type: 'short_text', expected: { descriptionEnabled: true, description: 'Hint', editability: 'read_only' } },
+]
+
+it('assigns every parameter control to a save scenario', () => {
+  const parameters = inventory.filter(row => row.editor.startsWith('BuilderParameters.'))
+  for (const row of parameters) expect(row.control, row.properties.join(',')).toBeDefined()
+  const covered = new Set(parameterCases.flatMap(item => Object.keys(item.expected)))
+  expect(parameters.filter(row => row.control === 'parameters').flatMap(row => row.properties).sort()).toEqual([...covered].sort())
+})
+
+it.each(parameterCases)('edits inventoried $type parameters ($expected)', async ({ type, expected }) => {
+  const keys = inventory.filter(item => item.control === 'parameters').flatMap(item => item.properties)
   const definition = z.object({ settings: z.record(z.string(), z.unknown()) }).parse(JSON.parse(
     readFileSync('../mp-backend/resources/metadata/definition/field-types/' + type + '.json', 'utf8')))
-  const expected: Record<string, number | string> = type === 'uuid' ? { version: 7 } :
-    { prefix: 'SO-', suffix: '-X', start: 101, digits: 5 }
-  const editable = keys.filter(key => Object.hasOwn(definition.settings, key))
+  const editable = keys.filter(key => Object.hasOwn(expected, key) && Object.hasOwn(definition.settings, key))
   expect([...editable].sort()).toEqual(Object.keys(expected).sort())
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: type },
@@ -3162,11 +3183,21 @@ it.each(['auto_number', 'uuid'])('edits inventoried generated values through the
   fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
   const i18n = createI18n(['en'])
   const user = userEvent.setup()
+  const options: Record<string, string | RegExp> = {
+    version: '7', defaultCountry: /Germany.*49/, currency: /EUR/, defaultCurrency: /USD/,
+    displayFormat: i18n._('builder.international'), displayMode: i18n._('builder.checkbox'), mode: i18n._('builder.cover'),
+  }
+  const captions: Record<string, string> = {
+    currency: 'builder.fixedCurrency', defaultCurrency: 'settings.defaultCurrency', mode: 'builder.imageMode',
+  }
+  if (expected.descriptionEnabled) await user.click(screen.getByRole('checkbox', { name: i18n._('builder.description') }))
   for (const key of editable) {
-    const name = i18n._('builder.' + key)
-    if (key === 'version') {
+    const name = i18n._(captions[key] ?? 'builder.' + key)
+    if (key === 'descriptionEnabled') continue
+    if (key === 'editability') await user.click(screen.getByRole('switch', { name: i18n._('builder.read_only') }))
+    else if (options[key]) {
       await user.click(await screen.findByRole('combobox', { name }))
-      await user.click(await screen.findByRole('option', { name: String(expected[key]) }))
+      await user.click(await screen.findByRole('option', { name: options[key] }))
     } else await input(name, String(expected[key]))
   }
   await click('Apply changes')
