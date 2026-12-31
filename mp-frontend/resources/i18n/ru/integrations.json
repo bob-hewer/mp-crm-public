@@ -49,6 +49,7 @@
   "integrations.object": "Объект",
   "integrations.endpoint": "Адрес получателя",
   "integrations.urlHint": "Укажите HTTPS и публичный домен без порта, данных входа, параметров и фрагмента.",
+  "integrations.invalidWebhookPath": "Укажите путь с одной / в начале или URL на выбранном сервере. Уберите пробелы, обратные косые черты, параметры запроса и фрагмент.",
   "integrations.actions": "События",
   "integrations.createRecord": "Создание",
   "integrations.updateRecord": "Изменение",

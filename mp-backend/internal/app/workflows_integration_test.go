@@ -3,9 +3,11 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 )
@@ -357,6 +359,14 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 	reply := "/api/web/workflow-runs/" + receipt.ID + "/answer"
 	answer := object{"node": "review", "values": object{"approved": true, "comment": "Private answer"}}
 	admin.call("POST", reply, answer, 403, nil)
+	var rejected struct{ Diagnostic diagnostics.Event }
+	member.call("POST", reply, object{"node": "review", "values": object{"comment": strings.Repeat("Я", 4001)}}, 400, &rejected)
+	reasons := rejected.Diagnostic.Reasons
+	if len(reasons) != 2 || reasons[0].Code != "max_length" || reasons[0].Message.Params["maxLength"] != float64(4000) ||
+		strings.Join(reasons[0].Target.Path, "/") != "comment" || reasons[1].Code != "required" ||
+		strings.Join(reasons[1].Target.Path, "/") != "approved" || reasons[1].Target.ID != "review" {
+		t.Fatal("incomplete approval diagnostics", reasons)
+	}
 	// Replace the graph while the member is deciding. The new publication
 	// has neither the question nor the original successor.
 	var draft workflows.Draft

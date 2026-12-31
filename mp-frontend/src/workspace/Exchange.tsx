@@ -3,6 +3,7 @@ import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-re
 import { useEffect, useRef, useState } from 'react'
 import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
+import { rowFailure } from './jobs-model'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
@@ -32,7 +33,14 @@ const preview = z.object({
 })
 const run = z.object({
   id: z.guid(), state: z.enum(['queued', 'running', 'succeeded', 'failed', 'canceled']),
-  processed: z.int().nonnegative(), diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: z.object({ row: z.int(), issues: issue.array().optional() }).optional(),
+  processed: z.int().nonnegative(), diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: rowFailure.optional(),
+}).transform(job => {
+  // Only worksheet imports reach this dialog. Older jobs lost the source
+  // format on completion, but here we know there was a header.
+  if (!job.rowFailure || job.rowFailure.sourceRow) return job
+  const sourceRow = job.rowFailure.row + 1
+  return { ...job, rowFailure: { ...job.rowFailure, sourceRow },
+    diagnostic: job.diagnostic && { ...job.diagnostic, reasons: job.diagnostic.reasons.map(reason => ({ ...reason, row: sourceRow })) } }
 })
 type Job = z.infer<typeof run>
 type Preview = z.infer<typeof preview>
@@ -47,12 +55,19 @@ function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-function useExchangeJob() {
+// Use the session of the request even if the dialog closes before it returns.
+function readJob(csrfToken: string, payload: unknown) {
+  const job = run.parse(payload)
+  if (job.state === 'failed' && job.diagnostic) reportDiagnostic(csrfToken, job.diagnostic)
+  return job
+}
+
+function useExchangeJob(csrfToken: string) {
   const [job, setJob] = useState<Job>()
   const key = useRef<string | undefined>(undefined)
   const status = useQuery({
     ...quiet, queryKey: ['crm', 'jobs', job?.id], enabled: running(job),
-    queryFn: async ({ signal }) => run.parse(await request('jobs/' + job!.id, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => readJob(csrfToken, await request('jobs/' + job!.id, { method: 'GET' }, signal)),
     refetchInterval: query => running(query.state.data) ? 1500 : false,
   })
   return { job, setJob, key, status, current: status.data ?? job }
@@ -79,8 +94,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const [report, setReport] = useState<Preview>()
   const [mapping, setMapping] = useState<Column[]>([])
   // Both jobs keep polling when the dialog is closed or showing the other mode.
-  const importJob = useExchangeJob()
-  const exportJob = useExchangeJob()
+  const importJob = useExchangeJob(csrfToken)
+  const exportJob = useExchangeJob(csrfToken)
   const available = Object.keys(schema.fields).filter(key => !schema.fields[key].componentOnly)
   const writable = Object.keys(schema.fields).filter(name => schema.fields[name].create)
   const allowImport = canImport && (writable.length > 0 || !!admin)
@@ -92,9 +107,12 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
   // Exports keep the underlying typed values and separate headers so
   // dates, booleans and durations remain usable on a subsequent import.
-  const exportColumns = columns.flatMap(key => projectionKeys([key], schema).map(field => ({
-    field, header: key === field || !aliases[key]?.trim() ? heading(field) : heading(key) + ' · ' + heading(field),
-  })))
+  const longHeaders = new Set<string>()
+  const exportColumns = columns.flatMap(key => projectionKeys([key], schema).map(field => {
+    const header = key === field || !aliases[key]?.trim() ? heading(field) : heading(key) + ' · ' + heading(field)
+    if (Array.from(header).length > 255) longHeaders.add(key)
+    return { field, header }
+  }))
   const file = files[0]
   const extension = file?.name.split('.').pop()?.toLowerCase()
   const legacyCSV = extension === 'csv' && legacy
@@ -122,7 +140,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
         return
       }
       if (step === 'cancel') {
-        const result = run.parse(await request('jobs/' + job!.id, { method: 'DELETE', csrfToken }))
+        const result = readJob(csrfToken, await request('jobs/' + job!.id, { method: 'DELETE', csrfToken }))
         client.setQueryData(['crm', 'jobs', result.id], result)
         setJob(result)
         return
@@ -134,7 +152,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
           ids: scope === 'selected' && selected ? [...selected.keys()] : undefined,
           columns: exportColumns,
         }, true)
-        setJob(run.parse(result))
+        setJob(readJob(csrfToken, result))
         return
       }
       const apply = step === 'apply'
@@ -148,7 +166,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       }))
       body.append('file', file)
       const result = await submit(apply ? 'imports/apply' : 'imports/preview', body, apply)
-      if (apply) return setJob(run.parse(result))
+      if (apply) return setJob(readJob(csrfToken, result))
       const inspected = preview.parse(result)
       if (inspected.diagnostic) reportDiagnostic(csrfToken, inspected.diagnostic)
       setReport(inspected)
@@ -219,12 +237,17 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const controls = { ...action, size: 'md' } as const
   const diagnostics = current?.rowFailure
   const error = operation.error ?? status.error
+  const nameLimit = describeIssue({ code: 'max_length', params: { maxLength: 255 } }, messages)
+  function nameIssue(value: string) {
+    if (!value.trim()) return describeIssue({ code: 'required' }, messages)
+    if (Array.from(value).length > 255) return nameLimit
+  }
   const invalidMapping = mapping.some(item => item.newField
     ? !admin || reservedFieldKey(item.field) || !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) || Object.hasOwn(schema.fields, item.field) ||
-      !item.newField.label.trim() || Array.from(item.newField.label).length > 255 || mapping.some(other => other !== item && other.field === item.field)
+      !!nameIssue(item.newField.label) || mapping.some(other => other !== item && other.field === item.field)
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
-  const invalidColumns = !columns.length || exportColumns.length > 512 || exportColumns.some(({ header }) => Array.from(header).length > 255)
+  const invalidColumns = !columns.length || exportColumns.length > 512 || longHeaders.size > 0
   function move(index: number, destination: number) {
     if (busy || index === destination || destination < 0 || destination >= columns.length) return
     change()
@@ -244,7 +267,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
-            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
+            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.sourceRow ?? diagnostics.row })}
               description={diagnostics.issues?.map(item => [fieldLabel(item.field), describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>
@@ -319,11 +342,13 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                               ? i18n._('builder.duplicate') : undefined}
                           change={value => update(value, undefined, added)} />
                         <TextEntry dark={dark} disabled={busy} label={i18n._('builder.fieldName')} value={added.label}
+                          issue={nameIssue(added.label)}
                           change={label => update(item.field, undefined, { ...added, label })} />
                         <Choice dark={dark} disabled={busy} label={i18n._('builder.type')} items={newTypes} value={added.type}
                           display={key => i18n._('builder.' + key)} change={type => update(item.field, undefined, { ...added, type })} />
                       </>}
-                      {item && targets && targets.length > 1 && <CrmField {...field} fieldType="enum" label={text('target')}>
+                      {item && targets && targets.length > 1 && <CrmField {...field} fieldType="enum" label={text('target')}
+                        required issue={!item.target ? describeIssue({ code: 'required' }, messages) : undefined}>
                         {control => <SelectControl {...control} items={targets} value={item.target ?? null} emptyLabel={t('empty')}
                           onValueChange={value => update(item.field, value ?? undefined)} />}
                       </CrmField>}
@@ -363,6 +388,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
               </CrmField>
               <ButtonControl appearance={dialogSecondary(dark)} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
                 onClick={() => setOrdering(!ordering)} />
+              {!ordering && longHeaders.size > 0 && <Alert inline tone="error" dark={dark}
+                title={[t('exportHeaders'), ...Array.from(longHeaders, key => headers[key])].join(' · ')} description={nameLimit} />}
               {ordering && <div className="grid max-h-[35dvh] grid-cols-1 gap-2 overflow-auto">
                 <RecordList label={text('columns')} emptyLabel={t('empty')} data={columns.map((key, index) => ({ key, index }))}
                   rowId={row => row.key} moveLabel={row => t('move') + ' · ' + headers[row.key]} canMove={() => !busy}
@@ -370,6 +397,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   {({ key, index }) => <div className="flex min-w-0 flex-1 items-end gap-1 whitespace-normal">
                   <div className="min-w-0 flex-1">
                     <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} required={false}
+                      issue={longHeaders.has(key) ? nameLimit : undefined}
                       change={value => { change(); setAliases({ ...aliases, [key]: value }) }} />
                   </div>
                   <ButtonControl iconOnly appearance={controls} label={t('up') + ' · ' + headers[key]} leading={<IconArrowUp />}

@@ -33,6 +33,10 @@ The regular `core` suite covers normalization, possible lengths and error locati
 
 ### Focused checks
 
+For [field help](architecture/CLIENT_RUNTIME.md#field-actions), run the P0 browser scenarios for the field type trial in `builder-fields.spec.ts` and for separate explanation panels in `auth.spec.ts`. Exercise touch, wheel and keyboard scrolling, Escape, focus retention and the return of help after correction. Check publication with `TestFieldDescriptionPublication` and transfer of both enabled and disabled descriptions with `TestConfigurationTransferThroughBrowser` on disposable PostgreSQL and Redis.
+
+For rejected operations, P0 cases cover approval limits and simultaneous input failures (`TestApprovalAnswerReportsCommentLimitAndIndependentInputs` and `TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess`), integration captions (`TestWorkflowErrorOmitsBrowserCaptionsForIntegrations`) and retained import positions (`TestImportPositionSurvivesDiscardingTheSource` and `TestImportReportFallsBackToPositionWhenAccessIsLost`). The P0 Chromium scenarios cover correction of independent inputs in `workspace-builder-board.spec.ts`, webhook URL errors and delivery attempts in `workspace-integrations.spec.ts`, background imports and export headings in `workspace-views.spec.ts`. P1 `Exchange.test.tsx` covers a replay without a stored worksheet position and rejection of a new field name.
+
 For [diagnostic events](architecture/RECORDS.md#diagnostic-events), run the P0 Go cases `TestWorkflowDiagnosticAddressesEachRejectedCell`, `TestWorkflowDiagnosticCountsOmittedRows`, `TestRejectedCollectionAndCompoundMembersKeepIndependentAddresses`, `TestDiagnosticSurvivesLogFailure` and `TestAdministratorAppliesOnlyValidatedOAuthChanges`. Include `TestCompositeUniqueConcurrentCreates` on disposable PostgreSQL. The P0 Chromium scenarios in [workflows](../mp-frontend/e2e/workspace-workflows.spec.ts) and [views](../mp-frontend/e2e/workspace-views.spec.ts) cover multiple invalid cells, removal, retained inline drafts and copying a localized import report after reload without reading the source. P1 client tests in `workflow-feedback.test.ts` and `Operations.test.tsx` check grouping, parameters, history isolation and redaction.
 
 For [ZIP migration](architecture/GO_LEGACY_IMPORT.md#whole-system-migration), use disposable storage as described in the [backend guide](../mp-backend/README.md#verification). Run `go test -race -count=1 -run 'Legacy|Transfer|RestoreArchive|Restored|PrepareTaskCollaboration|EditorLayout|OrdinaryFormula|PresentationRelationTotals' ./internal/core/transfer ./internal/api/web ./internal/postgres` in `mp-backend/`. Use synthetic archives to check preview rollback, replay after restart, administrator identity, record and attachment binding, permission changes, repeated placements and layout publication. Run the entire `./internal/core/transfer` package when changing formula conversion. Keep installation exports out of fixtures and browser traces.
@@ -1011,7 +1015,7 @@ Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that 
 ### Portable message checks
 
 Run `go test ./internal/core/messages ./internal/core/jobs` in mp-backend
-and `pnpm test src/message-ref.test.ts src/ui/feedback/Feedback.test.tsx src/workspace/RecordInput.test.tsx`
+and `pnpm test src/message-ref.test.ts src/message-ref-schema.test.ts src/ui/feedback/Feedback.test.tsx src/workspace/RecordInput.test.tsx`
 in mp-frontend. These core and component tests cover the [portable message
 contract](architecture/LOCALIZATION.md#portable-messages). In a browser,
 keep a related rejection open, change its field caption, hide the field,
@@ -1023,7 +1027,7 @@ For [diagnostic events](architecture/RECORDS.md#diagnostic-events), P0
 `TestDiagnosticSharesLogIDAndOnlyPublicReasons` in `internal/api/recordhttp`
 checks correlation, public causes and collection addressing. P1
 `src/records.test.ts` covers nested references, truncation and compatibility
-with missing or malformed events.
+with missing or malformed events. P1 `src/message-ref-schema.test.ts` checks argument and path limits and preservation of independent reasons when a message is damaged.
 
 ### Translation editor
 

@@ -335,8 +335,11 @@ a declared setting name. Rejected batches never reveal submitted values.
 targets and actions. `row` is one-based. A producer omitting reasons sets
 `truncated` and includes positive `additional` only when the exact omitted
 count is known. Existing issue lists remain available. The
-[client](../../mp-frontend/src/diagnostics.ts) ignores an absent or malformed
-event without dropping those lists.
+[client](../../mp-frontend/src/diagnostics.ts) retains those lists when
+an event is absent or its envelope is malformed. If only a message is
+invalid, keep the reason's code and target and discard its arguments.
+Skip an unusable reason without losing its siblings or the event ID.
+Include local omissions in the truncation count when the total is known.
 
 #### Outstanding problems on a saved record
 

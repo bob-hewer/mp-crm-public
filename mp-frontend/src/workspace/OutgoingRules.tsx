@@ -1,7 +1,7 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
-import { diagnosticEvent } from '../diagnostics'
+import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
@@ -133,12 +133,12 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
         <Alert tone="warning" dark={dark} title={remove.label} description={text('removeRuleHint')} />
         {update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
       </SettingsDialog>}
-      {selected && <DeliveryHistory dark={dark} rule={selected} close={() => show(undefined)} />}
+      {selected && <DeliveryHistory dark={dark} csrfToken={csrfToken} rule={selected} close={() => show(undefined)} />}
     </section>
   </FieldSet>
 }
 
-function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; close: () => void }) {
+function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule; close: () => void }) {
   const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
@@ -147,7 +147,11 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
   const result = useQuery({
     ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
-    queryFn: async ({ signal }) => history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => {
+      const result = history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal))
+      reportDiagnostic(csrfToken, result.items.map(row => row.diagnostic))
+      return result
+    },
   })
   return <SettingsDialog dark={dark} title={text('deliveryHistory') + ' · ' + rule.label} onClose={close} footerClose
     actions={<ButtonControl label={t('reload')} appearance={action} leading={<IconRefresh />} disabled={result.isFetching}
@@ -169,7 +173,9 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
-                {!!row.attempts?.length && <details className="text-sm">
+                {!!row.attempts?.length && <details className="text-sm" onToggle={event => {
+                  if (event.currentTarget.open) reportDiagnostic(csrfToken, row.attempts!.map(attempt => attempt.diagnostic).reverse())
+                }}>
                   <summary className="cursor-pointer">{text('attempts')} · {row.attempts.length}</summary>
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>

@@ -181,6 +181,7 @@ function RuleForm({ version, reload, open, id: initialID, title, origins, canAdd
     const caption = text(second ? 'additional' : 'primary')
     const keep = second ? second.keepURL : rule.keepURL
     const origin = second ? second.origin : http.origin
+    const path = second ? second.url?.literal ?? '' : url
     return <section role="group" aria-label={caption} className="grid min-w-0 gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Toggle dark={dark} label={caption} value={second ? second.active : !rule.primaryDisabled}
@@ -189,13 +190,14 @@ function RuleForm({ version, reload, open, id: initialID, title, origins, canAdd
       </div>
       <Choice dark={dark} label={w('httpOrigin')} items={origins} disabled={!origins.length || keep} value={origin ?? ''}
         change={origin => patch(second ? { additional: { ...second, origin } } : { http: { ...http, origin } })} />
-      {second && !origins.includes(second.origin) && <Alert dark={dark} tone="error" title={w('httpOriginUnavailable')} />}
+      {(!origin || !origins.includes(origin)) && <Alert dark={dark} tone="error" title={w('httpOriginUnavailable')} />}
       {keep ? <div className="flex flex-wrap items-center gap-2">
         <ButtonControl appearance={action} label={text('replaceURL')} onClick={() => patch(second
           ? { ...clearPrivate, additional: { ...second, keepURL: undefined, url: { literal: '' } } }
           : { ...clearPrivate, keepURL: undefined, http: { ...http, url: { literal: '' } } })} />
         <span className="text-sm text-muted">{privateHint ?? text('hiddenValue')}</span>
-      </div> : <Entry dark={dark} label={w('httpURL')} required value={second ? second.url?.literal ?? '' : url} maxLength={2048}
+      </div> : <Entry dark={dark} label={w('httpURL')} required value={path} maxLength={2048}
+        issue={origin && origins.includes(origin) && !validAddress(origin, keep, path) ? text('invalidWebhookPath') : undefined}
         change={literal => patch(second ? { additional: { ...second, url: { literal } } } : { http: { ...http, url: { literal } } })} />}
     </section>
   }

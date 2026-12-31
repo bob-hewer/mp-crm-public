@@ -188,8 +188,12 @@ func (rt *Router) summarizeOwnedJob(ctx context.Context, p iam.Principal, j jobs
 			if event := (recordhttp.Problem{Code: summary.LastError, Issues: row.Issues}).Diagnostic(j.ID, j.Kind); event != nil {
 				summary.Diagnostic = event
 			}
+			position := row.SourceRow
+			if position == 0 {
+				position = row.Row
+			}
 			for i := range summary.Diagnostic.Reasons {
-				summary.Diagnostic.Reasons[i].Row = int(row.Row)
+				summary.Diagnostic.Reasons[i].Row = int(position)
 			}
 			summary.Diagnostic.Truncated = row.Additional > 0
 			summary.Diagnostic.Additional = row.Additional

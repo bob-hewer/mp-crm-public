@@ -157,7 +157,17 @@ func writeRecordError(w http.ResponseWriter, action string, err error) {
 		return
 	}
 	problem := recordhttp.Failure(err)
-	writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Diagnostic: problem.Diagnostic(w.Header().Get(recordhttp.EventHeader), action), Action: action, Code: problem.Code, Message: problem.Message, Issues: problem.Issues, Workflow: problem.Workflow}})
+	event := problem.Diagnostic(w.Header().Get(recordhttp.EventHeader), action)
+	// Match integration discovery even for nested collection cells. Human
+	// captions can describe internal processes that the key cannot inspect.
+	if event != nil {
+		for i := range event.Reasons {
+			if event.Reasons[i].Target.Scope == "workflow" {
+				event.Reasons[i].Label = ""
+			}
+		}
+	}
+	writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Diagnostic: event, Action: action, Code: problem.Code, Message: problem.Message, Issues: problem.Issues, Workflow: problem.Workflow}})
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

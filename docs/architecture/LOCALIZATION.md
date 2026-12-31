@@ -45,8 +45,6 @@ The entry editor checks public messages against the same restricted graph used a
 
 ## Portable messages
 
-Use the catalog entries `crm.listPair`, `crm.listLast` and `crm.listSeparator` for two-item, final and intermediate separators. Preserve spaces around the connector when editing these entries.
-
 [Go messages](../../mp-backend/internal/core/messages/messages.go) and the
 [client formatter](../../mp-frontend/src/message-ref.ts) share the
 [same examples](../../mp-frontend/resources/message-ref-cases.json).
@@ -66,7 +64,8 @@ with explicit links and number forms. It does not evaluate ICU expressions.
 
 The owner selects the factory dictionary for the current UI language (Russian
 for ru or ru-* and English otherwise), plus an optional applied dictionary
-for that reader. Before login or without overrides, supply only the factory.
+for that reader. Before login, use only the [public overrides](../../mp-backend/internal/core/messages/entry.go)
+returned for the entry screen. Without overrides, supply only the factory.
 Every nested lookup uses this same context and prefers the applied entry.
 The formatter makes no requests and caches no user data. A target has a
 scope, a path of technical keys and optional objectKey and id. Its resolver
@@ -84,9 +83,13 @@ wrapped cause. Never expose that diagnostic directly.
 
 - `{name}` inserts a scalar, explicit message, label or flat list of those
   atoms. Pass decimals as strings. Booleans use true and false, null uses
-  an em dash. Empty lists render empty, singletons alone. English uses
-  “and” with an Oxford comma for three or more entries. Russian uses “и”
-  without the final comma.
+  an em dash. Each list item may be a message with its own list arguments.
+  A list directly inside a list is invalid.
+- Empty lists render empty and singletons render alone. A pair uses only
+  `crm.listPair`. Longer lists use `crm.listSeparator` between items and
+  `crm.listLast` before the final item. Preserve spaces around each
+  connector when editing it. English defaults to “and” with an Oxford
+  comma for three or more entries. Russian uses “и” without the final comma.
 - `{@other.key}` links to a parameter-free translation. Only trusted
   catalogue patterns are scanned. Double braces in examples, pipes, mail
   addresses, backslashes and all substituted strings remain literal.
@@ -96,8 +99,21 @@ wrapped cause. Never expose that diagnostic directly.
 - Call `validateCatalog` or `ValidateCatalog` with the factory and proposed
   overrides before publication. Errors by key identify parameter changes,
   invalid links, cycles, malformed plurals and size limits. Keep unsaved
-  text available for correction. Each message allows 32 parameters,
-  each path or list 32 elements, nesting 8 levels and an evaluation budget
-  of 256 message, token and atom visits. Strings and results are bounded
-  to 16,384 UTF-8 bytes. Invalid input, missing keys and overflow return an
-  em dash while leaving operation codes and causes intact.
+  text available for correction. Publication reserves one scalar argument
+  per distinct parameter name when checking the catalog.
+
+The [client decoder](../../mp-frontend/src/message-ref-schema.ts) checks
+incoming references before presentation. Each message allows 32 named
+parameters and each path or list 32 items. Strings, including keys, path
+segments and rendered results, may contain up to 16,384 UTF-8 bytes.
+The root counts as level one of eight. Each nested message, catalog link
+or inserted connector uses the next level.
+
+One render allows 256 visits across the entire tree. Count each message,
+each substitution, number form or link token and each atom once. Resolve
+each named argument once, even if unused. Each inserted separator is
+a message, including any links in its translation. For example, four
+32-item lists with one placeholder each need 257 visits (one root, four
+tokens, 128 atoms and 124 separators). Invalid input, missing keys,
+resolver failures and exceeded limits return an em dash. The caller keeps
+the original operation code and causes.

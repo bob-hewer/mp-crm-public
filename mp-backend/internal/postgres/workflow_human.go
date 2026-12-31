@@ -6,7 +6,6 @@ import (
 	"maps"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
@@ -612,23 +611,11 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
 					return records.ErrConflict
 				}
 			}
-			if s.Approval {
-				if comment, ok := answer.Values["comment"].(string); ok && utf8.RuneCountInString(comment) > 4000 {
-					return &workflows.Issue{Node: s.Node, Input: "comment"}
-				}
-				if s.Task.Decision == "approve" && answer.Values["approved"] != true || s.Task.Decision == "reject" && answer.Values["approved"] != false {
-					return &workflows.Issue{Node: s.Node, Input: "approved"}
-				}
-			}
 			prefix := s.Node
 			if s.TaskMove != nil {
 				prefix = "_move"
 			}
-			if err := s.Form.Bind(s.frame, prefix, answer.Values); err != nil {
-				var issue *workflows.Issue
-				if errors.As(err, &issue) {
-					issue.Node = s.Node
-				}
+			if err := s.BindAnswer(s.frame, prefix, answer.Values); err != nil {
 				return err
 			}
 			if err := s.checkAnswer(t, prefix); err != nil {
