@@ -12,9 +12,9 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
-func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
+func sourceObject(current *metadata.Catalog, files map[string][]byte, key string) (map[string]any, error) {
 	file := "definition/objects/" + key + ".json"
-	if files[file] == nil {
+	if files[file] == nil && !current.InstanceObject(key) {
 		return map[string]any{}, nil
 	}
 	doc, _, _, err := metadata.DecodeSourceFile(file, files[file])
@@ -86,7 +86,7 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 		prepareObjectDocument(input)
 		local := map[string]any{}
 		if exists {
-			local, err = sourceObject(files, key)
+			local, err = sourceObject(current, files, key)
 			if err != nil {
 				return ImportDefinitions{}, err
 			}
@@ -132,9 +132,13 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 							kind = "field"
 						}
 						item := Difference{Path: root.Path + path, Label: name, Kind: kind}
-						value = mergeDifference(&item, choices, old, value)
+						merged, different := mergeDifference(&item, choices, old, found, value)
+						if !different {
+							continue
+						}
+						value = merged
 						root.Children = append(root.Children, item)
-						if reflect.DeepEqual(old, value) {
+						if found && reflect.DeepEqual(old, value) || !found && choices.Keep(item.Path) {
 							continue
 						}
 						if found && group == "fields" && !compatibleMember(group, old, value) {
@@ -345,28 +349,32 @@ func compatibleMember(group string, old, next any) bool {
 
 // A partial document carries only the authored members being transferred.
 // Missing settings never erase unrelated local values.
-func mergeDifference(node *Difference, choices Choices, local, incoming any) any {
+func mergeDifference(node *Difference, choices Choices, local any, exists bool, incoming any) (any, bool) {
 	before, both := local.(map[string]any)
 	after, ok := incoming.(map[string]any)
 	if both && ok {
 		result := maps.Clone(before)
 		for _, key := range slices.Sorted(maps.Keys(after)) {
-			if reflect.DeepEqual(before[key], after[key]) {
+			old, found := before[key]
+			child := Difference{Path: node.Path + "/" + key, Label: key, Kind: "setting"}
+			value, different := mergeDifference(&child, choices, old, found, after[key])
+			if !different {
 				continue
 			}
-			child := Difference{Path: node.Path + "/" + key, Label: key, Kind: "setting"}
-			value := mergeDifference(&child, choices, before[key], after[key])
-			if _, exists := before[key]; exists || value != nil {
+			if found || !choices.Keep(child.Path) {
 				result[key] = value
 			}
 			node.Children = append(node.Children, child)
 		}
-		return result
+		return result, len(node.Children) != 0
+	}
+	if exists && reflect.DeepEqual(local, incoming) {
+		return local, false
 	}
 	if choices.Keep(node.Path) {
-		return local
+		return local, true
 	}
-	return incoming
+	return incoming, true
 }
 
 // A stable catalog key can identify the destination list even when the two

@@ -158,7 +158,7 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 		if pack.Objects[key] != nil {
 			return Package{}, records.ErrInvalid
 		}
-		doc, err := sourceObject(files, key)
+		doc, err := sourceObject(current, files, key)
 		if err != nil {
 			return Package{}, err
 		}
@@ -404,7 +404,15 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	in.Digest = ""
 	// The actor and all observed match versions belong to this exact selection.
 	// ImportMatches is repeated inside the committing transaction.
-	raw, err := json.Marshal([]any{p.SubjectID, in, out, changes.Settings, check.Matches})
+	// Workflow revisions are local preconditions, excluded from the
+	// portable payload. Bind them to this confirmation separately.
+	versions := map[string][2]int64{}
+	for object, settings := range changes.Settings {
+		for key, flow := range settings.Workflows {
+			versions[object+"/"+key] = [2]int64{flow.Revision, flow.Active}
+		}
+	}
+	raw, err := json.Marshal([]any{p.SubjectID, in, out, changes.Settings, versions, check.Matches})
 	if err != nil {
 		return empty, err
 	}

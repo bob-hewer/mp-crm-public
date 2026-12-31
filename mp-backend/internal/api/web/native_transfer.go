@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/transform"
+
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
@@ -398,7 +401,8 @@ func readTransferBody(w http.ResponseWriter, r *http.Request, limit int64) (map[
 		reject(w, 415, "unsupported_media_type")
 		return nil, 0, nil
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	bodyReader := http.MaxBytesReader(w, r.Body, limit)
+	dec := json.NewDecoder(transform.NewReader(bodyReader, encoding.UTF8Validator))
 	dec.UseNumber()
 	token, err := dec.Token()
 	if err != nil {

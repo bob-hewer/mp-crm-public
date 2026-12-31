@@ -393,7 +393,7 @@ func TestTransferObjectSettings(t *testing.T) {
 	if len(views.Items) != 1 || views.Items[0].Name != "Recent offers" {
 		t.Fatal(views)
 	}
-	var draft struct{ Published int64 }
+	var draft struct{ Revision, Published int64 }
 	dst.call("GET", flow, nil, 200, &draft)
 	if draft.Published == 0 {
 		t.Fatal("not published")
@@ -411,6 +411,15 @@ func TestTransferObjectSettings(t *testing.T) {
 	if page.Layout == nil || page.Layout.Fields[0] != "name" {
 		t.Fatal("layout not replaced")
 	}
+	edit := func(label string) {
+		dst.call("PUT", flow, obj{"revision": draft.Revision, "definition": obj{"object": order, "label": label, "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}}, 200, &draft)
+	}
+	edit("Updated")
+	var reviewed transfer.NativeReview
+	dst.call("POST", route+"preview", in, 200, &reviewed)
+	edit("Changed again")
+	in["digest"] = reviewed.Digest
+	dst.call("POST", route+"apply", in, 409, nil)
 }
 
 func TestTransferRecordDecisions(t *testing.T) {
