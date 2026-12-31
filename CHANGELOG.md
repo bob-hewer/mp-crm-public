@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Administrators can [transfer selected configuration and permissions](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations with different roles. An [encrypted system package](docs/OPERATIONS.md#transfer-a-system) also carries accounts, history and attachments. Review affected records and keep individual local values before replacement.
 - Administrators can edit the [factory settings](docs/architecture/GO_METADATA.md#factory-protection) allowed by the installed release and reset individual overrides to their factory values.
 
 ### Changed
