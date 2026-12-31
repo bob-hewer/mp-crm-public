@@ -938,6 +938,7 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
             { path: '/settings/toggleCreateWhen', editable: true, value: field.settings?.toggleCreateWhen },
             { path: '/settings/required', editable: true },
+            { path: '/settings/editability', editable: true, declaration: { choices: ['editable', 'read_only', 'api_only'] } },
             { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, required: {}, editable: {}, validation: {} } } } },
             { path: '/settings/filters', editable: true },
           ],
@@ -982,6 +983,18 @@ test('published conditions follow unsaved required changes in English', async ({
   await expect(dialog.getByRole('heading', { name: 'Hidden if' })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Read-only if' })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
+  const readOnly = dialog.getByRole('switch', { name: 'Read-only', exact: true })
+  const api = dialog.getByRole('switch', { name: 'API only', exact: true })
+  await readOnly.click({ timeout: 2500 })
+  await expect(dialog.getByRole('heading', { name: 'Editable if' })).toBeVisible()
+  await expect(api).toBeDisabled()
+  await readOnly.click()
+  await api.click()
+  await expect(readOnly).toBeDisabled()
+  await expect(readOnly).not.toBeChecked()
+  await expect(dialog.getByRole('heading', { name: 'Read-only if' })).toBeVisible()
+  await api.click()
+  await expect(readOnly).toBeEnabled()
   const required = dialog.getByRole('switch', { name: 'Required', exact: true })
   await required.click()
   await expect(dialog.getByRole('heading', { name: 'Optional if' })).toBeVisible()

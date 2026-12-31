@@ -203,11 +203,11 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 	// every input (including those omitted from the request).
 	check := selected == nil || selected[ref][key] || ft.Relation != "" && changed
 	if check && changed && rule.Editable != nil {
-		blocked, err := in.match(ref, records.Ref{}, rule.Editable)
+		flip, err := in.match(ref, records.Ref{}, rule.Editable)
 		if err != nil {
 			return err
 		}
-		if blocked {
+		if flip == f.BaseEditable() {
 			return &records.FieldError{Field: key, Code: "not_editable"}
 		}
 	}
@@ -422,7 +422,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 		{rule.Visible, true, &state.Visible},
 		{rule.ToggleCreate, string(f.Settings["allowCreateRelation"]) != "false", &state.AllowCreateRelation},
 		{rule.Required, string(f.Settings["required"]) == "true", &state.Required},
-		{rule.Editable, true, &state.Editable},
+		{rule.Editable, f.BaseEditable(), &state.Editable},
 	} {
 		if v.predicate == nil {
 			continue
@@ -436,7 +436,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 			return state, err
 		}
 		result := v.base != flip
-		// Conditions can restrict manual input but never grant write access.
+		// Channel and system restrictions still apply when the rule opens editing.
 		if v.out == &state.Editable && result {
 			create := false
 			if in.draft != nil {

@@ -24,7 +24,7 @@ const fieldTypes: Manager['fieldTypes'] = ['short_text', 'string_array', 'checkl
     ...(key === 'checklist' ? ['minItems', 'maxItems', 'defaultValue'] : []),
     ...(['enum', 'multi_enum'].includes(key) ? ['allowCustomOptions', 'defaultValue'] : [])]
     .map(name => ({ path: '/settings/' + name, editable: true,
-      ...(name === 'editability' && { declaration: { choices: ['editable', 'read_only', 'read_only_after_create', 'api_only'] } }) })),
+      ...(name === 'editability' && { declaration: { choices: ['editable', 'read_only', 'api_only'] } }) })),
 }))
 const allowed = new Set(fieldTypes.map(type => type.key))
 const object: Definition = {

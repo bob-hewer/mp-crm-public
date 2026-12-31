@@ -42,6 +42,17 @@ func (c *Catalog) RecordImage(object string) (field, mode string) {
 	return index.imageField, index.imageMode
 }
 
+// BaseEditable is the channel-independent state before evaluating conditions.
+func (f Field) BaseEditable() bool {
+	return string(f.Settings["editability"]) != `"read_only"`
+}
+
+func (f Field) EditCondition() json.RawMessage {
+	var rules map[string]json.RawMessage
+	_ = json.Unmarshal(f.Settings["rules"], &rules)
+	return rules["editable"]
+}
+
 func (f Field) UnconditionallyRequired() bool {
 	if string(f.Settings["required"]) != "true" || f.Inactive() {
 		return false

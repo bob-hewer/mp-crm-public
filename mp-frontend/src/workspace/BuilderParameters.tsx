@@ -12,7 +12,7 @@ import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
 import {
-  computed, initialValues, invalidFileLimits, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
+  computed, generated, initialValues, invalidFileLimits, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 
 export type FieldParameters = {
@@ -121,8 +121,15 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
   const formula = !stage && can('formula') && !computed.has(type) && !descriptor?.composition?.collection
   const help = typeof settings.description === 'string' ? settings.description : ''
   const enabled = settings.descriptionEnabled === true || settings.descriptionEnabled == null && !!help.trim()
-  const automatic = formula && objectValue(settings.formula).enabled === true
-  const modes = setting(field, 'editability')?.declaration?.choices
+  const automatic = generated.has(type) || objectValue(settings.formula ?? setting(field, 'formula')?.value).enabled === true
+  const editing = setting(field, 'editability')
+  const modes = editing?.declaration?.choices
+  const mode = automatic ? 'read_only' : settings.editability ?? editing?.value
+  function restriction(value: 'read_only' | 'api_only') {
+    return <Toggle dark={dark} label={b(value)} checked={mode === value}
+      disabled={!editing?.editable || automatic || !modes?.includes(value) || mode === (value === 'read_only' ? 'api_only' : 'read_only')}
+      change={checked => write('editability', checked ? value : 'editable')} />
+  }
   const grid = 'grid min-w-0 grid-cols-1 items-end gap-2.5 empty:hidden @min-[26rem]:grid-cols-2'
   function flag(key: string) {
     if (!can(key)) return null
@@ -148,12 +155,8 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
       </>}
       {pair(!stage && !automatic && (creating ? draftRequired : flag('required')), flag('protected'))}
       {pair(flag('hidden'), flag('showInFeed'))}
-      {pair(
-        can('editability') && modes?.length ? <Choice dark={dark} label={b('editability')} items={['$default', ...modes]}
-          value={String(settings.editability ?? '$default')} display={mode => b(mode === '$default' ? 'automatic' : mode)}
-          change={v => write('editability', v === '$default' ? undefined : v)} /> : null,
-        !automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />,
-      )}
+      {editing && pair(restriction('read_only'), restriction('api_only'))}
+      {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
       {formula && <BuilderCalculation key={type} {...props} />}
     </>}
   </>

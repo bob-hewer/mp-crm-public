@@ -121,7 +121,12 @@ export function BuilderRules(props: Props) {
   const context = { dark, csrfToken, object }
   const base = (key: string) => settings[key] ?? setting(field, key)?.value
   const editing = base('editability')
-  const locked = editing === 'read_only' || editing === 'api_only'
+  const automatic = objectValue(base('formula')).enabled === true
+  const outcome = (key: string) => {
+    if (key === 'required' && base('required')) return 'optional'
+    if (key === 'editable' && editing === 'read_only') return 'writable'
+    return key
+  }
   const rules = objectValue(settings.rules)
   const validation = objectValue(rules.validation)
   const related = typeof validation.relatedObject === 'string' ? validation.relatedObject : undefined
@@ -135,13 +140,12 @@ export function BuilderRules(props: Props) {
   return <section className="grid min-w-0 gap-4">
     <div><ButtonControl label={b('fieldRules')} appearance={action} onClick={() => show(!expanded)} /></div>
     {expanded && <>
-      {['visible', 'required', 'editable'].filter(key => Object.hasOwn(members, key)).map(key =>
+      {['visible', 'required', 'editable'].filter(key => Object.hasOwn(members, key) && !(key === 'editable' && automatic)).map(key =>
         <div key={key} className="grid gap-1">
-          <Predicate {...context} label={b('rules.' + (key === 'required' && base('required') ? 'optional' : key))}
+          <Predicate {...context} label={b('rules.' + outcome(key))}
             value={rules[key]} change={value => rule(key, value)} />
           {key === 'visible' && base('hidden') === true && <p>{b('rules.hiddenHint')}</p>}
-          {key === 'editable' && (locked || editing === 'read_only_after_create') &&
-            <p>{b(locked ? 'rules.lockedHint' : 'rules.createHint')}</p>}
+          {key === 'editable' && editing === 'api_only' && <p>{b('rules.lockedHint')}</p>}
         </div>)}
       {Object.hasOwn(members, 'validation') && <>
         {targets.length > 0 && <Choice dark={dark} label={b('relatedObject')} items={['$owner', ...targets]}
