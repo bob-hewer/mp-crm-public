@@ -4,7 +4,7 @@ import {
   IconCalendarMonth, IconChartBar, IconChecks, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconSortAscending, IconTable, IconX,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
@@ -32,7 +32,7 @@ import { canEditMetadata, type WorkspaceSnapshot } from './preferences'
 import { FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
-import { useListActions } from './Actions'
+import { useListLaunch, useListCommands } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
 import { Board, BoardVisibleFields, Analytics, type PipelineColumn } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
@@ -102,7 +102,17 @@ function selectionKey(active: string, source?: Saved) {
   return (source.id === active ? active : active + ':' + source.id) + ':' + source.version
 }
 
-export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> & { schema?: Screen['schema']; catalogRevision?: string }) {
+type ListProps = Omit<Props, 'schema'> & { schema?: Screen['schema']; catalogRevision?: string }
+
+export function RecordList(props: ListProps) {
+  // Another tab can sign in as the same subject. Retire this session's
+  // pending commands without using a session token as a component key.
+  const [session, replace] = useState({ token: props.csrfToken, generation: 0 })
+  if (session.token !== props.csrfToken) replace({ token: props.csrfToken, generation: session.generation + 1 })
+  return <SessionList key={props.item.object + ':' + session.generation} {...props} />
+}
+
+function SessionList({ catalogRevision, ...props }: ListProps) {
   // Publishing a new field remounts the views with fresh metadata. Only then
   // can the usual Add action validate and persist the new board grouping.
   const [createdBoard, setCreatedBoard] = useState<BoardRequest>()
@@ -122,6 +132,10 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   const { item, dark, schema } = props
   const { t, action, problem } = useLabels(dark)
   const result = useSavedViews(item.object)
+  const [connection, setConnection] = useState<{ revision?: string; status: LiveRecords['status'] }>()
+  const status = connection && connection.revision === catalogRevision ? connection.status : 'connecting'
+  const setStatus = useCallback((status: LiveRecords['status']) => setConnection({ revision: catalogRevision, status }), [catalogRevision])
+  const launch = useListLaunch({ dark, schema, csrfToken: props.csrfToken, ready: status === 'ready' })
   // Rebinding the table must not discard an open role or membership editor.
   const directory = useContext(DirectoryToolbar)
   const identity = useIdentityActions(props, directory ? {
@@ -137,12 +151,16 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
   return <>
     <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema} directoryCommands={identity.commands}
+      launch={launch} status={status} setStatus={setStatus}
       createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+    {launch.dialog}
     {identity.dialog}
   </>
 }
 
 function RecordViews(props: Props & {
+  launch: ReturnType<typeof useListLaunch>
+  status: LiveRecords['status']; setStatus: (value: LiveRecords['status']) => void
   directoryCommands: ReturnType<typeof useIdentityActions>['commands']
   list: Views; loading: boolean; reload: () => Promise<unknown>
   createdBoard?: BoardRequest; consume: () => boolean; published: (board: BoardRequest) => Promise<void>
@@ -172,7 +190,7 @@ function RecordViews(props: Props & {
   const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string } & Partial<PipelineColumn>>()
-  const [status, setStatus] = useState<LiveRecords['status']>('connecting')
+  const { status, setStatus } = props
   const [generation, restart] = useState(0)
   function reloadRows() {
     props.refresh()
@@ -384,7 +402,7 @@ function RecordViews(props: Props & {
   const localFields = fields.filter(key => !key.includes('.'))
   const exchange = useExchange({ ...input, fields: localFields, selected: explicit, hasExclusions: !!exclude, canImport: item.actions.includes('create') })
   const bulk = useBulk({ ...input, selected: explicit, criteria: { ...criteria, exclude }, onDone: () => change({ checked: undefined }) })
-  const workflows = useListActions({ ...input, checked: rows ? explicit : undefined, matching: !!rows && checked?.all, ready: status === 'ready' })
+  const workflows = useListCommands({ dark, checked: rows ? explicit : undefined, matching: !!rows && checked?.all, ready: status === 'ready' }, props.launch)
   const path = 'records/' + item.object + '/views'
   function updatePreset(id: string, next?: Preset) {
     const replace = (tags: Preset[]) => tags.flatMap(item => item.id !== id ? [item] : next ? [next] : [])
