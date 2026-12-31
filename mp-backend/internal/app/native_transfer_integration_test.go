@@ -481,3 +481,36 @@ func TestTransferCatalogIdentity(t *testing.T) {
 		t.Fatal("order not restored")
 	}
 }
+
+func TestTransferRoleReferences(t *testing.T) {
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferQuote"
+	var role records.Row
+	src.call("POST", src.recordsPath("Role"), obj{"values": obj{"name": "Sales", "key": "sales"}}, 201, &role)
+	id := records.NewID()
+	pack := obj{"format": "mpcrm.configuration", "version": 1,
+		"objects": obj{key: obj{"fields": obj{"manager": obj{"type": "relation"}}, "relations": obj{"manager": obj{"targets": []string{"Role"}}}}},
+		"records": []obj{{"object": key, "id": id, "values": obj{"name": "Plan", "managerId": role.ID}}},
+		"roles":   obj{role.ID: obj{"name": "Sales", "key": "sales", "permissions": obj{}}}}
+	selection := obj{"package": pack, "choices": obj{}, "roles": obj{role.ID: obj{"action": "skip"}}}
+	var skipped transfer.NativeReview
+	dst.call("POST", route+"preview", selection, 200, &skipped)
+	if len(skipped.Conflicts) != 1 || skipped.Conflicts[0].Path != "/records/"+id+"/fields/manager" || skipped.Digest != "" {
+		t.Fatal("missing role diagnostic", skipped)
+	}
+	selection["roles"] = obj{role.ID: obj{"action": "create"}}
+	var review transfer.NativeReview
+	dst.call("POST", route+"preview", selection, 200, &review)
+	if review.Digest == "" {
+		t.Fatal(review)
+	}
+	selection["digest"] = review.Digest
+	dst.call("POST", route+"apply", selection, 200, nil)
+	var created metadata.RoleInspection
+	dst.call("GET", "/api/web/admin/acl/roles/sales", nil, 200, &created)
+	if got := dst.get(key, id); got.Values["managerId"] != created.RoleID || created.RoleID == role.ID {
+		t.Fatal(got)
+	}
+}

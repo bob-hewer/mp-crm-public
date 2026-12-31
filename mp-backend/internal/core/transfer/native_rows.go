@@ -59,6 +59,7 @@ func portableRow(c *metadata.Catalog, p access.Principal, object string, row rec
 }
 
 func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *NativeReview) (map[string]imported, []records.Ref, error) {
+	roleIDs := c.RoleIdentities()
 	selected := map[string]string{}
 	for _, row := range rows {
 		if !c.InstanceObject(row.Object) {
@@ -114,6 +115,25 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 					}
 					if choice := in.Decisions[id]; choice != "" && choice != "create" {
 						ref.ID = choice
+					}
+				} else if role, packaged := in.Package.Roles[id]; ref.Object == "Role" && packaged {
+					decision := in.Roles[id]
+					switch decision.Action {
+					case "create":
+						roleKey := decision.Key
+						if roleKey == "" {
+							roleKey = role.Key
+						}
+						ref.ID = roleIDs[roleKey]
+					case "merge":
+						ref.ID = decision.Target
+						if !reuse {
+							external[ref.ID] = ref.Object
+						}
+					default:
+						if !reuse {
+							out.Conflicts = append(out.Conflicts, Conflict{n.Object, "/records/" + n.ID + "/fields/" + key, "missing_reference"})
+						}
 					}
 				} else {
 					if to, ok := in.Replacements[id]; ok {

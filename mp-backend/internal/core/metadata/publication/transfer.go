@@ -98,7 +98,7 @@ func (s *Service) prepareImport(ctx context.Context, expected string, in transfe
 	}
 	policies := map[string]metadata.ObjectACL{}
 	for _, role := range in.Roles {
-		if role.Key == metadata.GeneralRoleKey || slices.Contains(active.ProtectedRoleIDs(), role.ID) {
+		if slices.Contains(active.ProtectedRoleIDs(), role.ID) {
 			return src, changes, records.ErrForbidden
 		}
 		if role.Create {
@@ -109,7 +109,14 @@ func (s *Service) prepareImport(ctx context.Context, expected string, in transfe
 		} else if src.roles[role.Key] != role.ID {
 			return src, changes, records.ErrConflict
 		}
-		raw, err := roleDocument(role.Definition, nil)
+		var baseline *metadata.RoleTemplate
+		if role.Key == metadata.GeneralRoleKey {
+			baseline, err = previousRecipe(src.prior[metadata.GeneralRoleTemplatePath])
+			if err != nil {
+				return src, changes, err
+			}
+		}
+		raw, err := roleDocument(role.Definition, baseline)
 		if err != nil {
 			return src, changes, err
 		}
