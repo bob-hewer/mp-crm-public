@@ -289,7 +289,9 @@ test('two open cards follow the menu, schema, layout, views and revoked CRM acce
     channel.sessions[0].send(resync)
     await expect(card).toHaveCount(0)
     await expect(menu.getByRole('button', { name: label })).toHaveCount(0)
-    await expect(tab.getByText('Example')).toHaveCount(0)
+    await expect(tab).toHaveURL('/crm/profile')
+    await expect(tab.getByText('Example', { exact: true })).toHaveCount(0)
+    await expect(tab.getByText(/Запись недоступна/)).toBeVisible()
     await expect(tab.getByRole('table')).toHaveCount(0)
   }
 })

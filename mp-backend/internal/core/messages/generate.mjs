@@ -14,3 +14,7 @@ for (const locale of ['en', 'ru']) {
   }
 }
 writeFileSync('parameters.json', JSON.stringify(signatures, null, 2) + '\n')
+
+// Keep the editor's reference boundary identical to the anonymous response.
+const publicKeys = readFileSync('entry.go', 'utf8').split('var entryKeys = []string{')[1].split('}')[0]
+writeFileSync(root + 'resources/entry-keys.json', JSON.stringify([...publicKeys.matchAll(/"([^"]+)"/g)].map(match => match[1]), null, 2) + '\n')

@@ -143,3 +143,12 @@ it('writes the milestone, matching endpoints and elapsed seconds in a single edi
   limited.schema.fields.end.update = false
   expect(cardSchedule(limited, 'UTC')!.available.milestone).toBe(false)
 })
+
+it('ignores dormant recurrence dates and keeps an invalid active zone available for repair', () => {
+  for (const repeat of [null, 'day']) {
+    const dates = cardSchedule(repeating({ repeat, repeatZone: 'Invalid/Zone', repeatUntil: '2026-03-10T12:00:00Z' }), 'UTC')!
+    expect(dates.value.recurrence?.until).toBe('')
+    expect(dates.value.recurrence?.zone).toBe(repeat ? 'Invalid/Zone' : 'UTC')
+    expect(dates.changes({ ...dates.value, reminderMinutes: '1' })).toEqual({ reminderMinutes: 1 })
+  }
+})

@@ -4,7 +4,7 @@ import {
   IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHome, IconInbox, IconListCheck,
   IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
@@ -32,10 +32,10 @@ import { calendarTargets, discardAlternatives, type CalendarCreation, type Calen
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
-import { cardEntry, cardRoutes, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
+import { cardEntry, cardRoutes, recoveryRoute, RetireCard, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import { canCreateManually, type CatalogItem } from './schema'
-import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
+import { RightsRevision, catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog, Accounts } from './Accounts'
@@ -295,6 +295,27 @@ function WorkspaceContent({ session, appearance }: Props) {
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
+  const [recovered, explainRecovery] = useState<string>()
+  const retire = useRef<(object: string, id: string, removed?: boolean) => void>(() => {})
+  const retireCard = useCallback((object: string, id: string, removed?: boolean) => retire.current(object, id, removed), [])
+  const retired = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    retire.current = (name, id, removed) => {
+      if (route.object !== name || route.key !== id || route.section !== 'record' || retired.current === location.key) return
+      retired.current = location.key
+      const next = recoveryRoute(route, state, key =>
+        items.some(item => item.object === key && item.actions.includes('read')) ||
+        key === 'tasks' && tasksEnabled || key === 'search' && !!global.results, service, home)
+      explainRecovery(removed ? undefined : next.path)
+      void navigate(next.path, { replace: true, state: next.state })
+    }
+    return () => { retire.current = () => {} }
+  })
+  useEffect(() => {
+    if (route.object && route.key && route.section === 'record' && result.isSuccess && preferences.read.isSuccess &&
+      !items.some(item => item.object === route.object)) retireCard(route.object, route.key)
+  }, [route, result.isSuccess, preferences.read.isSuccess, items, retireCard])
+
   function leaveCard(proceed: () => void) {
     if (requestLeave.current) requestLeave.current(proceed)
     else proceed()
@@ -535,6 +556,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     appearance.autosave.edit({ 'sizes.menu': menu })
   }
   return <PreferencesContext.Provider value={preferences.values}><CalendarLocaleContext value={preferences.values}>
+    <RightsRevision value={preferences.read.data?.aclRevision}>
+    <RetireCard value={retireCard}>
     <FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
@@ -551,6 +574,8 @@ function WorkspaceContent({ session, appearance }: Props) {
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
+      {recovered === pathname && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
+        title={i18n._('crm.returned', { destination: pageTitle })} />}
       {object !== 'search' && <h1 className="sr-only" aria-current="page">{pageTitle}</h1>}
       {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&
         <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave} />}
@@ -720,6 +745,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     </CardSectionsProvider>
     </WorkspaceLayouts>
     </FieldSet>
+    </RetireCard>
+    </RightsRevision>
   </CalendarLocaleContext></PreferencesContext.Provider>
 }
 

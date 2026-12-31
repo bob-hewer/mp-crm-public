@@ -33,5 +33,16 @@ func ValidOverrides(locale string, prior, overrides map[string]string) bool {
 			return false
 		}
 	}
-	return len(ValidateCatalog(factory, current)) == 0
+	if len(ValidateCatalog(factory, current)) != 0 {
+		return false
+	}
+	public := EntryOverrides(map[string]map[string]string{locale: current})[locale]
+	for _, key := range entryKeys {
+		if _, edited := current[key]; edited {
+			if _, available := public[key]; !available {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -257,6 +257,8 @@ On each field, `GET /records/{object}/schema` can include `rules.visible`, `rule
 
 The schema is reusable across rows. Every referenced value and the affected field must be readable across all rows, with all their attributes visible. Relation paths, computed inputs and conditions depending on ownership or group membership remain on the server. Each presentation property is independent. A private entry withholds the entire ordered option list of rules because dropping a single branch could change the winner. Validation messages, validation conditions and candidate filters stay out of this projection.
 
+Builder labels describe the state on a match, using the current unsaved base. Visibility starts on, required starts at its configured value and relation creation starts at the configured permission. Hidden fields stay hidden. Manual edit rules can only restrict a writable field. A read-only or API-only setting cannot be lifted through a browser condition, and create-only fields remain locked on update.
+
 For immediate updates, apply these predicates to the current local record, including unsaved edits. Use the original saved row for `persisted` predicates. Compute each flip from the static setting every time. Flipping the previous result on each keystroke would alternate the flag incorrectly. Intersect editability with the server's create or update capability. For missing predicates keep the last applicable server state until a fresh preview arrives. A submission always rechecks the final graph.
 
 ### Available options

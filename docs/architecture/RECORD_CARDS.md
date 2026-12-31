@@ -59,6 +59,8 @@ Saved cards use one [discussion](GO_COLLABORATION.md) across all tabs. The compo
 
 When the discussion has its own column, [CardSection](../../mp-frontend/src/ui/card/CardSection.tsx) keeps the panel open with a static heading on the same grey surface as the conversation and leaves the dock’s disclosure preference intact. [CardComments](../../mp-frontend/src/ui/card/CardComments.tsx) uses the column’s available height as a limit for the list. The list takes its natural height, including the empty state, and shrinks to fit above the composer when space runs out. The same mounted editor handles both placements.
 
+A successful lifecycle mutation and a live revocation both retire the matching active record through the workspace. The workspace compares object, record and history entry before replacing the address. It tries the nearest reachable parent in the card trail, then the collection or task list and finally the workspace landing page. A lost connection retains the session for reconnect. An explicit write denial leaves readable content available. A lost write response gets one replay with the original key and body. If that cannot confirm the outcome the queue stops until reload.
+
 ## Header commands
 
 An action preview checks input without reserving a publication or subscribers. A compatible publication can replace it before acceptance. On a rejected form the [action dialog](../../mp-frontend/src/workspace/Actions.tsx) refreshes the authorized button catalog, retains compatible values and asks for missing inputs. A removed or unavailable action cannot be submitted from that dialog. An uncertain launch retries the unchanged body and key without another preview, even across publication changes.
