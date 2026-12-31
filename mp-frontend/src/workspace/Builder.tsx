@@ -247,26 +247,27 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
   item: ObjectSummary; revision: string; close: () => void; reload: () => void; deleting: boolean
 }) {
   const { primary, t, b } = useBuilderLabels(dark)
-  const source = useObjectSource(item.key, revision, csrfToken, true)
+  const source = useObjectSource(item.key, revision, csrfToken, item.instance !== false)
+  const document = item.instance === false ? item.overrideSource : source.data
   const publish = usePublication(item.key, csrfToken, key => { close(); return onPublished(key) })
   const archived = setting(item, 'archived')?.value === true
   const command = b(deleting ? 'deleteObject' : archived ? 'restoreObject' : 'archiveObject')
   const title = command + ' · ' + caption(item)
-  const mismatch = source.data && (source.data.settings?.deleted === true || (source.data.settings?.archived === true) !== archived)
+  const mismatch = document && item.instance !== false && (document.settings?.deleted === true || (document.settings?.archived === true) !== archived)
   const error = source.error ?? publish.error ?? (mismatch && new RecordRequestError(409))
   const busy = publish.isPending
   function submit() {
-    if (busy || !source.data || error) return
-    const settings = { ...source.data.settings }
+    if (busy || !document || error) return
+    const settings = { ...document.settings }
     if (deleting) {
       delete settings.archived
       settings.deleted = true
     } else settings.archived = !archived
-    publish.mutate({ revision, objects: { [item.key]: { ...source.data, settings } } })
+    publish.mutate({ revision, objects: { [item.key]: { ...document, settings } } })
   }
   return <SettingsDialog dark={dark} title={title} busy={busy} explicit onClose={close} cancelLabel={t('cancel')}
     actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: 'danger' } : primary}
-      disabled={!source.data} onClick={submit} />}>
+      disabled={!document} onClick={submit} />}>
     <CrmValue fieldType="text" label={b('key')} value={item.key} />
     {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
     {error && <Failure dark={dark} error={error} deleting={deleting} reload={() => { close(); reload() }} />}

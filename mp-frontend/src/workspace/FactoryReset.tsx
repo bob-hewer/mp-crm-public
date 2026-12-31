@@ -24,14 +24,20 @@ function remove(settings: Settings, [key, ...path]: string[]): Settings {
 export function FactoryReset({ dark, item, overrides, settings, update }: {
   dark: boolean; item: FieldSummary; overrides?: Settings; settings: Settings; update: (next: Settings) => void
 }) {
-  const { b, action } = useBuilderLabels(dark)
+  const { b, action, i18n } = useBuilderLabels(dark)
+  const labels: Record<string, string> = {
+    label: 'name', rules: 'fieldRules', 'rules.validation.message': 'validationMessage', descriptionEnabled: 'description',
+  }
   return <div className="flex flex-wrap gap-2 empty:hidden">
     {item.properties?.map(property => {
       if (!property.editable || !property.path.startsWith('/settings/') || !overrides) return null
       const path = property.path.slice(10).split('/')
       if (valueAt(overrides, path) === undefined || valueAt(settings, path) === undefined) return null
+      const key = path.join('.')
+      const label = labels[key] ?? key
+      const caption = Object.hasOwn(i18n.messages, 'builder.' + label) ? b(label) : path.join(' · ')
       return <ButtonControl key={property.path} appearance={action}
-        label={b('resetFactory') + ' · ' + b(path.join('.'))} onClick={() => update(remove(settings, path))} />
+        label={b('resetFactory') + ' · ' + caption} onClick={() => update(remove(settings, path))} />
     })}
   </div>
 }

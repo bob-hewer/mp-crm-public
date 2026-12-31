@@ -3200,3 +3200,36 @@ it('keeps independent catalog options while retrying a rename on the latest revi
   const changes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
   expect(JSON.parse(String(changes[1][1].body))).toEqual({ id: first, revision: candidate, name: 'Phases', options: ['open', 'won'] })
 })
+
+it('archives a factory object only with a writable projected flag and authorized override', async () => {
+  const item = { ...custom, instance: false, overrideSource: { settings: { description: 'Keep' } } }
+  const { calls, published } = mount((_, init) => Response.json(init.method === 'GET'
+    ? { ...metadata, objects: [item] } : { revision: candidate }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive object · Orders' }))
+  await click('Archive object')
+  await waitFor(() => expect(published).toHaveBeenCalledWith(''))
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path])
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order).toEqual({ settings: { description: 'Keep', archived: true } })
+})
+
+it('opens only the validation message when that leaf is writable in the release policy', async () => {
+  const field = { key: 'memo', open: true, properties: [
+    { path: '/type', editable: false, value: 'short_text' },
+    { path: '/settings/label', editable: false, value: 'Memo' },
+    { path: '/settings/rules/validation/message', editable: true, value: 'Default message' },
+  ] }
+  const item = { ...entry, instance: false, fields: [field], overrideSource: {} }
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET'
+    ? { ...metadata, objects: [item] } : { revision: candidate }), 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Memo/ }))
+  await click('Conditions and validation')
+  expect(screen.getByRole('textbox', { name: 'Validation message' })).toHaveValue('Default message')
+  expect(screen.queryByText('Required if')).toBeNull()
+  await input('Validation message', 'Missing customer')
+  await click('Apply changes')
+  await autosaved(calls)
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields).toEqual({
+    memo: { settings: { rules: { validation: { message: 'Missing customer' } } } },
+  })
+})
