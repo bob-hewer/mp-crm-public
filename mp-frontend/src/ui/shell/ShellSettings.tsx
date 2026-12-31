@@ -1,9 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
+import { useComponentLabels } from '../component-labels'
 import { IconAdjustments } from '@tabler/icons-react'
-import { useMemo, useState } from 'react'
-import en from '../../../resources/i18n/en/shell-settings.json'
-import ru from '../../../resources/i18n/ru/shell-settings.json'
+import { useState } from 'react'
+import type en from '../../../resources/i18n/en/shell-settings.json'
 import { ButtonControl } from '../ActionControls'
 import { FloatingPreviewPanel, PreviewActions, PreviewSizeRow } from '../FloatingPreviewPanel'
 import { Hint } from '../Hint'
@@ -11,14 +10,9 @@ import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { SwitchControl } from '../ValueControls'
 import { defaultAppearance } from '../control-appearance'
 import { initialThemes, themeVariables } from '../order-theme'
-import { primitiveMessages } from '../primitive-preview'
+import type { PrimitiveKey } from '../primitive-preview'
 import { ShellColorRow, ShellPalettes } from './ShellPalettes'
 import { changeSize, exportShell, groupsByTab, initialShell, shellColors, sizeBounds, type ShellSettingsValue } from './shell-theme'
-
-const messages = {
-  en: { ...primitiveMessages.en, ...en },
-  ru: { ...primitiveMessages.ru, ...ru satisfies typeof en },
-}
 
 const tabs = ['sizes', 'colors'] as const
 type Props = {
@@ -32,8 +26,7 @@ type Props = {
 
 export function ShellSettings({ value, onChange, dark, setDark, locale, setLocale }: Props) {
   const [panel, setPanel] = useState<'open' | 'closed'>()
-  const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const t = (id: keyof typeof messages.en) => i18n._(id)
+  const t = useComponentLabels<PrimitiveKey | keyof typeof en>(locale, 'type-scale', 'primitives', 'shell-settings')
   const mode = dark ? 'dark' : 'light'
   const { border, radius } = defaultAppearance
   const action = { dark, border, radius }

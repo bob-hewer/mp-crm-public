@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { applyTranslations, createI18n } from '../../i18n'
 import { RecordTable, type RecordColumns, type TableWindow } from './RecordTable'
 import { bufferedRange } from './table-window'
 
@@ -309,4 +310,26 @@ it('keeps selection separate from opening and wraps only when the caller request
   expect(text).toHaveClass('line-clamp-4')
   fireEvent.click(text)
   expect(onRowOpen).toHaveBeenCalledWith(data[0])
+})
+
+it('refreshes visible and accessible table labels without resetting the current page', () => {
+  const i18n = createI18n(['en'])
+  const data = Array.from({ length: 51 }, (_, n) => ({ id: n + 1 }))
+  const { unmount } = render(<RecordTable data={data} rowId={row => String(row.id)} label="Orders"
+    emptyLabel="Empty" columns={[{ accessorKey: 'id', header: 'ID' }]} pagination={{ dark: false, locale: 'en' }} />)
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    act(() => applyTranslations(i18n, { en: {
+      'fields.previousPage': 'Go back', 'fields.totalRecords': 'All orders', 'fields.recordPages': 'Browse orders',
+    } }))
+    expect(screen.getByRole('navigation')).toHaveTextContent('All orders 51')
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeEnabled()
+    expect(screen.getByRole('navigation')).toHaveAccessibleName('Browse orders')
+    act(() => applyTranslations(i18n))
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeEnabled()
+    expect(screen.getByRole('cell')).toHaveTextContent('51')
+  } finally {
+    unmount()
+    applyTranslations(i18n)
+  }
 })

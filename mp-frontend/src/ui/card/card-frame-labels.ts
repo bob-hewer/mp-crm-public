@@ -1,28 +1,22 @@
-import { setupI18n } from '@lingui/core'
-import fieldsEn from '../../../resources/i18n/en/fields.json'
-import fieldsRu from '../../../resources/i18n/ru/fields.json'
-import workspaceEn from '../../../resources/i18n/en/workspace.json'
-import workspaceRu from '../../../resources/i18n/ru/workspace.json'
-import en from '../../../resources/i18n/en/card-frame.json'
-import ru from '../../../resources/i18n/ru/card-frame.json'
+import type fields from '../../../resources/i18n/en/fields.json'
+import type en from '../../../resources/i18n/en/card-frame.json'
+import { componentI18n } from '../../i18n'
 import type { InterfaceLocale } from '../InterfaceSettings'
 
-function tabLabels(messages: typeof workspaceEn) {
-  return {
-    back: messages['crm.back'],
-    tabName: messages['crm.tabName'], tabOptions: messages['crm.tabOptions'], renameTab: messages['crm.renameView'],
-    addTab: messages['crm.addTab'], newTab: messages['crm.newTab'], removeTab: messages['crm.removeTab'],
-    startTab: messages['crm.startTab'], layoutSettings: messages['crm.layoutSettings'],
-  }
+const tabs = {
+  back: 'crm.back', tabName: 'crm.tabName', tabOptions: 'crm.tabOptions', renameTab: 'crm.renameView',
+  addTab: 'crm.addTab', newTab: 'crm.newTab', removeTab: 'crm.removeTab',
+  startTab: 'crm.startTab', layoutSettings: 'crm.layoutSettings',
+} as const
+
+export function frameKey(key: string) {
+  return Object.hasOwn(tabs, key) ? tabs[key as keyof typeof tabs] : key
 }
 
-export const frameMessages = {
-  en: { ...fieldsEn, ...en, ...tabLabels(workspaceEn) },
-  ru: { ...fieldsRu satisfies typeof fieldsEn, ...ru satisfies typeof en, ...tabLabels(workspaceRu) },
-}
+export const frameSources = ['fields', 'card-frame', 'workspace'] as const
 function labels(locale: InterfaceLocale) {
-  const i18n = setupI18n({ locale, messages: frameMessages })
-  return (key: keyof typeof frameMessages.en) => i18n._(key)
+  const i18n = componentI18n(locale, ...frameSources)
+  return (key: keyof typeof fields | keyof typeof en | keyof typeof tabs) => i18n._(frameKey(key))
 }
 
 export const frameLabels = { en: labels('en'), ru: labels('ru') }

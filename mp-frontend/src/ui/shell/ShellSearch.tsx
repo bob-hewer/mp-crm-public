@@ -7,7 +7,7 @@ import type { InterfaceLocale } from '../InterfaceSettings'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext, popupSurface } from '../control-portal'
 import { Modal } from '../Modal'
-import { filterRecords, searchLabels, searchTerm, type SearchRecord } from './search-data'
+import { filterRecords, searchTerm, useSearchLabels, type SearchRecord } from './search-data'
 
 type Snippet = { before: string; match: string; after: string }
 type Match = { id: string; object: string; title: string; detail?: string; snippet?: Snippet }
@@ -57,7 +57,7 @@ function SearchSegment({ expanded, children }: { expanded: boolean; children: Re
 export function LocalSearch({ dark, locale, value, onSearch }: {
   dark: boolean; locale: InterfaceLocale; value: string; onSearch: (value: string) => void
 }) {
-  const t = useMemo(() => searchLabels(locale), [locale])
+  const t = useSearchLabels(locale)
   const { expanded, input, trigger, close, appearance } = useSearchSegment(dark, t('search'), value)
   return <SearchSegment expanded={expanded}>
     {trigger}
@@ -81,6 +81,7 @@ export function LocalSearch({ dark, locale, value, onSearch }: {
 export function SearchDialog({ dark, locale, title, close, actions, children }: {
   dark: boolean; locale: InterfaceLocale; title: string; close: () => void; actions?: ReactNode; children: ReactNode
 }) {
+  const t = useSearchLabels(locale)
   return <Modal open onClose={close} title={title}>
     <div className="flex h-[min(var(--shell-search-max-height,30rem),85dvh)] w-[min(48rem,92vw)] flex-col gap-3 p-3">
       {/* Let the dialog focus the first interactive result or search field before the header buttons. */}
@@ -88,7 +89,7 @@ export function SearchDialog({ dark, locale, title, close, actions, children }: 
       <div className="order-first flex items-center justify-between gap-2">
         <h2 className="me-auto truncate font-semibold">{title}</h2>
         {actions}
-        <ButtonControl iconOnly label={searchLabels(locale)('close')} appearance={dialogSecondary(dark)}
+        <ButtonControl iconOnly label={t('close')} appearance={dialogSecondary(dark)}
           leading={<IconX />} onClick={close} />
       </div>
     </div>
@@ -108,10 +109,11 @@ export function useSearchInput(sidebar: boolean, initial?: string) {
 }
 
 export function ShellSearch({ close, ...props }: Props<SearchRecord> & { close?: () => void }) {
+  const t = useSearchLabels(props.locale)
   const input = useSearchInput(!close)
   const matches = useMemo(() => input.query.trim() ? filterRecords(props.records, input.query) : [], [props.records, input.query])
   const field = <SearchCombobox {...props} {...input} records={matches} />
-  return close ? <SearchDialog locale={props.locale} dark={props.dark} title={searchLabels(props.locale)('global')} close={close}>
+  return close ? <SearchDialog locale={props.locale} dark={props.dark} title={t('global')} close={close}>
     {field}
   </SearchDialog> : field
 }
@@ -126,7 +128,7 @@ export function SearchCombobox<Row extends Match>({
   pendingLabel?: string
   total?: number
 }) {
-  const t = useMemo(() => searchLabels(locale), [locale])
+  const t = useSearchLabels(locale)
   const appearance = { ...defaultAppearance, dark, size: popup ? 'sm' : 'md', fontSize: popup ? 'sm' : 'md' } as const
   const portal = useContext(ControlPortalContext)
   const text = query.trim()

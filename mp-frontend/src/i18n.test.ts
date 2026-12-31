@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createI18n, applyTranslations, translatedOverride, factoryMessages } from './i18n'
+import { createI18n, applyTranslations, translatedOverride, factoryMessages, componentI18n } from './i18n'
 import { validateCatalog } from './message-ref'
 
 it.each([
@@ -67,4 +67,15 @@ it('keeps factory keys, named arguments and references valid in both interface l
   expect(Object.keys(ru).sort()).toEqual(Object.keys(en).sort())
   expect(validateCatalog(en, ru)).toEqual({})
   expect(validateCatalog(ru, en)).toEqual({})
+})
+
+it('resolves component and shared IDs on every call across installation changes', () => {
+  const local = componentI18n('en', 'app', 'primitives', 'fields')
+  const session = createI18n(['en'])
+  expect(local._('themeChoice')).toBe('Theme')
+  applyTranslations(session, { en: { 'primitives.themeChoice': '{@auth.login}', 'auth.login': 'Account' } })
+  expect(local._('themeChoice')).toBe('Account')
+  expect(local._('auth.login')).toBe('Account')
+  applyTranslations(session, undefined)
+  expect(local._('themeChoice')).toBe('Theme')
 })

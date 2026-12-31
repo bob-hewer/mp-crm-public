@@ -1,11 +1,11 @@
 import { Popover } from '@base-ui/react/popover'
-import { setupI18n } from '@lingui/core'
 import { useLingui } from '@lingui/react'
 import { IconCheck, IconPlus, IconSearch } from '@tabler/icons-react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import en from '../../resources/i18n/en/color-icon.json'
-import ru from '../../resources/i18n/ru/color-icon.json'
+import type en from '../../resources/i18n/en/color-icon.json'
+import { componentI18n } from '../i18n'
+import { useComponentLabels } from './component-labels'
 import { ButtonControl, InputControl } from './ActionControls'
 import { CatalogIcon, catalogIconNames } from './CatalogIcon'
 import { ControlGroup, GroupSegment, useControlDisabled } from './ControlGroup'
@@ -27,9 +27,12 @@ export type ColorIconFieldProps = ColorIconValue & {
   onChange: (value: ColorIconValue) => void
 }
 
-const translations = { en, ru: ru satisfies typeof en }
+export function useColorIconLabels(locale: string) {
+  return useComponentLabels<keyof typeof en>(locale, 'color-icon')
+}
+
 export function colorIconLabels(locale: string) {
-  const i18n = setupI18n({ locale, messages: translations })
+  const i18n = componentI18n(locale, 'color-icon')
   return (key: keyof typeof en) => i18n._(key)
 }
 
@@ -200,7 +203,7 @@ function Segment<T extends string>(props: SegmentProps<T>) {
 function usePickerLabels() {
   const { i18n } = useLingui()
   const locale = useFieldPresentation().locale ?? i18n.locale
-  return useMemo(() => colorIconLabels(locale), [locale])
+  return useColorIconLabels(locale)
 }
 
 export function ColorPicker({ dark, value, onChange, trigger, disabled }: {

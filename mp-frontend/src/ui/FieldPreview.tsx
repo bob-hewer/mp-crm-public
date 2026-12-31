@@ -1,9 +1,8 @@
 import { Button } from '@base-ui/react/button'
-import { setupI18n } from '@lingui/core'
+import { useComponentLabels } from './component-labels'
 import { IconRefresh } from '@tabler/icons-react'
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import en from '../../resources/i18n/en/fields.json'
-import ru from '../../resources/i18n/ru/fields.json'
 import { FieldLayoutGroup, FieldSet } from './field-presentation'
 import { SpecialFields } from './SpecialFields'
 import { InterfaceSettings } from './InterfaceSettings'
@@ -16,13 +15,8 @@ import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { FieldSample, sections, staticValues, type FieldLabels } from './field-samples'
 import { usePreviewTheme } from './preview-theme'
-import { primitiveMessages } from './primitive-preview'
 import { textClasses } from './typography'
 
-const messages = {
-  en: { ...primitiveMessages.en, ...en },
-  ru: { ...primitiveMessages.ru, ...ru satisfies typeof en },
-}
 const block = 'rounded-lg border-card border-outline bg-surface p-2 sm:p-3'
 const heading = `${textClasses('h6')} px-3 py-1`
 
@@ -44,8 +38,7 @@ export function Fields({ locale: initialLocale, restricted = false, relationsOnl
   const [copy, setCopy] = useState(true)
   const usage = admin ? 'admin' : 'card'
   const [locale, setLocale] = useState(initialLocale)
-  const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const t: FieldLabels = key => i18n._(key)
+  const t: FieldLabels = useComponentLabels(locale, 'type-scale', 'primitives', 'fields')
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
   const [disabled, setDisabled] = useState(false)
