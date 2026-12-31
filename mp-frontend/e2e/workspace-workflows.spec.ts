@@ -333,6 +333,45 @@ test('a delegated monitor finds jobs and follows the old automation inbox link t
   expect(answered).toBe(true)
 })
 
+test('invalid assignment cells keep every reason and follow rows after deletion', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: [{
+    id: run, object, node: 'enter', waitRevision: 1, process: 'review', status: 'waiting',
+    form: { lines: { kind: 'json[]', label: 'Lines', columns: {
+      count: { label: 'Count', kind: 'integer', required: true }, contact: { label: 'Contact', kind: 'text', component: 'email', required: true },
+    } } },
+  }] } }))
+  const writes: unknown[] = []
+  await page.route('**/api/web/workflow-runs/' + run + '/answer', route => {
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/tasks/inbox/' + run)
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const dialog = page.getByRole('dialog')
+  const counts = dialog.getByRole('textbox', { name: 'Count' })
+  const contacts = dialog.getByRole('textbox', { name: 'Contact' })
+  await counts.first().fill('wrong')
+  await contacts.first().fill('bad')
+  await dialog.getByRole('button', { name: 'Add · Lines' }).click()
+  await counts.last().fill('other')
+  await dialog.getByRole('button', { name: 'Send answer' }).click()
+  const errors = dialog.locator('[data-field-help=issue]')
+  await expect(errors).toHaveCount(4)
+  await expect(counts.first()).toHaveAccessibleDescription(/Row 1.*whole number/)
+  await expect(contacts.first()).toHaveAccessibleDescription(/Row 1.*email/)
+  await expect(counts.nth(1)).toHaveAccessibleDescription(/Row 2.*whole number/)
+  await expect(contacts.nth(1)).toHaveAccessibleDescription(/Row 2.*Fill in this field/)
+  await dialog.getByRole('button', { name: /Remove.*Lines 1/ }).click()
+  await expect(counts.first()).toHaveValue('other')
+  await expect(contacts.first()).toHaveAccessibleDescription(/Row 1.*Fill in this field/)
+  await expect(errors).toHaveCount(2)
+  expect(writes).toEqual([])
+})
+
 test('a task move asks for a compatible type, an outcome or a person to book', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {

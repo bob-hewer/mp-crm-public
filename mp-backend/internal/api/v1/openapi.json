@@ -3530,6 +3530,10 @@
           "target": {
             "$ref": "#/components/schemas/DiagnosticTarget"
           },
+          "label": {
+            "type": "string",
+            "description": "Optional authorized caption at failure time. Treat as literal text."
+          },
           "attribute": {
             "type": "string"
           },

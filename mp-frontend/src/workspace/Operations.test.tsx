@@ -626,7 +626,7 @@ it('keeps a single safe explanation after a failed write, without copying submit
     return <DiagnosticHistory dark={false} />
   }
   const event = { eventId: id, code: 'invalid_record', truncated: true, additional: 2, reasons: [
-    { code: 'max_length', row: 4, target: { scope: 'record', path: ['privateField'] }, message: { key: 'max_length', params: { maxLength: 8765 } } },
+    { code: 'max_length', row: 4, label: 'Order title', target: { scope: 'record', path: ['privateField'] }, message: { key: 'max_length', params: { maxLength: 8765 } } },
     { code: 'required', row: 3, target: { scope: 'record', path: ['privateField'] }, message: { key: 'required', params: { value: 'sensitive' } } },
   ] }
   const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
@@ -638,7 +638,40 @@ it('keeps a single safe explanation after a failed write, without copying submit
   expect(details).toContain(id)
   expect(details).toContain('required')
   expect(details).toContain('3')
-  expect(details).not.toMatch(/privateField|sensitive|8765/)
-  expect(screen.getByText(/Shorten the text/)).toBeVisible()
+  expect(details).not.toMatch(/privateField|sensitive/)
+  expect(details).toContain('8765')
+  expect(details).toContain('Order title')
+  expect(screen.getByText(/Order title · Enter at most 8765 characters/)).toBeVisible()
   writeText.mockRestore()
+})
+
+it('restores only the recipient’s explanations without a schema or a record read', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  const { reportDiagnostic } = await import('../diagnostics')
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  function History() {
+    useDiagnosticHistory('one-session')
+    return <DiagnosticHistory dark={false} />
+  }
+  function mountHistory(subjectId: string) {
+    const client = new QueryClient()
+    client.setQueryData(['web', 'iam', 'auth'], { subjectId })
+    return render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+      <History />
+    </QueryClientProvider></I18nProvider>)
+  }
+  const original = mountHistory('recipient')
+  reportDiagnostic('one-session', { eventId: id, code: 'invalid_record', reasons: [
+    { code: 'min', label: 'Amount', target: { scope: 'record', path: ['amount'] }, message: { key: 'min', params: { min: '2.00' } } },
+    { code: 'unknown_internal_reason', label: 'Quantity', target: { scope: 'record', path: [] }, message: { key: 'unknown' } },
+  ] })
+  original.unmount()
+  const other = mountHistory('other')
+  expect(screen.queryByRole('button', { name: 'Copy safe details' })).toBeNull()
+  other.unmount()
+  mountHistory('recipient')
+  expect(await screen.findByText('Amount · Enter a value of at least 2.00.')).toBeVisible()
+  expect(screen.getByText(/Quantity · Invalid field value/)).toBeVisible()
+  expect(fetch).not.toHaveBeenCalled()
 })

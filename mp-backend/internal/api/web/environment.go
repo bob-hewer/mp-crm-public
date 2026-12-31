@@ -2,11 +2,16 @@ package web
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/clientip"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/diagnostics"
+	"mpcrm/internal/core/messages"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -115,9 +120,18 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 			case errors.Is(err, config.ErrInvalidChange):
 				reject(w, 400, "invalid_environment")
 			case errors.As(err, &invalid):
-				reply(w, 400, map[string]any{"error": "invalid_environment", "issues": []map[string]string{
-					{"field": invalid.Name, "code": invalid.Code},
-				}})
+				event := diagnostics.Event{EventID: records.NewID(), Action: "environment", Code: "invalid_environment"}
+				var issues []records.FieldError
+				for _, setting := range diagnostics.Collect[*config.InvalidSetting](err) {
+					issues = append(issues, records.FieldError{Field: setting.Name, Code: setting.Code})
+					event.Reasons = append(event.Reasons, diagnostics.Reason{
+						Target: messages.TargetRef{Scope: "environment", Path: []string{setting.Name}},
+						Code:   setting.Code, Label: setting.Name, Message: messages.MessageRef{Key: "environment." + setting.Code},
+					})
+				}
+				recordhttp.LogDiagnostic(log.Default(), "environment validation: request=%s issues=%d", event.EventID, len(issues))
+				w.Header().Set(recordhttp.EventHeader, event.EventID)
+				reply(w, 400, map[string]any{"error": event.Code, "issues": issues, "diagnostic": event})
 			default:
 				reject(w, 503, "environment_unavailable")
 			}

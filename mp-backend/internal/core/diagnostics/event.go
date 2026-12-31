@@ -23,6 +23,7 @@ type Cause struct {
 }
 
 type Reason struct {
+	Label     string              `json:"label,omitempty"`
 	Target    messages.TargetRef  `json:"target"`
 	Attribute string              `json:"attribute,omitempty"`
 	Row       int                 `json:"row,omitempty"`

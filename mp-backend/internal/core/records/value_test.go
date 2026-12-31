@@ -311,3 +311,21 @@ func TestSharedOptionsAndContactItems(t *testing.T) {
 		t.Fatal("unresolved catalog")
 	}
 }
+
+func TestRejectedCollectionAndCompoundMembersKeepIndependentAddresses(t *testing.T) {
+	_, err := DecodeValuesFor(valueCatalog(t), access.Principal{}, Ref{"Invoice", firstID}, map[string]any{
+		"choices":     []any{"old", "new", "old"},
+		"amountValue": "100.51", "amountCurrency": "usd",
+	}, false)
+	issues := ValidationIssues(err)
+	if len(issues) != 4 {
+		t.Fatalf("want four independent issues, got %+v", issues)
+	}
+	got := map[string]string{}
+	for _, issue := range issues {
+		got[issue.Path+issue.Attribute] = issue.Code
+	}
+	if !reflect.DeepEqual(got, map[string]string{"/choices/0": "option_unavailable", "/choices/2": "option_unavailable", "amountValue": "max", "amountCurrency": "invalid_currency"}) {
+		t.Fatal(got)
+	}
+}

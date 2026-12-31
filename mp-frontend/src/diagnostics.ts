@@ -16,7 +16,7 @@ function reference(depth: number): z.ZodType<MessageRef> {
 }
 
 const reason = z.object({
-  code: key, target, attribute: key.optional(), row: z.int().positive().optional(), severity: key.optional(),
+  code: key, target, label: key.optional(), attribute: key.optional(), row: z.int().positive().optional(), severity: key.optional(),
   message: reference(1), causedBy: z.array(z.object({ target, action: key.optional() })).optional(),
 })
 

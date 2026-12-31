@@ -259,7 +259,7 @@ func TestLogValidationKeepsReasonsPrivate(t *testing.T) {
 	route := Route{Object: "Deal", operation: "validate"}
 	logValidation(logger, "POST", route, "revision-1", err)
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 2 || strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "record-id") || !strings.Contains(lines[0], "invalid_when") || !strings.Contains(lines[1], "required") || !strings.Contains(lines[0], "revision-1") || !strings.Contains(lines[0], "validate") {
+	if len(lines) != 1 || strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "record-id") || !strings.Contains(lines[0], "invalid_when") || !strings.Contains(lines[0], "required") || !strings.Contains(lines[0], "revision-1") || !strings.Contains(lines[0], "validate") {
 		t.Fatal(buf.String())
 	}
 	buf.Reset()

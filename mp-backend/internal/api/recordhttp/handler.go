@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -190,6 +191,13 @@ type page struct {
 	Offset int           `json:"offset"`
 }
 
+// LogDiagnostic isolates failures of the configured output writer from the
+// response. Do not try to report a failed logger through the same sink.
+func LogDiagnostic(logger *log.Logger, format string, args ...any) {
+	defer func() { _ = recover() }()
+	logger.Printf(format, args...)
+}
+
 // A generated correlation ID groups multiple failures without logging the
 // request path, row IDs, submitted values, private messages or SQL diagnostics.
 func logValidation(logger *log.Logger, method string, route Route, revision string, failure error) string {
@@ -202,26 +210,28 @@ func logValidation(logger *log.Logger, method string, route Route, revision stri
 		var input *workflows.Issue
 		if errors.As(failure, &input) || errors.Is(failure, records.ErrInvalid) && strings.HasPrefix(route.operation, "outgoing_") {
 			id := records.NewID()
-			logger.Printf("workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
+			LogDiagnostic(logger, "workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
 			return id
 		}
 		return ""
 	}
 	request := records.NewID()
-	for _, issue := range issues {
+	var details strings.Builder
+	for _, issue := range issues[:min(16, len(issues))] {
 		object := issue.Object
 		if !metadata.ValidObjectKey(object) {
 			object = route.Object
 		}
-		if !fieldKey.MatchString(issue.Field) {
+		if issue.Code == "unknown_attribute" || !fieldKey.MatchString(issue.Field) {
 			issue.Field = ""
 		}
 		reason := issue.DiagnosticCode
 		if reason == "" {
 			reason = issue.Code
 		}
-		logger.Printf("record validation: request=%s method=%s action=%s revision=%s object=%q field=%q reason=%q", request, method, route.Action(method), revision, object, issue.Field, reason)
+		fmt.Fprintf(&details, " object=%q field=%q reason=%q", object, issue.Field, reason)
 	}
+	LogDiagnostic(logger, "record validation: request=%s method=%s action=%s revision=%s reasons=%d%s", request, method, route.Action(method), revision, len(issues), details.String())
 	return request
 }
 

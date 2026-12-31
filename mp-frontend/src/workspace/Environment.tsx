@@ -146,15 +146,18 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
 
   const { rows: active, revision, restart: previous, failure: rollback } = query.data
   const conflict = failure instanceof RecordRequestError && failure.status === 409
-  const invalid = failure instanceof RecordRequestError
-    ? failure.issues[0] : undefined
+  const invalid = failure instanceof RecordRequestError && failure.status === 400
+    ? failure.issues.filter(issue => active.some(item => item.name === issue.field)) : []
   function edit(name: string, next: string | null | undefined) {
     const pending = { ...edits }
     if (next === undefined) delete pending[name]
     else pending[name] = next
     setEdits(pending)
     setSaved(false)
-    if (!conflict) setFailure(undefined)
+    if (!conflict) {
+      const remaining = invalid.filter(issue => issue.field !== name)
+      setFailure(remaining.length ? new RecordRequestError(400, 'invalid_environment', remaining) : undefined)
+    }
   }
   async function refresh() {
     setChecking('refresh')
@@ -209,7 +212,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       frameClassName={editable ? undefined : 'bg-record-header/60'}
       type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
       spellCheck={false} disabled={busy} value={value} placeholder={placeholder} title={hint}
-      aria-invalid={invalid?.field === name} onValueChange={next => {
+      aria-invalid={invalid.some(issue => issue.field === name)} onValueChange={next => {
         if (editable) edit(name, next === current ? undefined : next)
       }}
       endContent={editable && <>
@@ -239,7 +242,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
         { id: 'value', header: label('value'), cell: () => null },
       ]} />
     {failure !== undefined && <Alert inline dark={dark} tone="error"
-      title={invalid ? invalid.field + ' · ' + label(invalid.code) : problem(failure)} />}
+      title={invalid.length ? invalid.map(issue => issue.field + ' · ' + label(issue.code)).join(' ') : problem(failure)} />}
     {revision && <div className="mt-2 flex flex-wrap items-center gap-2">
       <ButtonControl appearance={primary} label={i18n._('settings.save')} disabled={busy || !dirty || conflict} onClick={() => void save()} />
       {conflict && <ButtonControl appearance={action} label={t('reload')} disabled={busy} onClick={() => void refresh()} />}

@@ -2,7 +2,9 @@ package workflows
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/expressions"
@@ -131,39 +133,59 @@ func normalize(kind string, v any) (any, bool) {
 // context only. Sibling parameters are not in scope and input order cannot
 // affect the result. Computed and literal values share all constraints.
 func (params Parameters) BindInput(f Frame, in Input) error {
-	if len(in.InputBindings) == 0 {
-		return params.Bind(f, "input", in.Values)
-	}
-	values := make(map[string]any, len(in.Values)+len(in.InputBindings))
-	maps.Copy(values, in.Values)
-	for key, binding := range in.InputBindings {
-		p, known := params[key]
-		if _, duplicate := values[key]; !known || duplicate || binding.Expression == "" {
-			return &Issue{Input: key}
-		}
-		value, err := binding.Value(f, p.Kind)
-		if err != nil {
-			return &Issue{Input: key}
-		}
-		values[key] = value
-	}
-	return params.Bind(f, "input", values)
+	return params.bind(f, "input", in.Values, in.InputBindings)
 }
 
 func (params Parameters) Bind(f Frame, prefix string, values map[string]any) error {
-	for key := range values {
-		if _, ok := params[key]; !ok {
-			return &Issue{Input: key}
-		}
+	return params.bind(f, prefix, values, nil)
+}
+
+type inputIssues []error
+
+func (issues *inputIssues) add(issue Issue) {
+	const limit = 100
+	if len(*issues) >= limit {
+		(*issues)[0].(*Issue).Additional++
+		return
 	}
-	params.declare(f, prefix)
-	for key, p := range params {
-		v, ok := p.normalize(values[key])
-		if !ok {
-			return &Issue{Input: key}
-		}
-		f.Put(prefix+"."+key, p.Kind, v)
+	*issues = append(*issues, &issue)
+}
+
+func (params Parameters) bind(f Frame, prefix string, values map[string]any, bindings map[string]Binding) error {
+	var issues inputIssues
+	// Unknown keys come from the caller and must not reach logs or history.
+	unknown := func(key string) bool { _, known := params[key]; return !known }
+	if slices.ContainsFunc(slices.Collect(maps.Keys(values)), unknown) || slices.ContainsFunc(slices.Collect(maps.Keys(bindings)), unknown) {
+		issues.add(Issue{Input: "parameters", Code: "unknown_property"})
 	}
+	// Run every independent check against the original context. Never leave
+	// partial results in the frame when any sibling fails.
+	pending := Frame{}
+	params.declare(pending, prefix)
+	for _, key := range slices.Sorted(maps.Keys(params)) {
+		p := params[key]
+		value, present := values[key]
+		address := Issue{Input: key, Label: p.Label}
+		if binding, bound := bindings[key]; bound {
+			if present || binding.Expression == "" {
+				address.Code = "invalid_binding"
+				issues.add(address)
+				continue
+			}
+			var err error
+			value, err = binding.Value(f, p.Kind)
+			if err != nil {
+				address.Code = "invalid_binding"
+				issues.add(address)
+				continue
+			}
+		}
+		pending.Put(prefix+"."+key, p.Kind, p.checked(value, address, &issues))
+	}
+	if len(issues) > 0 {
+		return errors.Join(issues...)
+	}
+	maps.Copy(f, pending)
 	return nil
 }
 
