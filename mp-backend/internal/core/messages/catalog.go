@@ -28,12 +28,18 @@ func ValidateCatalog(factory, overrides map[string]string) map[string]string {
 			errors[key] = "reference"
 			continue
 		}
-		if !maps.Equal(parameters(original), parameters(value)) {
+		required := parameters(original)
+		if !maps.Equal(required, parameters(value)) {
 			errors[key] = "parameters"
 			continue
 		}
+		if len(required) > maxEntries {
+			errors[key] = "limit"
+			continue
+		}
 		visiting := map[string]bool{}
-		remaining, size := 256, 0
+		// Reserve one scalar per name. Repeated tokens reuse the rendered argument.
+		remaining, size := maxVisits-len(required), 0
 		var visit func(string) string
 		visit = func(id string) string {
 			if visiting[id] {
@@ -42,7 +48,7 @@ func ValidateCatalog(factory, overrides map[string]string) map[string]string {
 			remaining--
 			pattern := catalog[id]
 			size += len(pattern)
-			if len(visiting) >= 8 || remaining < 0 || size > limit {
+			if len(visiting) >= maxDepth || remaining < 0 || size > limit {
 				return "limit"
 			}
 			visiting[id] = true

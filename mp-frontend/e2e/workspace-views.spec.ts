@@ -2536,7 +2536,11 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
     matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
   const errors = Array.from({ length: 20 }, (_, i) => ({ row: i + 2, field: 'name', code: 'required' }))
   const diagnostic = { eventId: id, code: 'invalid_sheet', truncated: true, additional: 1,
-    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', objectKey: 'Order', path: ['name'] }, message: { key: code } })) }
+    reasons: errors.map(({ row, code }) => ({
+      row, code, target: { scope: 'record', objectKey: 'Order', path: ['name'] },
+      // A malformed first message must leave its code, the other rows and the event available.
+      message: row === 2 ? { key: code, params: { fields: [['private']] } } : { key: code },
+    })) }
   let read = false
   await page.route('**/api/web/jobs/imports/preview', route => {
     const json = read ? { ...preview, invalidRows: 21, errors, diagnostic } : preview
@@ -2571,12 +2575,14 @@ test('CSV validation shows retained reasons with their sheet positions and omitt
   await expect(bell).toBeVisible()
   await bell.click()
   const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(history.getByText(/Строка источника 2 · Subject · Заполните/)).toBeVisible()
   await expect(history.getByText(/Строка источника 21 · Subject · Заполните/)).toBeVisible()
   await history.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   expect(copied).toContain(id)
   expect(copied).toContain('Subject')
   expect(copied).toContain('Строка источника 21')
+  expect(copied).not.toContain('private')
   expect(copied).not.toContain('Trial')
   expect(reads).toEqual([])
 })

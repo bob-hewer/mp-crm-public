@@ -1,28 +1,23 @@
 import { z } from 'zod'
-import type { MessageArg, MessageRef, TargetRef } from './message-ref'
+import { messageRef, targetRef as target } from './message-ref-schema'
 
 const key = z.string().min(1)
-const target = z.object({
-  scope: key, objectKey: key.optional(), id: key.optional(), path: z.string().array().max(32),
-}) satisfies z.ZodType<TargetRef>
-
-function reference(depth: number): z.ZodType<MessageRef> {
-  const atom = z.union([
-    z.string(), z.number(), z.boolean(), z.null(), z.object({ kind: z.literal('label'), target }),
-    depth < 8 ? z.intersection(z.object({ kind: z.literal('message') }), reference(depth + 1)) : z.never(),
-  ])
-  const argument: z.ZodType<MessageArg> = z.union([atom, atom.array().max(32)])
-  return z.object({ key, params: z.record(key, argument).optional() })
-}
 
 const reason = z.object({
   code: key, target, label: key.optional(), attribute: key.optional(), row: z.int().positive().optional(), severity: key.optional(),
-  message: reference(1), causedBy: z.array(z.object({ target, action: key.optional() })).optional(),
-})
+  message: messageRef.optional().catch(undefined), causedBy: z.array(z.object({ target, action: key.optional() })).optional(),
+}).transform(({ message, ...reason }) => ({ ...reason, message: message ?? { key: reason.code } }))
 
 export const diagnosticEvent = z.object({
-  eventId: z.guid(), action: key.optional(), code: key, reasons: reason.array(),
+  eventId: z.guid(), action: key.optional(), code: key, reasons: reason.optional().catch(undefined).array(),
   truncated: z.boolean().optional(), additional: z.int().nonnegative().optional(),
+}).transform(event => {
+  const reasons = event.reasons.filter(item => item !== undefined)
+  const omitted = event.reasons.length - reasons.length
+  if (!omitted) return { ...event, reasons }
+  // A server-side truncation can have an unknown count, even when local omissions are known.
+  const additional = event.truncated && event.additional === undefined ? undefined : (event.additional ?? 0) + omitted
+  return { ...event, reasons, truncated: true, additional }
 })
 export type DiagnosticEvent = z.infer<typeof diagnosticEvent>
 

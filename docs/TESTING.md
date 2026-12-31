@@ -1011,7 +1011,7 @@ Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that 
 ### Portable message checks
 
 Run `go test ./internal/core/messages ./internal/core/jobs` in mp-backend
-and `pnpm test src/message-ref.test.ts src/ui/feedback/Feedback.test.tsx src/workspace/RecordInput.test.tsx`
+and `pnpm test src/message-ref.test.ts src/message-ref-schema.test.ts src/ui/feedback/Feedback.test.tsx src/workspace/RecordInput.test.tsx`
 in mp-frontend. These core and component tests cover the [portable message
 contract](architecture/LOCALIZATION.md#portable-messages). In a browser,
 keep a related rejection open, change its field caption, hide the field,
@@ -1023,7 +1023,7 @@ For [diagnostic events](architecture/RECORDS.md#diagnostic-events), P0
 `TestDiagnosticSharesLogIDAndOnlyPublicReasons` in `internal/api/recordhttp`
 checks correlation, public causes and collection addressing. P1
 `src/records.test.ts` covers nested references, truncation and compatibility
-with missing or malformed events.
+with missing or malformed events. P1 `src/message-ref-schema.test.ts` checks argument and path limits and preservation of independent reasons when a message is damaged.
 
 ### Translation editor
 

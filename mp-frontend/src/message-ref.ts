@@ -12,9 +12,15 @@ export type LocaleContext = {
 }
 
 const token = /\{\{[^{}]*\}\}|\{(@?[a-zA-Z_][\w.-]*)(\|[^{}]*)?\}/g
-const limit = 16384
+export const messageLimits = { bytes: 16384, entries: 32, depth: 8, visits: 256 } as const
+const { bytes: limit, entries, depth: maxDepth, visits } = messageLimits
+const encoder = new TextEncoder()
+export function fitsMessageSize(value: string) {
+  return typeof value === 'string' && value.length <= limit && encoder.encode(value).length <= limit
+}
+
 function bounded(value: string) {
-  if (typeof value !== 'string' || value.length > limit || new TextEncoder().encode(value).length > limit) throw Error()
+  if (!fitsMessageSize(value)) throw Error()
   return value
 }
 
@@ -31,7 +37,7 @@ function plural(n: MessageArg, ru: boolean, forms: string) {
 
 export function renderMessage(ref: MessageRef, context: LocaleContext) {
   const ru = /^ru(-|$)/i.test(context.locale)
-  let remaining = 256
+  let remaining: number = visits
   function atom(value: Atom, depth: number): string {
     if (--remaining < 0) throw Error()
     if (value === null) return '—'
@@ -41,25 +47,36 @@ export function renderMessage(ref: MessageRef, context: LocaleContext) {
     if (value.kind === 'message') return message(value, depth + 1)
     if (value.kind !== 'label') throw Error()
     const t = value.target
-    if (!t.scope || typeof t.scope !== 'string' || !Array.isArray(t.path) || t.path.length > 32 ||
-      !t.path.every(key => typeof key === 'string' && key) ||
-      t.objectKey !== undefined && typeof t.objectKey !== 'string' || t.id !== undefined && typeof t.id !== 'string') throw Error()
+    if (!t.scope || !fitsMessageSize(t.scope) || !Array.isArray(t.path) || t.path.length > entries ||
+      !t.path.every(key => key && fitsMessageSize(key)) ||
+      t.objectKey !== undefined && !fitsMessageSize(t.objectKey) || t.id !== undefined && !fitsMessageSize(t.id)) throw Error()
     return bounded(context.label?.(t) || '—')
   }
   function argument(arg: MessageArg, depth: number) {
     if (!Array.isArray(arg)) return atom(arg as Atom, depth)
-    if (arg.length > 32) throw Error()
-    const values = arg.map(item => atom(item, depth))
-    if (values.length < 2) return values[0] ?? ''
-    const conjunction = message({ key: values.length === 2 ? 'crm.listPair' : 'crm.listLast' }, depth + 1)
-    return bounded(values.slice(0, -1).join(message({ key: 'crm.listSeparator' }, depth + 1)) + conjunction + values.at(-1))
+    if (arg.length > entries) throw Error()
+    let result = ''
+    for (const [index, item] of arg.entries()) {
+      // Each inserted separator, including its links, spends the same budget as a message.
+      if (index > 0) {
+        const key = arg.length === 2 ? 'crm.listPair' : index === arg.length - 1 ? 'crm.listLast' : 'crm.listSeparator'
+        result += message({ key }, depth + 1)
+      }
+      result += atom(item, depth)
+      if (result.length > limit) throw Error()
+    }
+    return bounded(result)
   }
   function message({ key, params = {} }: MessageRef, depth: number): string {
     const { factory, overrides } = context
-    if (depth > 8 || --remaining < 0 || typeof key !== 'string' || !Object.hasOwn(factory, key) ||
-      !params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length > 32) throw Error()
+    if (depth > maxDepth || --remaining < 0 || !key || !fitsMessageSize(key) || !Object.hasOwn(factory, key) ||
+      !params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length > entries) throw Error()
     const template = bounded(overrides && Object.hasOwn(overrides, key) ? overrides[key] : factory[key])
-    const values = new Map(Object.entries(params).map(([name, arg]) => [name, argument(arg, depth)]))
+    const values = new Map<string, string>()
+    for (const [name, arg] of Object.entries(params)) {
+      if (!name || !fitsMessageSize(name)) throw Error()
+      values.set(name, argument(arg, depth))
+    }
     let offset = 0
     let result = ''
     for (const match of template.matchAll(token)) {
@@ -90,7 +107,7 @@ type Problem = 'reference' | 'parameters' | 'cycle' | 'plural' | 'limit'
 function parameters(pattern: string) {
   const names = new Set<string>()
   for (const [, name] of pattern.matchAll(token)) if (name && !name.startsWith('@')) names.add(name)
-  return [...names].sort().join(',')
+  return [...names].sort()
 }
 
 // Links are deliberately limited to parameter-free catalogue entries. Dynamic
@@ -100,16 +117,19 @@ export function validateCatalog(factory: Catalog, overrides: Catalog): Record<st
   const catalog = { ...factory, ...overrides }
   for (const [key, value] of Object.entries(catalog)) {
     if (!Object.hasOwn(factory, key)) { errors[key] = 'reference'; continue }
-    if (parameters(factory[key]) !== parameters(value)) { errors[key] = 'parameters'; continue }
+    const required = parameters(factory[key])
+    if (required.join(',') !== parameters(value).join(',')) { errors[key] = 'parameters'; continue }
+    if (required.length > entries) { errors[key] = 'limit'; continue }
     const visiting = new Set<string>()
-    let remaining = 256
+    // Reserve one scalar per name. Repeated tokens reuse the rendered argument.
+    let remaining = visits - required.length
     let size = 0
     function visit(id: string): Problem | undefined {
       if (visiting.has(id)) return 'cycle'
-      if (visiting.size >= 8 || --remaining < 0) return 'limit'
+      if (visiting.size >= maxDepth || --remaining < 0) return 'limit'
       visiting.add(id)
       const pattern = catalog[id]
-      size += new TextEncoder().encode(pattern).length
+      size += encoder.encode(pattern).length
       if (size > limit) return 'limit'
       for (const [, name, forms] of pattern.matchAll(token)) {
         if (!name) continue
@@ -117,7 +137,7 @@ export function validateCatalog(factory: Catalog, overrides: Catalog): Record<st
         if (forms && (name.startsWith('@') || forms.split('|').length !== 5)) return 'plural'
         if (name.startsWith('@')) {
           const target = name.slice(1)
-          if (!Object.hasOwn(factory, target) || parameters(factory[target])) return 'reference'
+          if (!Object.hasOwn(factory, target) || parameters(factory[target]).length) return 'reference'
           const problem = visit(target)
           if (problem) return problem
         }
