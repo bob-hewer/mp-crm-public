@@ -204,3 +204,33 @@ func TestMembershipUpgradeRefusesToAdoptBusinessObjects(t *testing.T) {
 		})
 	}
 }
+
+func TestTransitionRetiresOnlyCreationLockChoice(t *testing.T) {
+	next := loadCatalog(t, `{"fields":{"cost":{"type":"currency","settings":{"editability":"read_only_after_create"}}}}`).Definitions()
+	after, _ := json.Marshal(next)
+	for _, typ := range []string{"currency", "relation"} {
+		settings := next.FieldTypes[typ].Settings
+		old := settings["editability"]
+		old.Choices = append(old.Choices, "read_only_after_create")
+		settings["editability"] = old
+	}
+	for _, pair := range [][2]string{{"Role", "key"}, {"Payment", "cost"}} {
+		settings := next.Objects[pair[0]].Fields[pair[1]].Settings
+		delete(settings, "rules")
+		settings["editability"] = json.RawMessage(`"read_only_after_create"`)
+	}
+	before, _ := json.Marshal(next)
+	if err := CheckTransition(before, after); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTransition(after, before); err == nil {
+		t.Fatal("restoring a retired declaration is not a migration")
+	}
+	bad := next.FieldTypes["currency"].Settings["editability"]
+	bad.Choices[0] = "unexpected"
+	next.FieldTypes["currency"].Settings["editability"] = bad
+	before, _ = json.Marshal(next)
+	if err := CheckTransition(before, after); err == nil {
+		t.Fatal("unrelated choice change accepted")
+	}
+}
