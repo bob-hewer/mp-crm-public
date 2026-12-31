@@ -58,10 +58,13 @@ func TestWebContractNativeTransfer(t *testing.T) {
 	if preview["properties"].(obj)["digest"] != nil || !slices.Contains(apply["required"].([]string), "digest") || apply["properties"].(obj)["digest"].(obj)["pattern"] != "^[a-f0-9]{64}$" {
 		t.Fatal("confirmation must be exclusive to apply")
 	}
-	for _, name := range []string{"package", "keepExisting", "decisions", "replacements", "objects", "records"} {
+	for _, name := range []string{"package", "keepExisting", "decisions", "replacements", "objects", "records", "choices", "roles", "password", "includeMessages"} {
 		if preview["properties"].(obj)[name] == nil || apply["properties"].(obj)[name] == nil {
 			t.Fatal("missing option", name)
 		}
+	}
+	if schemas["ConfigurationPackage"]["oneOf"] == nil || schemas["SystemPackage"] == nil || schemas["ConfigurationReview"]["properties"].(obj)["losses"] == nil || schemas["ConfigurationReview"]["properties"].(obj)["differences"] == nil {
+		t.Fatal("missing encrypted package and consequence review")
 	}
 	match := schemas["ConfigurationMatch"]["properties"].(obj)
 	if match["version"].(obj)["minimum"] != 0 || match["fields"].(obj)["minItems"] != nil {
