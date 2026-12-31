@@ -2917,7 +2917,7 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
   expect(calls).toEqual(['sections', 'preview?restore=true', 'apply?restore=true&digest=' + candidate])
 })
 
-test('dragging list rows persists a personal order without sending record values and formats audit timestamps', async ({ page }) => {
+test('dragging list rows preserves unused field slots and leaves formatted audit timestamps in the table', async ({ page }) => {
   const second = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const table = { sort: [{ field: 'name' }] }
   await savedTab(page, 'List')
@@ -2937,6 +2937,7 @@ test('dragging list rows persists a personal order without sending record values
     return route.fulfill({ json: state })
   })
   const stamp = '2026-12-14T22:25:59.677007Z'
+  const selections: string[][] = []
   const audit = { type: 'createdAt', component: 'datetime', multiple: false, create: false, update: false,
     attributes: [{ key: 'createdAt', role: 'value', kind: 'datetime', sortable: true }] }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
@@ -2947,6 +2948,7 @@ test('dragging list rows persists a personal order without sending record values
     let selection = 0
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
+      selections.push(query.fields)
       const items = [id, second].map((id, i) => ({ id, version: 1,
         values: { name: i ? 'Beta' : 'Alpha', ...query.fields.includes('createdAt') && { createdAt: stamp } } }))
       selection++
@@ -2957,12 +2959,14 @@ test('dragging list rows persists a personal order without sending record values
   const list = page.getByRole('tab', { name: 'List', exact: true })
   const rows = page.locator('li[data-record]')
   await page.goto('/crm/Deal')
+  const first = page.getByRole('row').filter({ hasText: 'Alpha' })
+  await expect(first).toContainText('12/14/2026, 22:25')
+  await expect(first).not.toContainText(stamp)
   await list.click()
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await expect(rows).toHaveCount(2)
-  await expect(rows.first()).toContainText('Alpha')
-  await expect(rows.first()).not.toContainText(stamp)
-  await expect(rows.first()).toContainText('12/14/2026, 22:25')
+  await expect(rows.first()).toHaveText('Alpha')
+  expect(selections.at(-1)).toEqual(['name'])
   const a = (await rows.first().boundingBox())!
   const b = (await rows.last().boundingBox())!
   const saved = page.waitForResponse('**/api/web/workspace/preferences')

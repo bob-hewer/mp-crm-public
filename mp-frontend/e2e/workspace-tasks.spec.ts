@@ -2401,7 +2401,11 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await page.keyboard.press('Escape')
   await expect(card).toContainText(row.values.brief)
   await page.getByRole('tab', { name: 'List', exact: true }).click()
-  await expect(page.getByText(row.values.brief)).toBeVisible()
+  const listRow = page.getByRole('listitem').filter({ hasText: row.values.name })
+  await expect(listRow.getByRole('button', { name: 'Dates and reminders' })).toBeVisible()
+  await expect(listRow).not.toContainText(row.values.brief)
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await expect(card).toContainText(row.values.brief)
 })
 
 test('the task calendar uses the imported date and priority fields without removing planning', async ({ page, iam }) => {
