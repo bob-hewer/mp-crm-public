@@ -56,11 +56,15 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	for ref := range subjects {
 		needBaseline := false
 		for _, rule := range g.t.dynamic[ref.Object] {
-			if rule.Required == nil && rule.Editable == nil && rule.Invalid == nil && len(rule.Options) == 0 && len(rule.Filters) == 0 {
-				continue
-			}
 			ep := endpoint{ref, rule.Field}
 			_, assigned := g.ruleEdits[ep]
+			// An edit condition alone must not require read access to an
+			// untouched field on a new row. Defaults and inverse edits are
+			// already tracked alongside the caller's assignments.
+			validateValue := rule.Required != nil || rule.Invalid != nil || len(rule.Options) != 0 || len(rule.Filters) != 0
+			if !validateValue && (rule.Editable == nil || g.isNew(ref) && !assigned) {
+				continue
+			}
 			enforce := g.isNew(ref) || assigned || g.merge != nil && g.merge.restore && ref == g.root
 			if !enforce && rule.Invalid == nil && rule.Required == nil {
 				continue
