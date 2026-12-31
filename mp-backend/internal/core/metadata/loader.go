@@ -462,15 +462,7 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 		}
 		if factory && dir == "objects/" {
 			if policy {
-				settings, _ := obj["settings"].(document)
-				renameCreation(settings, "/settings/allowManualCreate", "/settings/allowCreateManual")
-				fields, _ := obj["fields"].(document)
-				for _, raw := range fields {
-					field, _ := raw.(document)
-					props, _ := field["settings"].(document)
-					renameCreation(props, "/settings/allowCreate", "/settings/allowCreateRelation")
-					delete(props, "/settings/disabledCreateTargets")
-				}
+				normalizeCreationProtection(obj)
 			} else {
 				NormalizeCreationSettings(obj)
 			}
@@ -595,4 +587,16 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 		}
 	}
 	return nil
+}
+
+func normalizeCreationProtection(obj document) {
+	settings, _ := obj["settings"].(document)
+	renameCreation(settings, "/settings/allowManualCreate", "/settings/allowCreateManual")
+	fields, _ := obj["fields"].(document)
+	for _, raw := range fields {
+		field, _ := raw.(document)
+		props, _ := field["settings"].(document)
+		renameCreation(props, "/settings/allowCreate", "/settings/allowCreateRelation")
+		delete(props, "/settings/disabledCreateTargets")
+	}
 }

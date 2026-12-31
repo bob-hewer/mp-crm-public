@@ -41,6 +41,21 @@ func TestExpressionHopLimitAfterRestart(t *testing.T) {
 	}
 	check(2, 4)
 	check(5, 5)
+	if _, err = pool.Exec(ctx, `UPDATE mpcrm_data.publication_state SET definition =
+		jsonb_set(definition::jsonb, '{objects,Deal,settings}', '{"allowManualCreate":false}')`); err != nil {
+		t.Fatal(err)
+	}
+	check(2, 4)
+	if _, err = pool.Exec(ctx, `UPDATE mpcrm_data.publication_state SET definition =
+		definition::jsonb #- '{objects,User}'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExpressionMaxHops(ctx, 2); err == nil {
+		t.Fatal("invalid accepted catalog silently ignored")
+	}
+	if _, err = pool.Exec(ctx, "UPDATE mpcrm_data.publication_state SET definition=$1", defs); err != nil {
+		t.Fatal(err)
+	}
 	if err = repo.DeleteView(ctx, admin, "Deal", view.ID, view.Version); err != nil {
 		t.Fatal(err)
 	}

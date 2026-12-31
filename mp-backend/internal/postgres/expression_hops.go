@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/expressions"
@@ -25,18 +24,15 @@ func (s *Service) ExpressionMaxHops(ctx context.Context, configured int) (int, e
 		if err := tx.QueryRow(ctx, "SELECT definition FROM mpcrm_data.publication_state WHERE singleton").Scan(&raw); err != nil {
 			return err
 		}
-		var defs metadata.Definitions
-		if err := json.Unmarshal(raw, &defs); err != nil {
+		defs, err := metadata.DecodeExpressionDefinitions(raw)
+		if err != nil {
 			return err
 		}
 		// A path cannot exceed the independent byte budget of its expression.
 		ceiling := formula.MaxBytes
 		c, err := (metadata.Compiler{MaxHops: &ceiling}).Compile(defs)
 		if err != nil {
-			// A receipt from a previous metadata format may still require migration.
-			// Such releases accepted up to two hops.
-			limit = max(limit, formula.DefaultMaxHops)
-			return nil
+			return err
 		}
 		limit = max(limit, expressions.SavedHops(c, defs))
 		read := func(query string) error {

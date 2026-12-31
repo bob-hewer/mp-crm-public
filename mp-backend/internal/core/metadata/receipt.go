@@ -19,3 +19,32 @@ func DecodeDefinitions(data []byte) (Definitions, error) {
 	err = decodeSource(doc, &d)
 	return d, err
 }
+
+// DecodeExpressionDefinitions upgrades only the in-memory view used before
+// migration. Schema comparisons still require the original receipt.
+func DecodeExpressionDefinitions(data []byte) (Definitions, error) {
+	var d Definitions
+	doc, err := jsonutil.ParseObjectWithDepth(data, maxReceiptDepth)
+	if err != nil {
+		return d, err
+	}
+	objects, _ := doc["objects"].(document)
+	for _, raw := range objects {
+		obj, _ := raw.(document)
+		NormalizeCreationSettings(obj)
+	}
+	policies, _ := doc["protection"].(document)
+	for _, raw := range policies {
+		policy, _ := raw.(document)
+		normalizeCreationProtection(policy)
+	}
+	types, _ := doc["fieldTypes"].(document)
+	for _, key := range []string{"relation", "relation_many", "parent", "parent_many"} {
+		ft, _ := types[key].(document)
+		settings, _ := ft["settings"].(document)
+		renameCreation(settings, "allowCreate", "allowCreateRelation")
+		delete(settings, "disabledCreateTargets")
+	}
+	err = decodeSource(doc, &d)
+	return d, err
+}
