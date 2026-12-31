@@ -466,6 +466,8 @@
   "builder.workflowService": "Workflow field",
   "builder.workflowService.publishExternal": "Publish in external API",
   "builder.presentation": "Presentation",
+  "builder.presentation.detail": "Record details",
+  "builder.presentation.compact": "Compact card",
   "builder.presentation.create": "Creation form",
   "builder.presentation.list": "Record list",
   "builder.presentation.layoutEditor": "Layout editor",

@@ -222,6 +222,18 @@ export function BuilderParameters(props: FieldParameters) {
         const checked = (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
         return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
       })}
+      {['api', 'query', 'presentation'].map(group => {
+        const members = Object.keys(declaredMembers(field, group))
+        if (!can(group) || !members.length) return null
+        const explicit = objectValue(settings[group])
+        const effective = objectValue(setting(field, group)?.value)
+        return <fieldset key={group} className="col-span-full grid min-w-0 gap-2 @min-[26rem]:grid-cols-2">
+          <legend className="mb-2 font-semibold">{b(group)}</legend>
+          {members.map(member => <Toggle key={member} dark={dark} label={b(group + '.' + member)}
+            checked={(explicit[member] ?? effective[member]) !== false}
+            change={value => write(group, { ...explicit, [member]: value })} />)}
+        </fieldset>
+      })}
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
         <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}
           change={publishExternal => write('workflowService', { ...service, publishExternal })} />}

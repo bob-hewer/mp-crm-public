@@ -466,6 +466,8 @@
   "builder.workflowService": "Служебное поле процесса",
   "builder.workflowService.publishExternal": "Публиковать во внешнем API",
   "builder.presentation": "Отображение",
+  "builder.presentation.detail": "Карточка записи",
+  "builder.presentation.compact": "Компактная карточка",
   "builder.presentation.create": "Форма создания",
   "builder.presentation.list": "Список записей",
   "builder.presentation.layoutEditor": "Редактор макета",

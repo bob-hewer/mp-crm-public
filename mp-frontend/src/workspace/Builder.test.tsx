@@ -2085,7 +2085,7 @@ it('requires a separate decision for an irreversible stored result retype and re
   })
 })
 
-it('edits limits, the private field switch and defaults while preserving technical settings', async () => {
+it('edits limits, the private field switch, defaults and technical settings', async () => {
   const technical = { presentation: { inlineEditable: false }, api: { write: false }, query: { sort: false } }
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: 'short_text' },
@@ -2094,7 +2094,7 @@ it('edits limits, the private field switch and defaults while preserving technic
     { path: '/settings/maxLength', editable: true, declaration: { minimum: 1 } },
     { path: '/settings/protected', editable: true },
     ...['api', 'presentation', 'query'].map(key => ({ path: '/settings/' + key, editable: true,
-      declaration: { shape: { properties: key === 'api' ? { read: {}, write: {} } : { inlineEditable: {} } } } })),
+      declaration: { shape: { properties: key === 'api' ? { read: {}, write: {} } : key === 'query' ? { sort: {} } : { inlineEditable: {} } } } })),
   ] }
   const item = { ...custom, fields: [field] }
   const { calls } = mount((url, init) => {
@@ -2118,7 +2118,12 @@ it('edits limits, the private field switch and defaults while preserving technic
   await input('Code', 'Local sample')
   expect(screen.getByRole('textbox', { name: 'Default value' })).toHaveValue('Initial')
   const user = userEvent.setup()
-  expect(screen.queryByRole('combobox', { name: /Inline editing|API writes|Sorting|Private field/ })).toBeNull()
+  for (const name of ['API writes', 'Inline editing', 'Sorting']) {
+    const field = screen.getByRole('switch', { name })
+    expect(field).not.toBeChecked()
+    await user.click(field)
+  }
+  expect(screen.getByRole('switch', { name: 'API reads' })).toBeChecked()
   const protection = screen.getByRole('switch', { name: 'Private field' })
   expect(protection).not.toBeChecked()
   await user.click(protection)
@@ -2126,7 +2131,8 @@ it('edits limits, the private field switch and defaults while preserving technic
   await click('Apply changes')
   await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings).toEqual({
-    ...authored.fields.code.settings, maxLength: 36, defaultValue: 'Initial', protected: true, ...technical,
+    ...authored.fields.code.settings, maxLength: 36, defaultValue: 'Initial', protected: true,
+    presentation: { inlineEditable: true }, api: { write: true }, query: { sort: true },
   })
 })
 
