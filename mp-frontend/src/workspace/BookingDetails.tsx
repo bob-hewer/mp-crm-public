@@ -30,21 +30,27 @@ export function Slots({ booking, csrfToken, dark, compare }: {
     typeof row.values.resourceId === 'string' ? [row.values.resourceId] : []) ?? []
   const previous = new Map(compare?.map(({ resource }) => [resource.id, resource.version]))
   const resources = useSelectedResources([...new Set([...ids, ...previous.keys()])])
-  const sections = useResourceSections(csrfToken, !!resources.data?.some(sectionIdOf))
-  const titles = new Map(resources.data?.map(row => [row.id, resourceName(row, sections.data)]))
+  const current = resources.isError ? undefined : resources.data
+  const sections = useResourceSections(csrfToken, !!current?.some(sectionIdOf))
+  const titles = new Map(current?.map(row => [row.id, resourceName(row, sections.data)]))
   if (slots.error) return <Alert dark={dark} tone="warning" title={problem(slots.error)} />
-  return <ul>{resources.data?.map(row => previous.has(row.id) && previous.get(row.id) !== row.version &&
-    <li key={row.id} className="flex flex-wrap gap-x-2 font-semibold">
-      <span>{titles.get(row.id)} · {t('version')} {previous.get(row.id)} → {row.version}</span>
-      {row.ruleStates?.capacity?.visible !== false && typeof row.values.capacity === 'number' &&
-        <span>{t('capacity')} · {row.values.capacity}</span>}
-    </li>)}
-    {slots.data?.map(row => <li key={row.id} className="flex flex-wrap gap-x-2">
-    <span>{row.ruleStates?.resource?.visible === false ? t('resource') :
-      (row.relationAccess?.resource?.canOpen && typeof row.values.resourceId === 'string' && titles.get(row.values.resourceId))
-        || (typeof row.values.resourceName === 'string' ? row.values.resourceName : t('resource'))}</span>
-    <TimeWindow row={row} />
-    {row.ruleStates?.quantity?.visible !== false && typeof row.values.quantity === 'number' &&
-      <span>{t('units')} · {row.values.quantity}</span>}
-  </li>)}</ul>
+  return <>
+    {resources.error && <Alert inline dark={dark} tone="warning" title={t('resourceLoadFailed')} />}
+    <ul>
+      {current?.map(row => previous.has(row.id) && previous.get(row.id) !== row.version &&
+        <li key={row.id} className="flex flex-wrap gap-x-2 font-semibold">
+          <span>{titles.get(row.id)} · {t('version')} {previous.get(row.id)} → {row.version}</span>
+          {row.ruleStates?.capacity?.visible !== false && typeof row.values.capacity === 'number' &&
+            <span>{t('capacity')} · {row.values.capacity}</span>}
+        </li>)}
+      {slots.data?.map(row => <li key={row.id} className="flex flex-wrap gap-x-2">
+        <span>{row.ruleStates?.resource?.visible === false ? t('resource') :
+          (row.relationAccess?.resource?.canOpen && typeof row.values.resourceId === 'string' && titles.get(row.values.resourceId))
+            || (typeof row.values.resourceName === 'string' ? row.values.resourceName : t('resource'))}</span>
+        <TimeWindow row={row} />
+        {row.ruleStates?.quantity?.visible !== false && typeof row.values.quantity === 'number' &&
+          <span>{t('units')} · {row.values.quantity}</span>}
+      </li>)}
+    </ul>
+  </>
 }

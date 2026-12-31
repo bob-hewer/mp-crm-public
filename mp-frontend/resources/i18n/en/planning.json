@@ -69,6 +69,7 @@
   "place": "Place",
   "equipment": "Equipment",
   "person": "Person",
+  "resourceLoadFailed": "Could not load current resource details.",
   "resource": "Resource",
   "section": "Resource category",
   "contact": "Linked user",

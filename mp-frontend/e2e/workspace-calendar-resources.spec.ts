@@ -389,7 +389,8 @@ test('timeline offers the next available time and keeps the draft to compare a l
   await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, room]) }))
   await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { ...requestTask, version,
     values: { ...requestTask.values, name: version === 1 ? 'Setup' : 'New task title' } } }))
-  await page.route('**/api/web/records/PlanningResource/' + room + '*', route => route.fulfill({ json: { id: room, version,
+  const roomURL = '**/api/web/records/PlanningResource/' + room + '*'
+  await page.route(roomURL, route => route.fulfill({ json: { id: room, version,
     values: { name: version === 1 ? 'Studio' : 'New room name', capacity: 4, kind: 'place' } } }))
   await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: { id: booking, version,
     relationAccess: { task: { canOpen: true } }, bookingActions: ['update'], values: { name: version === 1 ? 'Session' : 'Current session', taskId: task, performerId: null, ...dates } } }))
@@ -443,12 +444,22 @@ test('timeline offers the next available time and keeps the draft to compare a l
   await expect(name).toHaveValue('Draft session')
   await dialog.getByRole('group', { name: /Available starts/ }).getByRole('button').first().click()
   await save.click()
-  await dialog.getByRole('button', { name: 'Refresh' }).click()
+  const refresh = dialog.getByRole('button', { name: 'Refresh' })
+  const unavailable = (route: import('@playwright/test').Route) =>
+    route.fulfill({ status: 503, json: { error: 'unavailable' } })
+  await page.route(roomURL, unavailable)
+  await refresh.click()
+  await expect(dialog).toContainText('Could not load current resource details.')
+  await expect(dialog).toContainText('Units · 2')
+  await expect(name).toHaveValue('Draft session')
+  await page.unroute(roomURL, unavailable)
+  await refresh.click()
   await expect(dialog).toContainText('Current session')
   await expect(dialog).toContainText('New task title')
   await expect(dialog).toContainText('New room name')
   await expect(dialog).toContainText('Version 1 → 2')
   await expect(dialog).toContainText('Capacity · 4')
+  await expect(dialog).not.toContainText('Could not load current resource details.')
   await expect(name).toHaveValue('Draft session')
   await expect(save).toBeDisabled()
   expect(changes).toBe(2)
