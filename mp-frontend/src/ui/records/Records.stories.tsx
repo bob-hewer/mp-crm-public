@@ -1,10 +1,10 @@
+import { componentI18n } from '../../i18n'
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
+import { useComponentLabels } from '../component-labels'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconList, IconSearch, IconTable, IconX } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
-import en from '../../../resources/i18n/en/record-views.json'
-import ru from '../../../resources/i18n/ru/record-views.json'
+import type en from '../../../resources/i18n/en/record-views.json'
 import { ButtonControl, InputControl } from '../ActionControls'
 import { ActionMenu } from '../ActionMenu'
 import { MoreButton } from '../MoreButton'
@@ -29,7 +29,6 @@ import { RecordList } from './RecordList'
 import { moveVisibleRecord } from './SortableRecords'
 import { RecordTable, RecordTitleLink, type RecordColumns } from './RecordTable'
 
-const messages = { en, ru: ru satisfies typeof en }
 const stages = { received: 'blue', active: 'violet', review: 'amber', done: 'emerald' } as const
 const tags = { music: 'violet', studio: 'blue', voice: 'teal', live: 'rose', cinema: 'amber' } as const
 const owners = { ownerA: 'text-blue-500', ownerB: 'text-violet-500', ownerC: 'text-rose-500', ownerD: 'text-teal-500' }
@@ -132,7 +131,7 @@ function OrderDialog({ order, t, dark, onClose, apply, amount, date }: {
   )
 }
 
-function Orders({ locale, dark, view, virtual, completion }: Props & { locale: keyof typeof messages; dark: boolean }) {
+function Orders({ locale, dark, view, virtual, completion }: Props & { locale: 'en' | 'ru'; dark: boolean }) {
   const [groupBy, group] = useState<GroupOption>('ungrouped')
   const [hierarchical, setHierarchical] = useState(false)
   const [lineLayout, setLineLayout] = useState<LineLayout>(completion ? 'twoLines' : 'singleLine')
@@ -149,10 +148,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
   const [query, search] = useState('')
   const [selected, select] = useState<string>()
   const [current, setView] = useState<View>(view ?? 'table')
-  const t = useMemo<Translate>(() => {
-    const i18n = setupI18n({ locale, messages })
-    return key => i18n._(key)
-  }, [locale])
+  const t: Translate = useComponentLabels(locale, 'record-views')
   const tagOptions = [
     ...(Object.keys(tags) as (keyof typeof tags)[]).map(id => ({ id, name: t(id), color: tags[id] })),
     ...extraTags,
@@ -400,7 +396,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
 
 function Records(props: Props) {
   return (
-    <Showcase title={locale => messages[locale].title} fitViewport={props.view === 'table'}>
+    <Showcase title={locale => componentI18n(locale, 'record-views')._('title')} fitViewport={props.view === 'table'}>
       {options => <Orders {...options} {...props} />}
     </Showcase>
   )

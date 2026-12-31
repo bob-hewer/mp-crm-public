@@ -41,6 +41,9 @@ func TestWebContract(t *testing.T) {
 	if dump(op("/iam/register", "post")["security"]) != "[]" || !strings.Contains(dump(op("/iam/login", "post")["security"]), "challenge") {
 		t.Fatal("incorrect login boundary")
 	}
+	if dump(op("/iam/entry-messages", "get")["security"]) != "[]" {
+		t.Fatal("public messages require a session")
+	}
 	if dump(op("/iam/password/reset", "post")["security"]) != "[]" {
 		t.Fatal("reset key redemption requires a session")
 	}

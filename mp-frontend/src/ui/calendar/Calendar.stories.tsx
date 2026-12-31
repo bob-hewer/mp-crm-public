@@ -6,8 +6,6 @@ import { IconX } from '@tabler/icons-react'
 import { addDays, addMinutes, addMonths, differenceInCalendarDays, setHours, startOfDay, startOfMonth } from 'date-fns'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type en from '../../../resources/i18n/en/calendar.json'
-import fieldsEn from '../../../resources/i18n/en/fields.json'
-import fieldsRu from '../../../resources/i18n/ru/fields.json'
 import { ButtonControl } from '../ActionControls'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { Modal } from '../Modal'
@@ -30,7 +28,6 @@ import {
 } from './calendar-layouts'
 
 // Task owners are the same musicians as in the relation picker preview.
-const fields = { en: fieldsEn, ru: fieldsRu satisfies typeof fieldsEn }
 
 type Kind = 'standard' | 'resources' | 'timeline' | 'gantt' | 'planning'
 type Studio = keyof typeof studios
@@ -216,7 +213,7 @@ function CalendarPage({ kind, assignments }: PreviewPage) {
   const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
   const t = useShellLabels(locale)
-  const text = useCalendarLabels(locale, fields[locale])
+  const text = useCalendarLabels(locale)
   const [today] = useState(() => startOfDay(new Date()))
   const [selected, select] = useState<CalendarSelection & { suffix?: string; resourceSuffix?: string }>()
   const title = selected ? text(selected.name) + (selected.suffix ?? '') : ''

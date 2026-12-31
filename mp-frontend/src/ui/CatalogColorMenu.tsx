@@ -2,7 +2,7 @@ import { Menu } from '@base-ui/react/menu'
 import { IconCheck, IconPalette } from '@tabler/icons-react'
 import { ActionSubmenu } from './ActionMenu'
 import { menuItemClasses } from './ChoiceControls'
-import { colorIconLabels } from './ColorIconField'
+import { useColorIconLabels } from './ColorIconField'
 import type { InterfaceLocale } from './InterfaceSettings'
 import { catalogColors, colorAccent } from './catalog-colors'
 
@@ -19,7 +19,7 @@ export function CatalogColorMenu({ label, ...props }: Props & { label: string })
 }
 
 function ColorOptions({ locale, value, select }: Props) {
-  const colors = colorIconLabels(locale)
+  const colors = useColorIconLabels(locale)
   const row = menuItemClasses() + ' outline-none'
   return <Menu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
     className="max-h-80 overflow-y-auto">

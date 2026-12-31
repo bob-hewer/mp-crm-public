@@ -1,5 +1,4 @@
-import { setupI18n } from '@lingui/core'
-import { useMemo } from 'react'
+import { useComponentLabels } from './component-labels'
 import en from '../../resources/i18n/en/primitives.json'
 import ru from '../../resources/i18n/ru/primitives.json'
 import baseEn from '../../resources/i18n/en/type-scale.json'
@@ -9,9 +8,9 @@ import { variants, type Variant } from './button-preview'
 import type { TextSize } from './typography'
 
 export const primitiveMessages = { en: { ...baseEn, ...en }, ru: { ...baseRu, ...ru satisfies typeof en } }
+export type PrimitiveKey = keyof typeof primitiveMessages.en
 export function useLabels(locale: 'ru' | 'en') {
-  const i18n = useMemo(() => setupI18n({ locale, messages: primitiveMessages }), [locale])
-  return (key: keyof typeof primitiveMessages.en) => i18n._(key)
+  return useComponentLabels<PrimitiveKey>(locale, 'type-scale', 'primitives')
 }
 export type Labels = ReturnType<typeof useLabels>
 

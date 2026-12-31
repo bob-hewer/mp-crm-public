@@ -8,7 +8,8 @@ Use the following routes under `/api/web`. The [entry handler](../../mp-backend/
 
 | Request | Browser behavior |
 | --- | --- |
-| `GET /iam/auth` | Read `state`. For `setup_required` proceed to [registration](IDENTITY.md#first-administrator). For `login_required` begin a password login. Only `authenticated` includes `subjectId` and `csrfToken`. No redirect or cookie is issued. |
+| `GET /iam/auth` | Read `state`. For `setup_required` proceed to [registration](IDENTITY.md#first-administrator). For `login_required` begin a password login. Only `authenticated` includes `subjectId` and `csrfToken`. Anonymous responses can carry [public translations](CLIENT_RUNTIME.md#entry-forms). No redirect or cookie is issued. |
+| `GET /iam/entry-messages` | Read the optional public `messageOverrides` by locale and message ID on invitation and recovery links. This request skips session and registration checks. |
 | `POST /iam/login/challenge` | Send an empty request with the trusted origin. Store the challenge cookie and read `csrfToken` from the 200 JSON response. |
 | `POST /iam/login` | Send the challenge cookie and its token in `X-CSRF-Token`. The JSON body contains `login` (username or email address), `password` and optional `rememberMe`. On 200 the server expires the challenge cookie, sets the session cookie and returns a fresh session `csrfToken`. |
 | `GET /iam/session` | A valid session returns `subjectId` and `csrfToken`. An absent, expired or revoked login returns 401. |

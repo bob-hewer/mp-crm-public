@@ -1,21 +1,20 @@
-import { setupI18n } from '@lingui/core'
-import en from '../../../resources/i18n/en/shell-search.json'
-import ru from '../../../resources/i18n/ru/shell-search.json'
+import { componentI18n } from '../../i18n'
+import type en from '../../../resources/i18n/en/shell-search.json'
+import { useComponentLabels } from '../component-labels'
 import type { InterfaceLocale } from '../InterfaceSettings'
-
-const messages = { en, ru: ru satisfies typeof en }
-const catalogs = {
-  ru: setupI18n({ locale: 'ru', messages }),
-  en: setupI18n({ locale: 'en', messages }),
-}
 
 export function searchTerm(value: string) {
   const text = value.trim()
   return text.includes('\0') || Array.from(text).length > 256 ? undefined : text
 }
 
+export function useSearchLabels(locale: InterfaceLocale) {
+  return useComponentLabels<keyof typeof en>(locale, 'shell-search')
+}
+
 export function searchLabels(locale: InterfaceLocale) {
-  return (key: keyof typeof en) => catalogs[locale]._(key)
+  const labels = componentI18n(locale, 'shell-search')
+  return (key: keyof typeof en) => labels._(key)
 }
 
 // The same studio, contact and project recur across the preview's sections.

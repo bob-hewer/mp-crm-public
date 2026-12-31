@@ -1,9 +1,8 @@
-import { setupI18n } from '@lingui/core'
+import { useComponentLabels } from './component-labels'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import './preview-fonts.css'
-import en from '../../resources/i18n/en/typography.json'
-import ru from '../../resources/i18n/ru/typography.json'
+import type en from '../../resources/i18n/en/typography.json'
 import { fonts } from './preview-fonts'
 import { usePreviewTheme } from './preview-theme'
 import { previewChoice } from './primitive-preview'
@@ -21,8 +20,7 @@ function Comparison({ locale }: { locale: 'ru' | 'en' }) {
   const visible = selected.length ? fonts.filter(font => selected.includes(font.name)) : fonts
 
   // Keep the specimen translations and fonts out of the application bundle.
-  const i18n = setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } })
-  const t = (id: keyof typeof en) => i18n._(id)
+  const t = useComponentLabels<keyof typeof en>(locale, 'typography')
 
   return (
     <main lang={locale} style={style} className="min-h-screen bg-page p-4 text-content sm:p-8">

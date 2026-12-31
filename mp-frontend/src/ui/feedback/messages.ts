@@ -1,4 +1,5 @@
-import { renderMessage, type LocaleContext, type MessageArg } from '../../message-ref'
+import { installationMessage } from '../../i18n'
+import type { LocaleContext, MessageArg } from '../../message-ref'
 import en from '../../../resources/i18n/en/feedback.json'
 import ru from '../../../resources/i18n/ru/feedback.json'
 import type { RecordRequestError } from '../../records'
@@ -8,8 +9,8 @@ type Key = keyof typeof en
 type Reason = { kind: 'message'; key: Key; params?: Record<string, string | number> }
 export type FeedbackLabels = (key: Key, params?: Record<string, MessageArg>, label?: LocaleContext['label']) => string
 
-export function feedbackLabels(locale: keyof typeof messages, overrides?: LocaleContext['overrides']): FeedbackLabels {
-  return (key, params, label) => renderMessage({ key, params }, { locale, factory: messages[locale], overrides, label })
+export function feedbackLabels(locale: keyof typeof messages): FeedbackLabels {
+  return (key, params, label) => installationMessage(locale, { key: 'feedback.' + key, params }, label)
 }
 
 const limits = {
@@ -88,9 +89,10 @@ export function fieldFeedback(issues: RecordRequestError['issues'], address: Fie
     const direct = matches(item)
     if (!direct && !item.causedBy?.some(matches)) continue
     // Never use a raw field key, a foreign ID or a private rule name as a caption.
-    const text = direct ? describeIssue(item, t) : t('relatedIssue', {
+    const reason = issueReason(item)
+    const text = direct ? (typeof reason === 'string' ? reason : t(reason.key, reason.params)) : t('relatedIssue', {
       field: { kind: 'label', target: { scope: 'record', objectKey: item.object, id: item.id, path: item.field ? [item.field] : [] } },
-      reason: issueReason(item),
+      reason: typeof reason === 'string' ? reason : { ...reason, key: 'feedback.' + reason.key },
     }, target => (sameRecord(item) && target.path[0] && address.fieldLabel?.(target.path[0])) || t('relatedCheck'))
     if ((item.severity ?? defaultSeverity) === 'warning') warnings.push(text)
     else errors.push(text)

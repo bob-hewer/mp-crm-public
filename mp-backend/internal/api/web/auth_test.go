@@ -6,8 +6,11 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/iam"
+	"mpcrm/resources"
 )
 
 type availabilityProbe struct {
@@ -97,5 +100,30 @@ func TestAuthState(t *testing.T) {
 				t.Error("auth lookup changed state or allowed credential caching")
 			}
 		})
+	}
+}
+
+func TestEntryMessagesDoNotProbeSessionOrExposePrivateStrings(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		metadata.MessageDirectory + "/en.json": {Data: []byte(`{"messages":{"auth.login":"Public","auth.signOut":"Private"}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := new(sessionProbe)
+	reg := new(availabilityProbe)
+	h := NewRouter(origin, Providers{Sessions: s, Login: s, Registration: reg, Metadata: &previewMetadata{current: catalog}})
+	for _, test := range []struct{ path, cookie, state string }{
+		{"/iam/entry-messages", "signed-in", ""},
+		{"/iam/auth", "", "setup_required"},
+	} {
+		w := call(h, "GET", test.path, "", "Cookie", h.cookie(sessionCookie, "").Name+"="+test.cookie)
+		var body authResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || body.State != test.state || body.SubjectID != "" || body.CSRFToken != "" || len(body.MessageOverrides) != 1 || !maps.Equal(body.MessageOverrides["en"], map[string]string{"auth.login": "Public"}) {
+			t.Fatalf("%s: %d %s", test.path, w.Code, w.Body)
+		}
+		if s.reads != 0 || (test.state == "" && reg.reads != 0) || len(w.Result().Cookies()) != 0 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s leaked session state or allowed caching", test.path)
+		}
 	}
 }

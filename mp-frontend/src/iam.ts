@@ -2,10 +2,13 @@ import { z } from 'zod'
 import type { RegistrationProfile } from './iam-registration'
 
 const csrf = z.object({ csrfToken: z.string().min(1) })
+const entryMessages = z.object({
+  messageOverrides: z.record(z.string(), z.record(z.string(), z.string())).optional().catch(undefined),
+})
 const auth = z.discriminatedUnion('state', [
   csrf.extend({ state: z.literal('authenticated'), subjectId: z.string().min(1) }),
-  z.object({ state: z.literal('login_required') }),
-  z.object({ state: z.literal('setup_required') }),
+  entryMessages.extend({ state: z.literal('login_required') }),
+  entryMessages.extend({ state: z.literal('setup_required') }),
 ])
 
 const profile = z.object({
@@ -62,6 +65,11 @@ async function request(path: string, init?: RequestInit) {
     throw new IAMError(response.status, error, hints, field)
   }
   return response
+}
+
+export async function readEntryMessages() {
+  const response = await request('iam/entry-messages', { credentials: 'omit', referrerPolicy: 'no-referrer' })
+  return entryMessages.parse(await response.json())
 }
 
 export async function readAuth() {
