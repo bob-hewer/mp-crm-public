@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "relation": "many",
   "attributes": [
     {
@@ -20,6 +20,9 @@
   "settings": {
     "label": {
       "kind": "text"
+    },
+    "descriptionEnabled": {
+      "kind": "boolean"
     },
     "description": {
       "kind": "text"

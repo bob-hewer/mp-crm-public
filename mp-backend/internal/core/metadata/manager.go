@@ -248,6 +248,8 @@ func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 	}
 	access := nodeSetting(local, path).intersect(wholeProperty(typ.Settings, path, typ.SettingDefault))
 	switch path {
+	case "/settings/descriptionEnabled":
+		access = access.intersect(c.FieldSetting(object, field, "/settings/description"))
 	case "/settings/hidden", "/settings/archived", "/settings/deleted":
 		policy := c.policies[object]
 		if field == policy.AssigneeField() || field == policy.GroupField {
