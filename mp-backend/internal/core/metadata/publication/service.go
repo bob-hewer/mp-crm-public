@@ -19,6 +19,7 @@ import (
 // A daemon publishes only committed models. Holding the lock through activation
 // prevents a slower local publisher from reinstalling an older in-memory copy.
 type Service struct {
+	cache          CatalogCache
 	distribution   metadata.Documents
 	compiler       metadata.Compiler
 	factory        fs.FS
@@ -41,7 +42,7 @@ func (s *Service) ConfigureExpressionDepth(limit int) {
 
 // Activation keeps every request-time metadata view ready before exposing
 // the new digest, whether publication or journal recovery supplied it.
-func (s *Service) activate(c *metadata.Catalog) {
+func (s *Service) installLocal(c *metadata.Catalog) {
 	if c != nil && s.prepareRecords != nil {
 		s.prepareRecords(c)
 	}
@@ -106,9 +107,13 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if upgrades.count() != 0 {
 		return fmt.Errorf("%w: metadata source upgrade", ErrMigrationRequired)
 	}
-	c, err := src.candidate(Changes{})
-	if err != nil {
-		return fmt.Errorf("load CRM definitions: %w", err)
+	c := s.cachedCatalog(ctx, src)
+	hit := c != nil
+	if !hit {
+		c, err = src.candidate(Changes{})
+		if err != nil {
+			return fmt.Errorf("load CRM definitions: %w", err)
+		}
 	}
 	if src.accepted == "" {
 		return fmt.Errorf("%w: first installation", ErrMigrationRequired)
@@ -147,7 +152,11 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if err = src.verifyObserved(); err != nil {
 		return err
 	}
-	s.activate(c)
+	if hit {
+		s.installLocal(c)
+	} else {
+		s.activate(c)
+	}
 	return nil
 }
 

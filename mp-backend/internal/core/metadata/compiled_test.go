@@ -67,3 +67,26 @@ func TestCompiledCatalogRuntime(t *testing.T) {
 		t.Fatal("changed file or record permissions")
 	}
 }
+
+func TestCompiledCatalogRequiresExactPayloadAndCurrentRoles(t *testing.T) {
+	roles := metadata.RoleKeys{"sales": "4280465d-fda1-45e7-b180-34ee799aaa68"}
+	c, err := metadata.LoadWithRoleKeys(resources.Factory(), nil, roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.CompiledBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(raw))
+	compiler := metadata.Compiler{}
+	// Appending whitespace preserves every decoded value including the
+	// catalog digest. Only the SQL checksum can detect the substitution.
+	if compiler.LoadCompiled(append(bytes.Clone(raw), ' '), c.Digest(), hash, roles) != nil {
+		t.Fatal("accepted different bytes under the same revision")
+	}
+	roles["sales"] = "3ed1113c-aa75-41e7-8a87-e2a77d7527ae"
+	if compiler.LoadCompiled(raw, c.Digest(), hash, roles) != nil {
+		t.Fatal("accepted a cache entry bound to an obsolete role")
+	}
+}
