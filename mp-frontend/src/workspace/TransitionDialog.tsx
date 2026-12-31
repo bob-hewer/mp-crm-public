@@ -72,21 +72,28 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
   const { t, i18n, primary } = useLabels(dark)
   const [values, setValues] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
-  const issues = error instanceof RecordRequestError ? error.issues : []
+  // The caller clears its request when editing resumes. Keep the original
+  // codes for untouched fields until the next submission.
+  const [remaining, setRemaining] = useState<RecordRequestError['issues']>([])
+  const validation = error instanceof RecordRequestError && [400, 422].includes(error.status) ? error : undefined
+  const issues = validation?.issues ?? (error ? [] : remaining)
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const fieldIssues = new Map<string, Set<string>>()
+  // Keep the operation alert for reasons that do not belong to an input.
+  let explained = !!validation && issues.length > 0 && !validation.diagnostic?.truncated &&
+    (!validation.diagnostic || validation.diagnostic.reasons.length === issues.length)
   for (const issue of issues) {
     const key = issue.field
     if (!key || !required.includes(key) || !schema.fields[key] || issue.id && issue.id !== row.id ||
-      issue.object && issue.object !== schema.object) continue
+      issue.object && issue.object !== schema.object ||
+      ['pipeline_entry', 'pipeline_exit', 'task_parent', 'task_open_subtasks'].includes(issue.code)) {
+      explained = false
+      continue
+    }
     const reasons = fieldIssues.get(key) ?? new Set<string>()
     reasons.add(describeIssue(issue, labels))
     fieldIssues.set(key, reasons)
   }
-  // A single rejected input already announces its explanation through the field.
-  const explained = error instanceof RecordRequestError && [400, 422].includes(error.status) &&
-    !error.diagnostic && issues.length === 1 && fieldIssues.size === 1 &&
-    !['pipeline_entry', 'pipeline_exit', 'task_parent', 'task_open_subtasks'].includes(issues[0].code)
   const entered = draftRevision ? { ...row.values, ...values } : values
   const incomplete = required.some(key => missingInput(schema.fields[key], key, entered))
   return <Modal open onClose={() => { if (!pending) close() }} title={title}>
@@ -100,7 +107,12 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
             row={{ ...row, ruleStates: { ...row.ruleStates, [key]: { ...row.ruleStates?.[key], required: true } }, values: { ...row.values, ...values } }}
             issue={invalid[key] ?? (reasons && [...reasons].join(' '))}
             field={fieldFor?.(key) ?? schema.fields[key]} disabled={pending} csrfToken={csrfToken} dark={dark}
-            onChange={patch => { clear(); onDraftChange?.(patch); setValues(prev => ({ ...prev, ...patch })) }}
+            onChange={patch => {
+              setRemaining(issues.filter(issue => issue.field && issue.field !== key))
+              clear()
+              onDraftChange?.(patch)
+              setValues(prev => ({ ...prev, ...patch }))
+            }}
             onInvalid={(k, v) => setInvalid(prev => ({ ...prev, [k]: v }))} />
         })}
       </fieldset>}
@@ -109,7 +121,8 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
       <div className="flex shrink-0 justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
         <ButtonControl label={confirmLabel ?? t('move')} appearance={{ ...primary, size: 'md' }}
-          disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)} onClick={() => submit(values)} />
+          disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)}
+          onClick={() => { setRemaining([]); submit(values) }} />
       </div>
     </div></FieldSet></DraftFields>
   </Modal>
