@@ -45,10 +45,6 @@ func prepareObjectDocument(doc map[string]any) {
 
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
-func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
-	return out.mergeSelected(current, objects, keepExisting, packaged, nil)
-}
-
 func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage, choices Choices) (ImportDefinitions, error) {
 	changes := ImportDefinitions{Objects: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
 	keep := map[string]bool{}
