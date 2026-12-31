@@ -343,7 +343,7 @@ func (t *recordTx) activityPage(object string, plan selection, before int64, lim
 	if err := t.allow(object, "read_feed"); err != nil {
 		return nil, err
 	}
-	plan.from += " AND " + t.scopeFilter(object, t.decisions[object], "read_feed", &plan.args)
+	plan.from += " AND " + t.sourceFilter(object, t.decisions[object], "read_feed", &plan.args, &plan)
 	plan.tables += " JOIN " + recordChanges + " h ON h.record_id=o.id AND h.object_key=$1"
 	plan.from += " AND h.action<>'purge'"
 	if before != 0 {
@@ -391,7 +391,7 @@ func (t *recordTx) preferCalendarRoots(s presentation.Source, page *records.Quer
 	}
 	for _, a := range t.cat.Attributes("Task") {
 		if a.Key == "start" || a.Key == "end" {
-			guard, err := t.queryVisibility("Task", a, &plan.args)
+			guard, err := t.visibleAt("Task", a, plan.mask, &plan.args)
 			if err == records.ErrInvalid {
 				return nil
 			}

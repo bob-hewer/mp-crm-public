@@ -204,7 +204,7 @@ export function EditableRelationCollection({
   target?: string
   fallback: string
   initialValues: RelationValue[]
-  onCommitted?: () => Promise<void>
+  onCommitted?: (version: number) => Promise<void>
 }) {
   const { polymorphic } = props
   const key = identityFor(polymorphic)
@@ -249,7 +249,7 @@ export function EditableRelationCollection({
         })
         : save.changeMembers(field, changes)
       return write.then(async saved => {
-        if (saved) await onCommitted?.()
+        if (saved) await onCommitted?.(saved.version)
         return saved
       })
     },

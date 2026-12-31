@@ -27,7 +27,7 @@ func (t *recordTx) analyticsInput(d presentation.Dataset, field string, plan *se
 		return analyticsColumn{}, records.ErrInvalid
 	}
 	a := path.Attribute
-	guard, err := t.queryVisibility(d.Object, a, &plan.args)
+	guard, err := t.visibleAt(d.Object, a, plan.mask, &plan.args)
 	if err != nil {
 		return analyticsColumn{}, err
 	}

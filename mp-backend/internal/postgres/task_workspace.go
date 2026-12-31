@@ -167,7 +167,7 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {
-				guard, err := t.queryVisibility("Task", a, &plan.args)
+				guard, err := t.visibleAt("Task", a, plan.mask, &plan.args)
 				if err != nil {
 					return err
 				}

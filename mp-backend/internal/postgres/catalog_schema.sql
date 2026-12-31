@@ -60,6 +60,13 @@ CREATE TABLE mpcrm_metadata.properties (
  PRIMARY KEY(factory,section,entity_id,path),
  FOREIGN KEY(factory,section,entity_id) REFERENCES mpcrm_metadata.definitions ON DELETE CASCADE
 );
+-- Publication replaces the graph under MVCC. Entity deletes check all four
+-- foreign keys even after properties are deleted in the same transaction.
+-- Avoid a scan of every old property version for each entity and reference.
+CREATE INDEX ON mpcrm_metadata.properties (field_id) WHERE field_id IS NOT NULL;
+CREATE INDEX ON mpcrm_metadata.properties (role_id) WHERE role_id IS NOT NULL;
+CREATE INDEX ON mpcrm_metadata.properties (attribute_id) WHERE attribute_id IS NOT NULL;
+CREATE INDEX ON mpcrm_metadata.properties (resource_id) WHERE resource_id IS NOT NULL;
 CREATE TABLE mpcrm_metadata.index_members (
  index_id uuid NOT NULL,
  position integer NOT NULL,

@@ -345,6 +345,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   const path = `records/${object}/${id}`
   let currentVersion = initialVersion
   let live: RecordRow | undefined
+  let hasSnapshot = false
   let pending: Promise<(RecordRow & { object: string }) | undefined> = Promise.resolve(undefined)
   let pendingKey: string | undefined
   let paused: Promise<void> | undefined
@@ -375,6 +376,20 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     if (row.id !== id || row.version < currentVersion) return
     currentVersion = row.version
     live = row
+    hasSnapshot = true
+  }
+
+  function comparisonRow(edit: FieldEdit, fields: string[]) {
+    if (!live) return
+    const rule = edit.field && live.ruleStates?.[edit.field]
+    if (rule && (rule.visible === false || rule.editable === false)) throw new RecordRequestError(403)
+    // A version-only editor can receive just the attributes of its last
+    // write. An unrelated field still goes through the server's grant check.
+    // Never infer access from an incomplete tuple or a missing snapshot field.
+    const values = live.values
+    if (!hasSnapshot && fields.every(key => !Object.hasOwn(values, key))) return
+    if (fields.some(key => !Object.hasOwn(values, key))) throw new RecordRequestError(403)
+    return live
   }
 
   function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, fields: string[],
@@ -410,11 +425,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
       if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
-      if (live && edit && 'values' in changes) {
-        const row = live
-        const rule = edit.field && row.ruleStates?.[edit.field]
-        if (rule && (rule.visible === false || rule.editable === false) ||
-          fields.some(key => !Object.hasOwn(row.values, key))) throw new RecordRequestError(403)
+      const row = edit && comparisonRow(edit, fields)
+      if (row && edit && 'values' in changes) {
         const remote = edit.read?.({ ...row, object }) ?? Object.fromEntries(fields.map(key => [key, row.values[key]]))
         const local = attributes.parse(changes.values)
         const choice = compareEdit(approved, local, remote)
@@ -498,7 +510,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         if (saved.version < currentVersion) throw new Error('Outdated record acknowledgement')
         // A successful retry may include another editor's change to a
         // queued field even if no socket event has arrived yet.
-        observe(saved)
+        currentVersion = saved.version
+        live = saved
         return { ...saved, object }
       } catch (error) {
         if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error

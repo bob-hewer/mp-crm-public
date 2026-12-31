@@ -144,7 +144,7 @@ function ListBoards(props: Props) {
       askRemove(undefined)
     },
     onSettled: async () => {
-      await Promise.all(['task-catalog', 'task-list', 'task-workspace', 'taskStages', 'tasks', 'rights', 'trash-overview']
+      await Promise.all(['task-catalog', 'task-list', 'task-workspace', 'taskStages', 'tasks', 'trash-overview']
         .map(name => client.invalidateQueries({ queryKey: ['crm', name] })))
     },
   })
@@ -172,7 +172,6 @@ function ListBoards(props: Props) {
         const [first, ...rest] = current.pages
         return { ...current, pages: [{ ...first, items: [{ ...row, object: 'TaskBoard' }, ...first.items] }, ...rest] }
       })
-      void client.invalidateQueries({ queryKey: ['crm', 'rights', 'TaskBoard'] })
       select(row.id)
       create(undefined)
     },

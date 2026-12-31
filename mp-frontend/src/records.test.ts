@@ -615,3 +615,43 @@ it('compares the next queued edit with the accepted row after a rebase without a
   expect(choose).toHaveBeenCalledWith({ local: { name: 'Local' }, remote: { name: 'Remote' } })
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('sends the next edit after a partial acknowledgement in a version-only editor', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 4, values: { ownerId: null } }))
+    .mockResolvedValueOnce(Response.json({ id: record.id, version: 5, values: { name: 'Local' } }))
+  vi.stubGlobal('fetch', fetch)
+  const choose = vi.fn()
+  const patch = createRecordPatcher(record)
+  const clear = patch({ ownerId: null })
+  const title = patch({ name: 'Local' }, { base: { name: 'Old' }, field: 'name', choose })
+  await clear
+  await expect(title).resolves.toMatchObject({ version: 5, values: { name: 'Local' } })
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ version: 4, values: { name: 'Local' } })
+  expect(choose).not.toHaveBeenCalled()
+})
+
+it('blocks a queued field omitted after an authorized snapshot', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: record.id, version: 4, values: { ownerId: null } }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  patch.observe({ id: record.id, version: 3, values: { ownerId: record.id, name: 'Old' } })
+  const clear = patch({ ownerId: null })
+  const title = patch({ name: 'Local' }, { base: { name: 'Old' }, field: 'name', choose: vi.fn() })
+  await clear
+  await expect(title).rejects.toMatchObject({ status: 403 })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it.each([
+  { values: { ownerId: null }, ruleStates: { price: { editable: false } } },
+  { values: { ownerId: null, priceValue: '10' } },
+])('rejects a denied or incomplete compound field after an acknowledgement', async response => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ id: record.id, version: 4, ...response }))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  await patch({ ownerId: null })
+  const base = { priceValue: '10', priceCurrency: 'EUR' }
+  await expect(patch({ ...base, priceValue: '20' }, { base, field: 'price', choose: vi.fn() })).rejects.toMatchObject({ status: 403 })
+  expect(fetch).toHaveBeenCalledOnce()
+})

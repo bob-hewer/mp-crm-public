@@ -168,7 +168,7 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 		for _, action := range rowOperations {
 			needed |= d.RequiredScopes(action)
 		}
-		mask := t.scopeExpr(object, d, needed, &plan.args)
+		mask := t.scopeMask(object, d, needed, &plan.args, &plan)
 		owned := "FALSE"
 		if object == "Task" && !trash {
 			// A stale root flag is not an owner. Check the same live peer

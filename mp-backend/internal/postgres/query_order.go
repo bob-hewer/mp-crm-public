@@ -147,7 +147,7 @@ func (t *recordTx) sortTerm(object string, sort records.QuerySort, plan *selecti
 		if cast == "" {
 			break
 		}
-		guard, err := t.queryVisibility(object, a, &plan.args)
+		guard, err := t.visibleAt(object, a, plan.mask, &plan.args)
 		if err != nil {
 			return queryTerm{}, err
 		}

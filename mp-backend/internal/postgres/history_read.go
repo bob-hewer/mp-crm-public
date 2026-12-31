@@ -45,7 +45,7 @@ func (t *recordTx) historyView(ref records.Ref) (*historyView, error) {
 	}
 	d := t.decisions[ref.Object]
 	var scopes metadata.RowScopes
-	mask := t.scopeExpr(ref.Object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args)
+	mask := t.scopeMask(ref.Object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args, &plan)
 	if err := t.QueryRow(t.ctx, "SELECT "+mask+plan.tables+plan.from, plan.args...).Scan(&scopes); err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (v *historyView) visibleTargets(rows []historyRow) (historyTargets, error) 
 		if title != "" {
 			column = "o." + attr(title)
 		}
-		mask := t.scopeExpr(object, decision, decision.RequiredScopes("read"), &plan.args)
+		mask := plan.mask
 		cursor, err := t.Query(t.ctx, `SELECT o.id::text,`+column+","+mask+`, coalesce((SELECT max(event_id) FROM `+recordChanges+`
  WHERE record_id=o.id AND action='purge'),0)`+plan.tables+plan.from, plan.args...)
 		if err != nil {
