@@ -255,7 +255,13 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 				}
 			}
 			if section == "definition/objects" {
-				for i, ref := range r.inputs[key+metadata.SourcePointer(parts...)] {
+				refs := r.inputs[key+metadata.SourcePointer(parts...)]
+				if len(parts) == 2 && parts[0] == "settings" {
+					for _, name := range metadata.ObjectSettingFields(parts[1], value) {
+						refs = append(refs, boundInput{field: fieldID(key, name)})
+					}
+				}
+				for i, ref := range refs {
 					r.references = append(r.references, []any{factory, section, entity, slices.Clone(parts), i, ref.field, ref.attribute})
 				}
 			}
