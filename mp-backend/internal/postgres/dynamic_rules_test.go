@@ -443,6 +443,7 @@ func TestDynamicEditabilityInvertsBaseWithinChannel(t *testing.T) {
 func TestDynamicEditabilityWriteChannels(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "initial":{"type":"short_text","settings":{"editability":"read_only_after_create"}},
  "manual":{"type":"short_text","settings":{"rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
  "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
  "external":{"type":"short_text","settings":{"editability":"api_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}}
@@ -465,6 +466,15 @@ func TestDynamicEditabilityWriteChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, actor := range []iam.Principal{admin, api} {
+		created := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Empty"})
+		if _, err := repo.Update(ctx, actor, "Proposal", created.ID, records.Change{Version: created.Version, Values: map[string]any{"initial": "forbidden"}}); err == nil {
+			t.Fatal("modified a creation-only value after saving an empty field")
+		}
+		filled := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Filled", "initial": "allowed"})
+		if filled.Values["initial"] != "allowed" {
+			t.Fatal("create rejected initial field")
+		}
+
 		for _, name := range []string{"Normal", "QA"} {
 			for field, editable := range map[string]bool{"manual": name != "QA", "locked": name == "QA", "external": actor.KeyID != "" && name != "QA"} {
 				row, err := repo.Create(ctx, actor, "Proposal", records.Change{Values: map[string]any{"name": name, field: "value"}})

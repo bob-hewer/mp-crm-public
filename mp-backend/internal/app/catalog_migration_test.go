@@ -104,7 +104,7 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 	if b, err := os.ReadFile(source); err != nil || string(b) != "{broken" {
 		t.Fatal("failed migration changed input", err)
 	}
-	const valid = `{"fields":{"note":{"type":"short_text"}}}`
+	const valid = `{"fields":{"note":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"eq","value":"Lock"}]}}}}}`
 	write(valid)
 	db, err := postgres.Open(ctx, i.cfg.Postgres)
 	if err != nil {
@@ -139,6 +139,12 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 		fresh, err := i.prepare(ctx, db, false)
 		if err != nil || fresh.catalog.Snapshot().Digest() != digest || loaded.identity != fresh.identity || !bytes.Equal(loaded.hookKey, fresh.hookKey) {
 			t.Fatal("changed identity, key or revision on retry", err)
+		}
+		definitions := fresh.catalog.Snapshot().Definitions()
+		note := definitions.Objects["Shipment"].Fields["note"]
+		key := definitions.Objects["Role"].Fields["key"]
+		if !note.ImmutableOnUpdate() || !key.ImmutableOnUpdate() || bytes.Count(note.Settings["rules"], []byte(metadata.PersistedOperand)) != 1 || !bytes.Contains(note.Settings["rules"], []byte("Lock")) {
+			t.Fatalf("creation restriction changed on restart: %+v %+v", note.Settings, key.Settings)
 		}
 		if _, err := os.Stat(source); !os.IsNotExist(err) {
 			t.Fatal("obsolete source retained", err)
