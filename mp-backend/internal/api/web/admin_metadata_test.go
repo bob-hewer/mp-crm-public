@@ -420,15 +420,13 @@ func TestMetadataReportsAllSubmittedSettingsWithOneEvent(t *testing.T) {
 }
 
 func TestAdminMetadataHidesPrivateWorkflowLocation(t *testing.T) {
-	{
-		issue := metadata.InvalidSetting("archive_dependency", map[string]any{"kind": "workflow", "location": "Secret graph · hiddenKey · step"}, metadata.ErrInvalidChange)
-		service := &metadataSpy{err: metadata.AtObjectSource("Foo", metadata.AtSourcePath("/fields/price", issue))}
-		h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, _ iam.Principal, _ string, section, _ string) (bool, error) {
-			return section != "automations", nil
-		}})
-		w := call(h, "POST", adminPath, `{"revision":"`+previousRevision+`","objects":{"Foo":{}}}`, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "Origin", origin, "Content-Type", "application/json", "X-CSRF-Token", "session-csrf")
-		if w.Code != 400 || !strings.Contains(w.Body.String(), "archive_dependency") || !strings.Contains(w.Body.String(), "price") || strings.Contains(w.Body.String(), "hiddenKey") {
-			t.Fatal(w.Code, w.Body.String())
-		}
+	issue := metadata.InvalidSetting("archive_dependency", map[string]any{"kind": "workflow", "location": "Secret graph · hiddenKey · step"}, metadata.ErrInvalidChange)
+	service := &metadataSpy{err: metadata.AtObjectSource("Foo", metadata.AtSourcePath("/fields/price", issue))}
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, _ iam.Principal, _ string, section, _ string) (bool, error) {
+		return section != "automations", nil
+	}})
+	w := call(h, "POST", adminPath, `{"revision":"`+previousRevision+`","objects":{"Foo":{}}}`, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "Origin", origin, "Content-Type", "application/json", "X-CSRF-Token", "session-csrf")
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "archive_dependency") || !strings.Contains(w.Body.String(), "price") || strings.Contains(w.Body.String(), "hiddenKey") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

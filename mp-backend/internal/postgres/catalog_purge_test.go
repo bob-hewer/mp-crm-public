@@ -373,3 +373,25 @@ func TestArchiveReportsWorkflowStep(t *testing.T) {
 	}
 	f.saveArchive(t, after)
 }
+
+func TestArchiveReportsWorkflowFilterAsAutomation(t *testing.T) {
+	ctx := t.Context()
+	f := schemaPlanFixture(t)
+	before := `{"fields":{"detail":{"type":"short_text"}}}`
+	f.saveArchive(t, before)
+	var definition workflows.Definition
+	if err := json.Unmarshal([]byte(`{"label":"Match","object":"Memo","scope":"record",
+	 "trigger":{"events":["update"],"filter":{"field":"detail","op":"isNull"}},
+	 "start":"done","nodes":{"done":{"kind":"end"}}}`), &definition); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.repo.SaveWorkflow(ctx, f.actor, "match", workflows.Draft{Definition: definition}); err != nil {
+		t.Fatal(err)
+	}
+	after := strings.Replace(before, `"type":"short_text"`, `"type":"short_text","settings":{"deleted":true}`, 1)
+	_, err := f.catalog.Submit(ctx, f.catalog.Snapshot().Digest(), map[string]json.RawMessage{"Memo": json.RawMessage(after)})
+	issue, ok := metadata.ObjectChangeIssue(err)
+	if !ok || issue.Code != "archive_dependency" || issue.Field != "detail" || issue.Params["kind"] != "workflow" || issue.Params["location"] != "Match · match" {
+		t.Fatalf("workflow filter dependency: %+v %v", issue, err)
+	}
+}

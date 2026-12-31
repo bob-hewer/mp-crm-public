@@ -518,6 +518,8 @@ Applying the dialog stages both sides in the object editor. Cancel discards the 
 
 #### Archiving and restoring definitions
 
+An archive conflict caused by a workflow (including its filters) exposes the workflow label, key and node only with automation read permission. The field and the dependency kind remain available to the editor.
+
 The [object directory](../../mp-frontend/src/workspace/BuilderCatalog.tsx) offers Archive and Restore as row actions for eligible installation objects. Confirming the action submits the complete current source with the changed archive flag.
 
 Save the complete installation document through the manager or `mpcrm metadata save` with `settings.archived` set to `true` on the object or field. For example, an installation object with one archived field can have the document `{"fields":{"detail":{"type":"short_text","settings":{"archived":true}}}}`. To restore it, submit the same document with that flag cleared at the current publication revision. The usual authorization, factory protection, validation and concurrency checks apply. Use synchronous publication for these operations.
@@ -592,5 +594,3 @@ A shared layout whose declared fields cannot all be described for the caller is 
 The standalone schema GET also accepts [related display paths](QUERY_API_GO.md#related-display-fields). The ETag includes the requested local fields and paths. Shared layout declarations remain local.
 
 Keep the exact `ETag` from either GET and send it as `If-None-Match` for that same request. The [repository](../../mp-backend/internal/postgres/layout.go) rechecks live membership, publication and layout version on every read. A match returns 304 with no body and skips fetching the content. The ETag also accounts for the version of the tag catalog when the schema or layout can include tag choices. Read actual row values under their own current permissions. Cached responses are private and require revalidation.
-
-An archive conflict caused by a workflow (including its filters) exposes the workflow label, key and node only with automation read permission. The field and the dependency kind remain available to the editor.
