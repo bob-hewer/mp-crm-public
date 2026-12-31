@@ -1,4 +1,4 @@
-import type { setupI18n } from '@lingui/core'
+import type { I18n } from '@lingui/core'
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { useMemo } from 'react'
 import { ButtonControl } from '../ActionControls'
@@ -56,7 +56,7 @@ function pageNumbers(current: number, last: number) {
 }
 
 export function TablePagination({ labels, dark, page, count, size, compact, onSizeChange, busy }: Pagination & {
-  labels: ReturnType<typeof setupI18n>; page: Page; count: number; busy?: boolean
+  labels: I18n; page: Page; count: number; busy?: boolean
 }) {
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
   const action = { ...appearance, variant: 'ghost', tone: 'content' } as const

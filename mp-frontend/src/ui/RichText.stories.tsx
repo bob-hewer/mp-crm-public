@@ -1,12 +1,10 @@
-import { setupI18n } from '@lingui/core'
+import { useComponentLabels } from './component-labels'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconFileText } from '@tabler/icons-react'
 import type { JSONContent } from '@tiptap/react'
 import { useMemo, useRef, useState } from 'react'
-import fieldsEn from '../../resources/i18n/en/fields.json'
-import fieldsRu from '../../resources/i18n/ru/fields.json'
-import en from '../../resources/i18n/en/rich-text.json'
-import ru from '../../resources/i18n/ru/rich-text.json'
+import type fieldsEn from '../../resources/i18n/en/fields.json'
+import type en from '../../resources/i18n/en/rich-text.json'
 import { InterfaceSettings, type InterfaceLocale } from './InterfaceSettings'
 import { RichTextControl, type RichTextValue } from './RichTextControl'
 import { defaultAppearance } from './control-appearance'
@@ -16,11 +14,7 @@ import { FieldSet } from './field-presentation'
 import { usePreviewTheme } from './preview-theme'
 import { textClasses } from './typography'
 
-const messages = {
-  en: { ...fieldsEn, ...en },
-  ru: { ...fieldsRu, ...ru satisfies typeof en },
-}
-type Translate = (key: keyof typeof messages.en) => string
+type Translate = (key: keyof typeof fieldsEn | keyof typeof en) => string
 
 function sample(t: Translate): RichTextValue {
   const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
@@ -69,8 +63,7 @@ function RichText() {
   const [dark, setDark] = useState(false)
   const { style } = usePreviewTheme(dark)
   const portal = useRef<HTMLDivElement>(null)
-  const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const t: Translate = key => i18n._(key)
+  const t: Translate = useComponentLabels(locale, 'fields', 'rich-text')
   const [value, setValue] = useState(() => sample(t))
   const counts = useMemo(() => statistics(value.doc, locale), [value, locale])
   return (
