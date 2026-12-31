@@ -1,14 +1,37 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { ChooseEdit, EditChoice, EditConflict } from '../compare-edit'
+import { interfaceMessages } from '../i18n'
 import { ButtonControl, dialogSecondary } from './ActionControls'
 import { useComponentLabels } from './component-labels'
 import { Modal } from './Modal'
 import type fields from '../../resources/i18n/en/fields.json'
 
-function format(value: unknown): string {
+type Translate = (key: string) => string
+
+function property(path: string[], t: Translate) {
+  const key = path.at(-1)!
+  const option = ['options', 'items', 'catalogOptions'].some(name => path.includes(name))
+  const name = key === 'label' ? option ? 'valueName' : path.includes('fields') ? 'fieldName' : 'name' :
+    key === 'key' && option ? 'valueKey' : key
+  for (const id of ['builder.' + name, 'tasks.field.' + key]) {
+    const messages: Record<string, string> = interfaceMessages.en
+    if (Object.hasOwn(messages, id) && !messages[id].includes('{')) return t(id) + ' (' + key + ')'
+  }
+  return key
+}
+
+function format(value: unknown, path: string[], t: Translate, indent = ''): string {
   if (value == null || value === '') return '—'
+  if (typeof value === 'boolean') return t(value ? 'crm.yes' : 'crm.no')
   if (typeof value !== 'object') return String(value)
-  return JSON.stringify(value, null, 2)
+  if (Array.isArray(value)) {
+    return value.map((item, i) => indent + (i + 1) + '. ' + format(item, path, t, indent + '  ')).join('\n') || '—'
+  }
+  return Object.entries(value).map(([key, item]) => {
+    const child = [...path, key]
+    const separator = item && typeof item === 'object' ? '\n' : ' · '
+    return indent + property(child, t) + separator + format(item, child, t, indent + '  ')
+  }).join('\n') || '—'
 }
 
 // The writer owns the original values and rechecks them after each decision.
@@ -29,13 +52,15 @@ export function useEditConflict(dark: boolean, locale: string) {
     resolve.current = undefined
   }
   const appearance = dialogSecondary(dark)
-  const title = conflict?.label || t('editConflict')
+  const labels = useComponentLabels<string>(locale, 'builder', 'tasks', 'workspace')
+  const path = conflict?.path ?? []
+  const title = conflict?.label || (path.length ? [...path.slice(0, -1), property(path, labels)].join(' · ') : t('editConflict'))
   const dialog = conflict && <Modal open title={title} initialFocus="dialog" onClose={() => answer('cancel')}>
     <div className="grid w-96 max-w-full gap-3 p-3">
       <h2 className="font-semibold wrap-anywhere">{title}</h2>
       {(['remote', 'local'] as const).map(side => <div key={side} className="grid min-w-0 justify-items-start gap-1">
         <span className="text-sm text-muted">{t(side === 'remote' ? 'currentValue' : 'enteredValue')}</span>
-        <p className="max-w-full whitespace-pre-wrap wrap-anywhere">{format(conflict[side])}</p>
+        <p className="max-w-full whitespace-pre-wrap wrap-anywhere">{format(conflict[side], path, labels)}</p>
         <ButtonControl appearance={appearance} label={t(side === 'remote' ? 'keepCurrent' : 'replaceWithMine')}
           onClick={() => answer(side)} />
       </div>)}

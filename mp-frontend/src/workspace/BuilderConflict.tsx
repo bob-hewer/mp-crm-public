@@ -94,7 +94,7 @@ export function BuilderReview({ dark, conflicts, value, reload, retry }: {
     // values and all unrelated remote edits, including ordered collections.
     try {
       const next = await resolveSettings(value, conflicts, ({ path, local, remote }) =>
-        choose({ label: path.slice(1).join(' · '), local, remote }))
+        choose({ path: path.slice(1), local, remote }))
       if (active()) retry(next)
     } catch (error) {
       if (!(error instanceof EditCancelled)) throw error

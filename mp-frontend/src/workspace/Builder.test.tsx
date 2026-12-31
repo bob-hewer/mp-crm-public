@@ -8,6 +8,7 @@ import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Builder } from './Builder'
+import { BuilderReview } from './BuilderConflict'
 import { canCascade, kindFor, relationDocuments, suggestedKey } from './builder-relations'
 import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
@@ -3143,7 +3144,7 @@ it.each(['auto_number', 'uuid'])('edits inventoried generated values through the
   const expected: Record<string, number | string> = type === 'uuid' ? { version: 7 } :
     { prefix: 'SO-', suffix: '-X', start: 101, digits: 5 }
   const editable = keys.filter(key => Object.hasOwn(definition.settings, key))
-  expect(editable.toSorted()).toEqual(Object.keys(expected).sort())
+  expect([...editable].sort()).toEqual(Object.keys(expected).sort())
   const field = { key: 'code', open: true, properties: [
     { path: '/type', editable: false, value: type },
     { path: '/settings/label', editable: false, value: 'Code' },
@@ -3204,6 +3205,25 @@ it('renders the inventoried field switches and writes explicit values through on
   expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')).toHaveLength(1)
 })
 
+it('labels structured catalog conflicts in the active language while keeping option keys visible', async () => {
+  const local = [{ key: 'local', label: 'Лето', active: false }]
+  const remote = [{ key: 'remote', label: 'Весна', active: true }]
+  const retry = vi.fn()
+  const i18n = createI18n(['ru'])
+  render(<I18nProvider i18n={i18n}>
+    <BuilderReview dark={false} value={{ revision, objects: {} }} retry={retry} reload={vi.fn()}
+      conflicts={[{ path: ['objects', 'Order', 'fields', 'season', 'settings', 'options'], local, remote }]} />
+  </I18nProvider>)
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveAccessibleName(new RegExp(i18n._('builder.options') + '.*options'))
+  expect(dialog).toHaveTextContent(i18n._('builder.valueName'))
+  expect(dialog).toHaveTextContent(i18n._('crm.yes'))
+  expect(dialog).toHaveTextContent(i18n._('crm.no'))
+  expect(dialog).toHaveTextContent(/remote.*Весна/)
+  expect(dialog).toHaveTextContent(/local.*Лето/)
+  expect(dialog).not.toHaveTextContent('"active"')
+})
+
 it('resolves translation collisions without overwriting a new translation in another language', async () => {
   let writes = 0
   const { calls, published } = mount((_, init) => {
@@ -3216,6 +3236,7 @@ it('resolves translation collisions without overwriting a new translation in ano
   }, 'localization', { admin: false, canManage: true })
   await input('label', 'Purchase')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('dialog')).toHaveAccessibleName(/Object name.*label/)
   fireEvent.click(await screen.findByRole('button', { name: 'Replace with mine' }))
   await waitFor(() => expect(published).toHaveBeenCalled(), { timeout: 2500 })
   expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({
