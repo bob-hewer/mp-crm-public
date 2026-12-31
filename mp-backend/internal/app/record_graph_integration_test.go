@@ -1510,3 +1510,49 @@ func checkRelatedDisplay(t *testing.T, client recordHTTPFixture, tag records.Row
 	}
 	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draft, edited.Revision), nil, 204, nil)
 }
+
+// Two independent cookies exercise the browser's optimistic protocol without
+// relying on a WebSocket notification or holding a transaction during review.
+func TestRecordConflictAcrossSessions(t *testing.T) {
+	server := newRecordTestServer(t)
+	first, second := server.web, server.login(t)
+	type body = map[string]any
+	const manager = "/api/web/admin/metadata"
+	var catalog struct{ Revision string }
+	first.call("GET", manager, nil, 200, &catalog)
+	first.call("POST", manager, body{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+		"Sale":    json.RawMessage(`{"fields":{"price":{"type":"currency"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Company"]}}}`),
+		"Company": json.RawMessage(`{}`),
+	}}, 200, nil)
+	var company, sale records.Row
+	first.call("POST", first.recordsPath("Company"), body{"values": body{"name": "Agency"}}, 201, &company)
+	first.call("POST", first.recordsPath("Sale"), body{"values": body{"name": "Order", "priceValue": "10.00", "priceCurrency": "EUR"}}, 201, &sale)
+	path := first.recordsPath("Sale") + "/" + sale.ID
+	base := second.get("Sale", sale.ID)
+	var changed records.Row
+	first.call("PATCH", path, body{"version": sale.Version, "values": body{"priceValue": "15.00", "priceCurrency": "USD"}}, 200, &changed)
+	local := body{"name": "Revised", "ownerId": company.ID, "priceValue": "18.00", "priceCurrency": "EUR"}
+	var conflict struct {
+		Error   string
+		Current records.Row
+	}
+	second.call("PATCH", path, body{"version": base.Version, "values": local}, 409, &conflict)
+	if conflict.Error != "record_version_conflict" || conflict.Current.Version != changed.Version ||
+		conflict.Current.Values["priceCurrency"] != "USD" || conflict.Current.Values["name"] != "Order" || conflict.Current.Values["ownerId"] != nil {
+		t.Fatal("missing comparison or partial write", conflict)
+	}
+	first.call("PATCH", path, body{"version": changed.Version, "values": body{"priceValue": "21.00", "priceCurrency": "RUB"}}, 200, &changed)
+	second.call("PATCH", path, body{"version": conflict.Current.Version, "values": local}, 409, &conflict)
+	if conflict.Current.Values["priceCurrency"] != "RUB" || conflict.Current.Version != changed.Version {
+		t.Fatal("stale decision overwrote a later edit", conflict)
+	}
+	// Keep the latest compound price and apply the independent name and link.
+	second.idempotencyKey = "accept-revised"
+	for range 2 {
+		second.call("PATCH", path, body{"version": changed.Version, "values": body{"name": "Revised", "ownerId": company.ID}}, 200, nil)
+	}
+	got := first.get("Sale", sale.ID)
+	if got.Version != changed.Version+1 || got.Values["name"] != "Revised" || got.Values["ownerId"] != company.ID || got.Values["priceCurrency"] != "RUB" {
+		t.Fatal("unexpected reconciled sale", got)
+	}
+}

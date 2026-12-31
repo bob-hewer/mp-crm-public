@@ -1,3 +1,4 @@
+import { compareEdit, EditCancelled, type ChooseEdit } from './compare-edit'
 import { diagnosticEvent, reportDiagnostic, type DiagnosticEvent } from './diagnostics'
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
@@ -325,6 +326,16 @@ export type Rebooking = { booking: VersionedID; performer: VersionedID }
 export type ResolveRebooking = (error: RecordRequestError, task: Pick<RecordRow, 'id' | 'version' | 'values'>) => Promise<Rebooking | undefined>
 export class RecordEditCancelled extends Error {}
 
+type FieldEdit = {
+  base: RecordValues
+  read?: (row: RecordProjection) => RecordValues
+  display?: (values: RecordValues, row?: RecordProjection) => string | undefined
+  choose: ChooseEdit
+  field?: string
+  label?: string
+}
+type Baseline = ((row: RecordProjection) => boolean) | FieldEdit
+
 // Share one patcher across all fields of the loaded record. Each field supplies
 // only its writable attributes, including explicit nulls for a cleared value.
 export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal, resolveRebooking?: ResolveRebooking,
@@ -367,14 +378,31 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   }
 
   function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, fields: string[],
-    unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
+    baseline?: Baseline, expectedVersion?: number) {
+    const unchanged = typeof baseline === 'function' ? baseline : undefined
+    const edit = typeof baseline === 'object' ? baseline : undefined
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
     const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
     const alreadyQueued = pendingKey !== undefined
     pendingKey = key
 
+    let approved: unknown = edit?.base
+    let submittedVersion = currentVersion
     async function send() {
+      for (;;) {
+        try {
+          return await attempt()
+        } catch (reason) {
+          if (!edit || !(reason instanceof RecordRequestError) || reason.status !== 409 ||
+              reason.code !== 'record_version_conflict' || reason.current?.id !== id ||
+              reason.current.version <= submittedVersion) throw reason
+          observe(reason.current)
+        }
+      }
+    }
+
+    async function attempt(): Promise<(RecordRow & { object: string }) | undefined> {
       // An earlier write may finish during reconnect. Recheck the field on
       // the replacement snapshot before dispatching any queued edits.
       while (paused && !signal?.aborted) await paused
@@ -382,21 +410,52 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
       if (expectedVersion !== undefined && currentVersion !== expectedVersion) throw new RecordRequestError(409)
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
+      if (live && edit && 'values' in changes) {
+        const row = live
+        const rule = edit.field && row.ruleStates?.[edit.field]
+        if (rule && (rule.visible === false || rule.editable === false) ||
+          fields.some(key => !Object.hasOwn(row.values, key))) throw new RecordRequestError(403)
+        const remote = edit.read?.({ ...row, object }) ?? Object.fromEntries(fields.map(key => [key, row.values[key]]))
+        const local = attributes.parse(changes.values)
+        const choice = compareEdit(approved, local, remote)
+        if (choice === 'remote') return { ...row, object }
+        if (choice === 'conflict') {
+          const mine = edit.display?.(local)
+          const current = edit.display?.(remote, { ...row, object })
+          // Fall back to explicit attributes when two different values have
+          // the same display label, such as links to namesakes.
+          const answer = await edit.choose({
+            label: edit.label,
+            local: mine !== current && mine !== undefined ? mine : local,
+            remote: mine !== current && current !== undefined ? current : remote,
+          })
+          if (answer === 'cancel') throw new EditCancelled()
+          // A socket update can arrive during review. Replace only the exact
+          // tuple the user saw. Keeping current follows the latest value.
+          approved = answer === 'local' ? remote : local
+          return attempt()
+        }
+      }
       // Capture values at submission but use the version at the head of the queue.
+      submittedVersion = currentVersion
       const body = { version: currentVersion, ...changes }
-      const idempotencyKey = crypto.randomUUID()
       const finish = beginWrite(object, id, body.version, fields)
       let confirmed: RecordRow | undefined
       try {
         const receipt = Symbol()
-        const submit = () => request(url, { method, body, csrfToken, idempotencyKey }, signal)
-        const response = await submit().catch(async error => {
-          // A lost response can follow a committed graph. Replay once with the
-          // exact command before treating the acknowledgement as uncertain.
-          if (error instanceof TypeError && !signal?.aborted) {
+        async function submit(body: object) {
+          const idempotencyKey = crypto.randomUUID()
+          const command = { method, body, csrfToken, idempotencyKey }
+          try {
+            return await request(url, command, signal)
+          } catch (error) {
+            // Replay only the exact command whose response was lost.
+            if (!(error instanceof TypeError) || signal?.aborted) throw error
             try {
-              if (method !== 'PATCH') return await submit()
-              const replay = await requestRaw(url, { method, body, csrfToken, idempotencyKey, minimalReceipt: true }, signal)
+              if (method !== 'PATCH') return await request(url, command, signal)
+              // A revocation can close the editor before the receipt arrives.
+              // Finish this replay, but never apply a projection to a retired session.
+              const replay = await requestRaw(url, { ...command, minimalReceipt: true }, onReceipt ? undefined : signal)
               if (replay.status !== 204) return await replay.json()
               if (replay.headers.get('Preference-Applied') === 'return=minimal') return receipt
               throw new Error('Missing receipt marker')
@@ -405,6 +464,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
               throw new UnconfirmedWrite('Unable to confirm the original write', { cause })
             }
           }
+        }
+        const response = await submit(body).catch(async error => {
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
@@ -414,9 +475,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           signal?.throwIfAborted()
           if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
           if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
-          return request(url, { method, body: { ...body, rebook }, csrfToken, idempotencyKey: crypto.randomUUID() }, signal)
+          return submit({ ...body, rebook })
         })
-        signal?.throwIfAborted()
         if (response === receipt) {
           // The submitted version is obsolete. Only an authorized live row
           // can supply a new version for subsequent edits.
@@ -424,6 +484,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           onReceipt?.()
           return
         }
+        signal?.throwIfAborted()
         const saved = acknowledgement.parse(response)
         confirmed = saved
         // Related names, visibility and thumbnails may change without bumping the
@@ -435,8 +496,9 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           return { ...live, object }
         }
         if (saved.version < currentVersion) throw new Error('Outdated record acknowledgement')
-        currentVersion = saved.version
-        live = undefined
+        // A successful retry may include another editor's change to a
+        // queued field even if no socket event has arrived yet.
+        observe(saved)
         return { ...saved, object }
       } catch (error) {
         if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error
@@ -457,7 +519,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     return queued
   }
 
-  async function patch(changes: RecordValues, unchanged?: (row: RecordProjection) => boolean) {
+  async function patch(changes: RecordValues, unchanged?: Baseline) {
     const values = attributes.parse(changes)
     if (!Object.keys(values).length) return
     return enqueue('PATCH', path, { values }, Object.keys(values), unchanged)

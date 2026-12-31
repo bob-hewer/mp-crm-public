@@ -21,7 +21,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		Label: "Review ticket", Object: "Ticket", Scope: "object",
 		Placements: []string{"button", "api"},
 		Trigger:    workflows.Trigger{WebhookKey: keyID},
-		Parameters: workflows.Parameters{"amount": {Kind: "integer", Required: true}},
+		Parameters: workflows.Parameters{"amount": {Kind: "integer", Label: "Internal caption", Required: true}},
 		Start:      "done", Nodes: map[string]workflows.Node{"done": {Kind: "end"}},
 	}
 	save := object{"revision": 0, "definition": definition}
@@ -146,16 +146,28 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		}
 		path := prefix + "/actions/" + key
 		if client.key == "" {
-			var problem struct{ Issue workflows.Issue }
+			var problem struct {
+				Issue      workflows.Issue
+				Diagnostic json.RawMessage
+			}
 			client.call("POST", path+"/preview", object{}, 400, &problem)
+			if !bytes.Contains(problem.Diagnostic, []byte("Internal caption")) {
+				t.Fatal("browser lost input caption", string(problem.Diagnostic))
+			}
 			if problem.Issue.Input != "amount" {
 				t.Fatal(prefix, problem)
 			}
 		} else {
 			var problem struct {
-				Error struct{ Issue workflows.Issue }
+				Error struct {
+					Issue      workflows.Issue
+					Diagnostic json.RawMessage
+				}
 			}
 			client.call("POST", path+"/preview", object{}, 400, &problem)
+			if bytes.Contains(problem.Error.Diagnostic, []byte("Internal caption")) {
+				t.Fatal("integration received internal caption")
+			}
 			if problem.Error.Issue.Input != "amount" {
 				t.Fatal(prefix, problem)
 			}
@@ -308,6 +320,33 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	web.call("DELETE", graph, object{"revision": nested.Revision, "published": nested.Published}, 204, nil)
 	web.call("GET", graph, nil, 404, nil)
 	checkNamedActions(t, web, public)
+
+	// Discovery can be stale. The browser must follow the accepted publication
+	// for both a new run and a lost-response replay.
+	const prompt = "/api/web/admin/workflows/inlineTicket"
+	const launch = "/api/web/actions/inlineTicket/run"
+	question := json.RawMessage(`{"revision":0,"definition":{"label":"Confirm","object":"Ticket","scope":"object",
+	"placements":["button","api"],"start":"ask","nodes":{
+	"ask":{"kind":"form","delivery":"inline","form":{"reply":{"kind":"text"}},"next":"end"},
+	"end":{"kind":"end"}}}}`)
+	web.call("PUT", prompt, question, 200, nil)
+	web.call("POST", prompt+"/publish", object{"revision": 1, "active": true}, 200, nil)
+	start.idempotencyKey = "prompt-ticket"
+	var first, again struct {
+		ID     string
+		Inline bool
+	}
+	start.call("POST", launch, object{}, 202, &first)
+	start.call("POST", launch, object{}, 202, &again)
+	if !first.Inline || first.ID == "" || first != again {
+		t.Fatal("missing inline question or duplicated launch", first, again)
+	}
+	public.idempotencyKey = "prompt-public-ticket"
+	var api object
+	public.call("POST", "/api/v1/actions/inlineTicket/run", object{}, 202, &api)
+	if _, ok := api["inline"]; ok {
+		t.Fatal("unexpected browser delivery flag", api)
+	}
 }
 
 func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberID string) {

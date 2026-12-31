@@ -71,8 +71,8 @@ export function readContact(field: FieldInfo, values: RecordValues) {
   return contact.safeParse({ ...roles, label: roles.label ?? '' }).data
 }
 
-export function useFieldDisplay(): typeof display {
-  const { t, locale } = useInputLabels()
+export function useFieldDisplay(language?: 'ru' | 'en'): typeof display {
+  const { t, locale } = useInputLabels(language)
   const preferences = useContext(PreferencesContext)
   return (field, values, name) => {
     if (field.schedule) return scheduleText(field.schedule, values, locale, preferences.timeZone)

@@ -244,6 +244,12 @@ function PendingSteps({ dark, navigation }: Pick<Props, 'dark' | 'navigation'>) 
   </WorkflowTabs>
 }
 
+function withdrawWorkflow(base: Pick<Draft, 'revision' | 'published' | 'workingVersion'>, path: string, write: () => Promise<Draft>) {
+  return withdrawPublication(base, write,
+    async () => draftSchema.parse(await request(path, { method: 'GET' })),
+    next => !next.published && (!next.previousVersion || next.previousVersion === base.published))
+}
+
 type Activity = 'publish' | 'resume' | 'deactivate'
 type Publication = Pick<Draft, 'revision' | 'published' | 'previousVersion'>
 const publicationColors = {
@@ -285,9 +291,12 @@ function List(props: Props & { tab: string }) {
         })
         return
       }
-      draftSchema.parse(await request(endpoint + '/' + row.key + '/publish', {
+      const path = endpoint + '/' + row.key
+      const write = async () => draftSchema.parse(await request(path + '/publish', {
         method: 'POST', csrfToken, body: publicationRequest(row, operation),
       }))
+      if (operation === 'deactivate') await withdrawWorkflow(row, path, write)
+      else await write()
     },
     onSuccess: async (_, { row }) => {
       void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
@@ -475,9 +484,7 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
   const withdrawing = useRef(false)
   const withdraw = useMutation({
     ...quiet,
-    mutationFn: () => withdrawPublication(base, () => publishRevision(base, 'deactivate'),
-      async () => draftSchema.parse(await request(path, { method: 'GET' })),
-      next => !next.published && (!next.previousVersion || next.previousVersion === base.published)),
+    mutationFn: () => withdrawWorkflow(base, path, () => publishRevision(base, 'deactivate')),
     onSuccess: next => remember(next, true),
     onSettled: () => { withdrawing.current = false },
   })
@@ -485,7 +492,7 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     ...quiet,
     mutationFn: async (operation: 'save' | 'publish' | 'deactivate' | 'reload') => {
       if (operation === 'reload') return draftSchema.parse(await request(path, { method: 'GET' }))
-      if (operation === 'deactivate') return publishRevision(base, operation)
+      if (operation === 'deactivate') return withdrawWorkflow(base, path, () => publishRevision(base, operation))
       let revision = base
       if (dirty && !props.version) {
         revision = draftSchema.parse(await request(path, {

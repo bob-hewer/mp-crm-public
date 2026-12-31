@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -674,4 +674,42 @@ it('restores only the recipient’s explanations without a schema or a record re
   expect(await screen.findByText('Amount · Enter a value of at least 2.00.')).toBeVisible()
   expect(screen.getByText(/Quantity · Invalid field value/)).toBeVisible()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('keeps a failed worksheet row once across history refresh, reload and language change', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  const diagnostic = { eventId: job.id, code: 'permanent_failure', reasons: [
+    { code: 'max_length', row: 7, label: 'Album', target: { scope: 'record', path: ['title'] }, message: { key: 'max_length', params: { maxLength: 16 } } },
+  ] }
+  const fetch = vi.fn(async () => Response.json([{ ...job, kind: 'record_import', state: 'failed', diagnostic, rowFailure: { row: 6 } }]))
+  vi.stubGlobal('fetch', fetch)
+  function History() {
+    useDiagnosticHistory('csrf')
+    return <DiagnosticHistory dark={false} />
+  }
+  function mountHistory(locale: 'ru' | 'en') {
+    const client = new QueryClient()
+    client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'worksheet-owner' })
+    return render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={client}>
+      <History />
+      {locale === 'en' && <Jobs dark={false} csrfToken="csrf" canRead={false} canManage={false} />}
+    </QueryClientProvider></I18nProvider>)
+  }
+  const original = mountHistory('en')
+  expect(await screen.findByText(/Source row 7 · Album/)).toBeVisible()
+  await click('Refresh')
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  await click('Details')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText('7')).toBeVisible()
+  expect(dialog.queryByText('6')).toBeNull()
+  original.unmount()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  mountHistory('ru')
+  expect(await screen.findByText(/Строка источника 7 · Album/)).toBeVisible()
+  await click('Скопировать безопасные подробности')
+  const copy = JSON.parse(writeText.mock.calls[0][0])
+  expect(copy.reasons).toEqual([expect.objectContaining({ row: 7, message: expect.stringContaining('Строка источника 7') })])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  writeText.mockRestore()
 })

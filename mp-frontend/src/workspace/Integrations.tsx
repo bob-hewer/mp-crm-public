@@ -245,8 +245,8 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
       }
     },
   })
-  const valid = choices.some(entry => entry.object === object) && events.length > 0 &&
-    endpoint.trim().length <= 2048 && /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(endpoint.trim())
+  const validEndpoint = endpoint.trim().length <= 2048 && /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(endpoint.trim())
+  const valid = choices.some(entry => entry.object === object) && events.length > 0 && validEndpoint
   const actionName = (key: string) => text(key + 'Record')
   const error = result.error ?? save.error ?? catalog.error
   const submit = () => save.mutate()
@@ -268,6 +268,7 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
           <Choice dark={dark} label={text('object')} value={object} change={choose} disabled={save.isPending}
             items={choices.map(entry => entry.object)} display={key => choices.find(entry => entry.object === key)?.label || key} />
           <TextEntry dark={dark} label={text('endpoint')} description={text('urlHint')} value={endpoint}
+            issue={endpoint && !validEndpoint ? text('urlHint') : undefined}
             change={setAddress} disabled={save.isPending} />
           <Choices dark={dark} title={text('actions')} items={actions} labels={actionName}
             values={events} change={change} disabled={save.isPending} />

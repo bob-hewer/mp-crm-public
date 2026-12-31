@@ -1,4 +1,4 @@
-import { replaceEqualDeep } from '@tanstack/react-query'
+import { compareEdit } from '../compare-edit'
 
 export type SettingConflict = { path: string[]; local: unknown; remote: unknown }
 
@@ -12,8 +12,9 @@ function record(value: unknown): value is Record<string, unknown> {
 export function mergeSettings<T extends object>(base: T, local: T, remote: T) {
   const conflicts: SettingConflict[] = []
   function visit(base: unknown, local: unknown, remote: unknown, path: string[]): unknown {
-    if (replaceEqualDeep(base, local) === base) return remote
-    if (replaceEqualDeep(base, remote) === base || replaceEqualDeep(local, remote) === local) return local
+    const choice = compareEdit(base, local, remote)
+    if (choice === 'remote') return remote
+    if (choice === 'local') return local
     if ((base === undefined || record(base)) && record(local) && record(remote)) {
       const keys = new Set([...Object.keys(local), ...Object.keys(remote)])
       return Object.fromEntries([...keys].flatMap(key => {

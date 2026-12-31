@@ -405,7 +405,12 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   const name = dialog.getByRole('textbox', { name: /Webhook name/ })
   await name.fill(label)
   await expect(dialog.getByRole('combobox', { name: 'Trigger type' })).toContainText('Create record')
-  await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/orders')
+  const address = dialog.getByRole('textbox', { name: /Path starting/ })
+  await address.fill('/orders?token=invalid')
+  await expect(address).toHaveAccessibleDescription(/query/)
+  await expect(dialog.getByRole('button', { name: 'Publish' })).toBeDisabled()
+  await address.fill('/orders')
+  await expect(address).not.toHaveAttribute('aria-invalid', 'true')
   const sending = dialog.getByRole('region', { name: 'Sending' })
   const batch = sending.getByRole('switch', { name: 'Batch delivery' })
   const size = sending.getByRole('textbox', { name: 'Batch size' })
@@ -695,7 +700,10 @@ test('webhook recovery in the administrator bell, history and address controls',
     if (request.url().endsWith('/history')) return route.fulfill({ json: { items: [
       { id: item.id, destination: 'primary', state: 'retrying', status: 503, at: item.createdAt,
         nextAt: '2026-03-20T08:30:30Z', attempts: [
-          { at: item.createdAt, retryCount: 0, status: 404 },
+          { at: item.createdAt, retryCount: 0, status: 404, diagnostic: {
+            eventId: item.id, code: 'httpRejected', reasons: [{ code: 'httpRejected',
+              target: { scope: 'delivery', path: [] }, message: { key: 'httpRejected' } }],
+          } },
           { at: '2026-03-20T08:30:10Z', retryCount: 1, status: 503 },
         ] },
       { id: item.userId, destination: 'additional', state: 'waiting', status: 429, at: item.createdAt,
@@ -738,10 +746,22 @@ test('webhook recovery in the administrator bell, history and address controls',
   await dialog.getByText('Attempts · 2').click()
   await expect(dialog).toContainText('Retry 0 · HTTP 404')
   await expect(dialog).toContainText('Retry 1 · HTTP 503')
+  await expect(dialog).toContainText('The recipient returned an unsuccessful HTTP status')
+  await dialog.getByRole('button', { name: 'Refresh' }).click()
   await delegate(page, { outgoing: ['read'] })
   await page.reload()
   await expect(rule.getByRole('button', { name: 'Delivery history' })).toBeVisible()
   await expect(rule.getByRole('button', { name: /Restore/ })).toHaveCount(0)
+  iam.preferences = { locale: 'ru' }
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Уведомления' }).click()
+  const history = page.getByRole('dialog', { name: 'Уведомления', exact: true })
+  await expect(history.getByText(/Получатель вернул код ошибки HTTP/)).toBeVisible()
+  await history.getByRole('button', { name: 'Скопировать безопасные подробности' }).click()
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied).toContain(item.id)
+  expect(copied).toContain('Получатель вернул код ошибки HTTP')
 })
 
 test('a webhook action can send selected fields without watching a change', async ({ page, iam }) => {

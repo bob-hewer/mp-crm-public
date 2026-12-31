@@ -4,6 +4,16 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Changed
+
+- Record cards and table cells merge independent edits and let the later editor choose between two conflicting values.
+
+### Fixed
+
+- A lost response to an automation launch or a booking replacement can be confirmed without repeating the action. The workspace confirms a saved edit even after losing access to the record.
+- Personal error history keeps authorized import and webhook delivery explanations across reloads. Copied worksheet errors use the row number shown on screen.
+- Transitions and approvals explain independent input errors together. Webhook addresses and worksheet headers show validation errors beside the input. API v1 diagnostics omit internal captions.
+
 ## 0.1.0-alpha.7
 
 ### Upgrade requirements

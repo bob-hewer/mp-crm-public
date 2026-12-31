@@ -574,6 +574,12 @@ it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for 
   const next = { ...row, id: outcome === 'switched' ? person : row.id, version: 5,
     values: { ...row.values, amount: outcome === 'changed' ? '13.00' : row.values.amount } }
   rerender(view(outcome === 'denied' ? 'denied' : 'granted', next))
+  if (outcome === 'changed') {
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('13.00')
+    expect(dialog).toHaveTextContent('EUR')
+    await userEvent.click(screen.getByRole('button', { name: 'Оставить текущее' }))
+  }
   await waitFor(() => expect(pending).toHaveBeenLastCalledWith(false))
   if (outcome === 'granted') {
     expect(fetch).toHaveBeenCalledOnce()
@@ -583,7 +589,11 @@ it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for 
     expect(fetch).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid', 'true')
     if (outcome === 'switched') expect(screen.getByRole('textbox')).not.toHaveValue('12')
-    else expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === 'denied' ? 403 : 409 }))
+    else if (outcome === 'denied') expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 403 }))
+    else {
+      expect(screen.getByRole('textbox')).toHaveValue('13.00')
+      expect(failed).not.toHaveBeenCalled()
+    }
   }
 })
 

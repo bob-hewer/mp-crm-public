@@ -130,6 +130,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	shared["WorkflowAction"]["properties"].(obj)["outgoing"] = flag
 	shared["WorkflowAction"]["properties"].(obj)["disabled"] = flag
 	shared["WorkflowLaunch"]["properties"].(obj)["inline"] = flag
+	shared["WorkflowReceipt"]["properties"].(obj)["inline"] = flag
 	launches := shared["WorkflowReceipt"]["properties"].(obj)["launches"].(obj)
 	launches["minItems"] = 1
 	launches["description"] = "Accepted standalone action destinations, including the first one identified by id."

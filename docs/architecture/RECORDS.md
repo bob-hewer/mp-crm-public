@@ -203,7 +203,7 @@ PostgreSQL commits the key, request fingerprint, HTTP status and projected respo
 
 A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. PostgreSQL retains the receipt key, fingerprint and status for the lifetime of the actor. A [maintenance job](../../mp-backend/internal/postgres/maintenance.go) can discard the response body after an ACL revision invalidates it. The key stays reserved.
 
-After a transport failure, the browser retries a record PATCH once with the same key and command and adds `Prefer: return=minimal`. An authorized replay still returns the saved row. If access or the projection has changed, the server can instead confirm a committed HTTP 200 for the same human subject, key and fingerprint with HTTP 204 and `Preference-Applied: return=minimal`. It returns no record data. This fallback excludes integration credentials and pending role publication. The card confirms the save, refreshes its permissions and leaves if read access was lost. Further edits require a newer authorized version. A bare 204 does not confirm a retry.
+After a transport failure, the browser retries a record PATCH once with the same key and command and adds `Prefer: return=minimal`. An authorized replay still returns the saved row. If access or the projection has changed, the server can instead confirm a committed HTTP 200 for the same human subject, key and fingerprint with HTTP 204 and `Preference-Applied: return=minimal`. It returns no record data. This fallback excludes integration credentials and pending role publication. The workspace confirms the save even when the live revocation has already closed the card. A mounted card refreshes its permissions and leaves if read access was lost. Both table editors close on confirmation. The main table follows its subscription and a linked table refreshes the authorized row. Further edits require a newer authorized version. A bare 204 does not confirm a retry. A confirmed booking replacement forms a new command with its own key. A retry repeats the final body including the replacement without asking the user again.
 
 ### Editing a server-side draft
 
@@ -325,7 +325,8 @@ translation is missing. A record target uses the decoded JSON Pointer segments
 (including zero-based indices), falling back to the field key. An empty path
 addresses the record. A workflow target identifies a node and input.
 Collection input paths use `[input, "0", column]` for a first-row cell.
-The optional `label` is a literal authorized caption. Independent cells and
+In browser responses the optional `label` is a literal authorized caption.
+API v1 omits internal captions from diagnostic reasons. Independent cells and
 parameters are checked against the same initial frame. Any failure leaves
 the frame unchanged. The first 100 workflow input reasons are returned with
 the exact count omitted. Legacy clients can read the first `issue`.
