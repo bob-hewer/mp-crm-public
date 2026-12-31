@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { z } from 'zod'
 import { draftMembers, linkedMemberPatch, type MemberBinding, recordDraft, recordNeedsReload, RecordRequestError, request,
   type DraftNode, type RecordProjection, type RecordValues } from '../records'
@@ -13,6 +13,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { RelationObjectSelect } from '../ui/RelationObjects'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { cardRules } from './card-rules'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
 import { CreationFrame, CreationHeader } from './CreationFrame'
 import { PreferencesContext } from './preferences'
@@ -216,8 +217,9 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
       for (const attribute of field.attributes) delete defaults[attribute.key]
     }
   }
-  const row: RecordProjection = { ...child, values: { ...child.values, ...defaults, ...server?.values, ...initial, ...edits.values },
-    ruleStates: server?.ruleStates ?? child.ruleStates, relatedValues: server?.relatedValues }
+  const rules = useMemo(() => cardRules(schema, true), [schema])
+  const row: RecordProjection = rules.project({ ...child, values: { ...child.values, ...defaults, ...server?.values, ...initial, ...edits.values },
+    ruleStates: server?.ruleStates ?? child.ruleStates, relatedValues: server?.relatedValues })
   link?.show(row)
 
   function change(values: RecordValues, patch?: MemberPatch) {

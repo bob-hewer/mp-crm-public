@@ -178,6 +178,9 @@ func extendEditorSchemas(s map[string]obj) {
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
 	field := s["RecordFieldDescription"]["properties"].(obj)
 	s["RuleState"]["properties"].(obj)["allowCreateRelation"] = obj{"type": "boolean", "description": "Evaluated local creation switch. Target restrictions and access checks still apply."}
+	rules := field["rules"].(obj)["properties"].(obj)
+	rules["allowCreateRelation"] = rules["visible"]
+	field["previewRules"] = obj{"type": "boolean", "description": "Edits to this field can change server-evaluated presentation rules. Coalesce previews after input settles."}
 	field["conditionalCreation"] = obj{"type": "boolean", "description": "Require the evaluated allowCreateRelation flag on the row or draft."}
 	field["createTargets"] = obj{"type": "array", "items": text, "description": "Related objects available for creation through this field. An empty array leaves only the existing-record picker."}
 	field["allowCreateEditable"] = obj{"type": "boolean", "description": "The current manager can change the field's allowCreateRelation setting."}
