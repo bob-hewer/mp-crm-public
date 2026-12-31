@@ -163,7 +163,7 @@ type RequestOptions =
   | { method: 'GET' }
   | { method: 'PATCH'; body: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string; minimalReceipt?: boolean }
   | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; rawJSON?: never; csrfToken: string; idempotencyKey?: string }
-  | { method: 'POST'; body: Blob; contentType: 'application/zip'; rawJSON?: never; csrfToken: string; idempotencyKey?: never }
+  | { method: 'POST'; body: Blob; contentType: 'application/zip' | 'application/json'; rawJSON?: never; csrfToken: string; idempotencyKey?: never }
   | { method: 'POST'; rawJSON: string; body?: never; csrfToken: string; idempotencyKey?: never }
 
 export async function request(path: string, options: RequestOptions, signal?: AbortSignal) {

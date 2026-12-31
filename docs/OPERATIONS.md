@@ -99,6 +99,15 @@ Check `mpcrm status`, `mpcrm postgres status` and `mpcrm redis status` in the se
 
 The local store is `data/storage/` in current production deployments and `mpcrm-data/storage/` in development. Preserve its hidden volume marker and the full directory contents. Check assignments with `mpcrm storage status`. Account for all configured providers, replicas and staging space. The [storage guide](architecture/GO_STORAGE.md#installation-and-backup) covers credential encryption, volume binding, provider roots and repair. A backup storage assignment stores artifacts. It does not schedule or create database backups.
 
+## Transfer a system
+
+Use this procedure for a preset, a fresh installation or a deliberate replacement. For selected changes, use the [selective configuration procedure](architecture/RECORD_EXCHANGE.md#export-a-selection). Keep an independent [backup](#backup-and-recovery) of a populated destination. Importing a complete system replaces accounts as well as data.
+
+1. Install the same CRM release on the receiving host. Sign in with a human administrator on each installation. Configure the receiving file store if the source has attachments. Let running jobs finish and avoid edits during transfer.
+2. In **Administration → Data transfer → Export**, select the full system and enter a new package password. Store it separately from the downloaded file and confirm you have credentials for a source administrator. Check [limits and host-specific resources](architecture/RECORD_EXCHANGE.md#encrypted-system-transfer) before moving the file.
+3. In **Import** on the destination choose the encrypted JSON and enter its password. Start the transfer. If the review identifies losses, inspect their counts and details. Cancel to keep the destination unchanged, confirm replacement, or open differences to retain specific items. If dependencies are missing, resolve the named problem before repeating. A changed destination requires a fresh review.
+4. Sign in with a restored administrator. Verify the relevant users and permissions, a linked record, its discussion and downloaded attachments. Check automation publications and external destinations before resuming ordinary work. If the final response was lost, check sign-in and the restored data before retrying. A new preview compares the current state with the package.
+
 ## Backup and recovery
 
 The [host CLI](../deploy/go-backup.py) captures one Go Compose installation. **It excludes all file storage.** PostgreSQL retains the file catalog, bindings, checksums, encrypted provider settings and repair jobs. The backup includes no local or remote provider content, hidden provider markers, replicas, attachments, images, thumbnails, temporary uploads, log files or stored backup files. Arrange independent recovery of the file stores. A [configuration or record transfer](architecture/RECORD_EXCHANGE.md) has a different scope.

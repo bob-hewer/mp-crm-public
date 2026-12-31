@@ -229,3 +229,320 @@ func TestCreationLockThroughNativeTransfer(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferScopedDecisions(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferProposal"
+	source := func(title, amount, stage string) obj {
+		return obj{"format": "mpcrm.configuration", "version": 1, "records": []obj{}, "objects": obj{key: obj{
+			"settings": obj{"titleField": title},
+			"fields":   obj{"amount": obj{"type": "short_text", "settings": obj{"defaultValue": amount}}, "stage": obj{"type": "short_text", "settings": obj{"defaultValue": stage}}},
+		}}}
+	}
+	apply := func(pack obj, choices obj) transfer.NativeReview {
+		t.Helper()
+		var preview transfer.NativeReview
+		in := obj{"package": pack, "choices": choices}
+		web.call("POST", route+"preview", in, 200, &preview)
+		if preview.Digest == "" {
+			t.Fatal(preview)
+		}
+		in["digest"] = preview.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		return preview
+	}
+	apply(source("name", "local", "local"), obj{})
+	base := "/objects/" + key
+	result := apply(source("stage", "incoming", "incoming"), obj{base: "keep", base + "/fields/amount": "replace"})
+	if len(result.Objects) != 1 {
+		t.Fatal(result)
+	}
+	var pack obj
+	web.call("POST", route+"export", obj{"objects": []string{key}}, 200, &pack)
+	doc := pack["objects"].(obj)[key].(obj)
+	fields := doc["fields"].(obj)
+	if doc["settings"].(obj)["titleField"] != "name" || fields["amount"].(obj)["settings"].(obj)["defaultValue"] != "incoming" || fields["stage"].(obj)["settings"].(obj)["defaultValue"] != "local" {
+		t.Fatal(doc)
+	}
+}
+
+func TestTransferPartialRoles(t *testing.T) {
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const rolePath = "/api/web/admin/acl/roles/"
+	const order = "TransferOrder"
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		delete(in, "digest")
+		return review
+	}
+	role := func(web recordHTTPFixture, key, name string) string {
+		t.Helper()
+		var row records.Row
+		web.call("POST", web.recordsPath("Role"), obj{"values": obj{"name": name, "key": key}}, 201, &row)
+		return row.ID
+	}
+	inspect := func(web recordHTTPFixture, key string) metadata.RoleInspection {
+		t.Helper()
+		var out metadata.RoleInspection
+		web.call("GET", rolePath+key, nil, 200, &out)
+		return out
+	}
+	apply(src, obj{"package": obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{order: obj{"fields": obj{"price": obj{"type": "decimal"}}}}, "records": []obj{}}})
+	from := role(src, "seller", "Same")
+	src.grantRole("seller", func(d *metadata.RoleTemplate) { d.Admin["crm"]["read"] = true }, map[string][]string{order: {"read", "update"}, "Task": {"read"}})
+	local := role(dst, "manager", "Local")
+	dst.grantRole("manager", nil, map[string][]string{"Task": {"read"}})
+	same := role(dst, "other", "Same")
+	var pack obj
+	src.call("POST", route+"export", obj{"mode": "selective", "objects": []string{order}, "roles": []string{from}, "includeResources": true}, 200, &pack)
+	permission := "/objects/" + order + "/read"
+	selection := obj{"package": pack, "choices": obj{}, "roles": obj{from: obj{"action": "merge", "target": local, "permissions": []string{permission, "/admin/crm/read"}}}}
+	apply(dst, selection)
+	got := inspect(dst, "manager")
+	grants := got.Policies[order].Grants
+	if len(grants) != 1 || grants[0].Action != "read" || grants[0].RoleID != local || !got.Definition.Admin["crm"]["read"] || len(got.Policies["Task"].Grants) != 1 {
+		t.Fatal(got)
+	}
+	if other := inspect(dst, "other"); other.RoleID != same || len(other.Policies[order].Grants) > 0 {
+		t.Fatal(other)
+	}
+	if review := apply(dst, selection); len(review.Settings)+len(review.Differences) != 0 {
+		t.Fatal("repeat", review)
+	}
+	selection["roles"] = obj{from: obj{"action": "create", "name": "Imported", "permissions": []string{permission}, "fields": obj{permission: []string{"name"}}}}
+	apply(dst, selection)
+	created := inspect(dst, "seller")
+	g := created.Policies[order].Grants
+	if len(g) != 1 || g[0].Action != "read" || created.Definition.Admin["crm"]["read"] || len(created.Policies["Task"].Grants) != 0 || !reflect.DeepEqual(g[0].Fields, []string{"name"}) {
+		t.Fatal(created)
+	}
+	public, account := dst.issueRecordKey()
+	roleRow := dst.get("Role", local)
+	dst.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", dst.recordsPath("Role"), local, account.UserID, roleRow.Version), nil, 200, nil)
+	var orderRow records.Row
+	dst.call("POST", dst.recordsPath(order), obj{"values": obj{"name": "Test offer", "price": "12.3"}}, 201, &orderRow)
+	if row := public.get(order, orderRow.ID); row.Values["price"] != "12.3" {
+		t.Fatal("mapped read access", row)
+	}
+	public.call("PATCH", public.recordsPath(order)+"/"+orderRow.ID, obj{"version": orderRow.Version, "values": obj{"price": "19.5"}}, 403, nil)
+	selection["roles"] = obj{from: obj{"action": "skip"}}
+	apply(dst, selection)
+	if after := inspect(dst, "seller"); !reflect.DeepEqual(after.Policies, created.Policies) {
+		t.Fatal("skip changed role")
+	}
+}
+
+func TestTransferObjectSettings(t *testing.T) {
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const order = "TransferOffer"
+	const flow = "/api/web/admin/workflows/completeOffer"
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		delete(in, "digest")
+		return review
+	}
+	apply(src, obj{"package": obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{
+		order:          obj{"fields": obj{"partner": obj{"type": "relation"}}, "relations": obj{"partner": obj{"targets": []string{"OfferPartner"}}}},
+		"OfferPartner": obj{"fields": obj{"code": obj{"type": "short_text"}}},
+	}, "records": []obj{}}})
+	path := src.recordsPath(order)
+	var schema struct{ Revision string }
+	src.call("GET", path+"/schema", nil, 200, &schema)
+	src.call("PUT", path+"/layouts/compact", obj{"revision": schema.Revision, "version": 0, "fields": []string{"name"}, "content": obj{"field": "name"}}, 200, nil)
+	src.call("POST", path+"/views", obj{"name": "Recent offers", "scope": "shared", "columns": []obj{{"field": "name", "width": 240}}}, 201, nil)
+	src.call("PUT", flow, obj{"revision": 0, "definition": obj{"object": order, "label": "Complete", "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}}, 200, nil)
+	src.call("POST", flow+"/publish", obj{"revision": 1, "active": true}, 200, nil)
+	var pack obj
+	src.call("POST", route+"export", obj{"mode": "selective", "objects": []string{order}}, 200, &pack)
+	if len(pack["objects"].(obj)) != 2 {
+		t.Fatal("missing relation dependency")
+	}
+	in := obj{"package": pack, "choices": obj{}}
+	layout := pack["settings"].(obj)[order].(obj)["layouts"].(obj)["compact"].(obj)
+	layout["fields"] = []string{"missing"}
+	dst.call("POST", route+"preview", in, 400, nil)
+	layout["fields"] = []string{"name"}
+	apply(dst, in)
+	var page records.EditorPage
+	dst.call("GET", path+"/layouts/compact", nil, 200, &page)
+	if page.Layout == nil || len(page.Layout.Fields) != 1 || page.Layout.Fields[0] != "name" {
+		t.Fatal("layout missing")
+	}
+	var views records.ViewList
+	dst.call("GET", path+"/views", nil, 200, &views)
+	if len(views.Items) != 1 || views.Items[0].Name != "Recent offers" {
+		t.Fatal(views)
+	}
+	var draft struct{ Revision, Published int64 }
+	dst.call("GET", flow, nil, 200, &draft)
+	if draft.Published == 0 {
+		t.Fatal("not published")
+	}
+	if r := apply(dst, in); len(r.Differences)+len(r.Settings)+len(r.Objects) != 0 {
+		t.Fatal("repeat", r)
+	}
+	var changed records.Layout
+	dst.call("PUT", path+"/layouts/compact", obj{"revision": page.Schema.Revision, "version": page.Layout.Version, "fields": []string{"partner"}, "content": obj{"field": "partner"}}, 200, &changed)
+	if r := apply(dst, in); len(r.Settings) != 1 || len(r.Differences) != 1 || len(r.Objects) != 0 {
+		t.Fatal("layout-only transfer", r)
+	}
+	page = records.EditorPage{}
+	dst.call("GET", path+"/layouts/compact", nil, 200, &page)
+	if page.Layout == nil || page.Layout.Fields[0] != "name" {
+		t.Fatal("layout not replaced")
+	}
+	edit := func(label string) {
+		dst.call("PUT", flow, obj{"revision": draft.Revision, "definition": obj{"object": order, "label": label, "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}}, 200, &draft)
+	}
+	edit("Updated")
+	var reviewed transfer.NativeReview
+	dst.call("POST", route+"preview", in, 200, &reviewed)
+	edit("Changed again")
+	in["digest"] = reviewed.Digest
+	dst.call("POST", route+"apply", in, 409, nil)
+}
+
+func TestTransferRecordDecisions(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferProduct"
+	id := records.NewID()
+	row := obj{"object": key, "id": id, "values": obj{"name": "Initial", "price": "12.3"}}
+	pack := obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{key: obj{"fields": obj{"price": obj{"type": "decimal"}}}}, "records": []obj{row}}
+	choices := obj{}
+	in := obj{"package": pack, "choices": choices}
+	preview := func() transfer.NativeReview {
+		t.Helper()
+		var result transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &result)
+		if result.Digest == "" {
+			t.Fatal(result)
+		}
+		return result
+	}
+	apply := func(review transfer.NativeReview, status int) {
+		t.Helper()
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, status, nil)
+		delete(in, "digest")
+	}
+	apply(preview(), 200)
+	row["values"] = obj{"name": "Offer", "price": "16.2"}
+	path := "/objects/" + key + "/records/" + id
+	choices[path] = "keep"
+	choices[path+"/fields/price"] = "replace"
+	report := preview()
+	if len(report.Differences) != 1 || report.Losses == nil || len(report.Losses.Records[key]) != 1 {
+		t.Fatal(report)
+	}
+	v := web.get(key, id).Version
+	web.call("PATCH", web.recordsPath(key)+"/"+id, obj{"version": v, "values": obj{"name": "Local"}}, 200, nil)
+	apply(report, 409)
+	apply(preview(), 200)
+	updated := web.get(key, id)
+	if updated.Values["name"] != "Local" || updated.Values["price"] != "16.2" {
+		t.Fatal(updated)
+	}
+	delete(choices, path)
+	apply(preview(), 200)
+	if got := web.get(key, id); got.Values["name"] != "Offer" {
+		t.Fatal(got)
+	}
+	if got := preview(); got.Records != 0 || len(got.Differences) > 0 || len(got.Matches) > 0 {
+		t.Fatal("identical record", got)
+	}
+}
+
+func TestTransferCatalogIdentity(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferChoice"
+	local, foreign := records.NewID(), records.NewID()
+	pack := func(id string, options []string) obj {
+		return obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{key: obj{"fields": obj{"tier": obj{"type": "enum", "settings": obj{"optionSource": obj{"kind": "catalog", "catalogId": id}}}}}}, "records": []obj{}, "catalogs": obj{id: obj{"key": "serviceLevel", "name": "Level", "names": obj{}, "options": options}}}
+	}
+	apply := func(bundle obj, choices obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		in := obj{"package": bundle, "choices": choices}
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		return review
+	}
+	apply(pack(local, []string{"a", "b"}), obj{})
+	if r := apply(pack(foreign, []string{"a", "b"}), obj{}); len(r.Differences)+len(r.Objects)+len(r.Catalogs) != 0 {
+		t.Fatal("equal lists", r)
+	}
+	incoming := pack(foreign, []string{"b", "a"})
+	if r := apply(incoming, obj{"/catalogs/" + local: "keep"}); len(r.Differences) != 1 || len(r.Catalogs) != 0 {
+		t.Fatal("local list", r)
+	}
+	if r := apply(incoming, obj{}); len(r.Differences) != 1 || len(r.Catalogs) != 1 || r.Catalogs[0] != local {
+		t.Fatal("incoming list", r)
+	}
+	var result transfer.Package
+	web.call("POST", route+"export", obj{"objects": []string{key}}, 200, &result)
+	var list struct{ Options []string }
+	if json.Unmarshal(result.Catalogs[local], &list) != nil || !reflect.DeepEqual(list.Options, []string{"b", "a"}) {
+		t.Fatal("order not restored")
+	}
+}
+
+func TestTransferRoleReferences(t *testing.T) {
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferQuote"
+	var role records.Row
+	src.call("POST", src.recordsPath("Role"), obj{"values": obj{"name": "Sales", "key": "sales"}}, 201, &role)
+	id := records.NewID()
+	pack := obj{"format": "mpcrm.configuration", "version": 1,
+		"objects": obj{key: obj{"fields": obj{"manager": obj{"type": "relation"}}, "relations": obj{"manager": obj{"targets": []string{"Role"}}}}},
+		"records": []obj{{"object": key, "id": id, "values": obj{"name": "Plan", "managerId": role.ID}}},
+		"roles":   obj{role.ID: obj{"name": "Sales", "key": "sales", "permissions": obj{}}}}
+	selection := obj{"package": pack, "choices": obj{}, "roles": obj{role.ID: obj{"action": "skip"}}}
+	var skipped transfer.NativeReview
+	dst.call("POST", route+"preview", selection, 200, &skipped)
+	if len(skipped.Conflicts) != 1 || skipped.Conflicts[0].Path != "/records/"+id+"/fields/manager" || skipped.Digest != "" {
+		t.Fatal("missing role diagnostic", skipped)
+	}
+	selection["roles"] = obj{role.ID: obj{"action": "create"}}
+	var review transfer.NativeReview
+	dst.call("POST", route+"preview", selection, 200, &review)
+	if review.Digest == "" {
+		t.Fatal(review)
+	}
+	selection["digest"] = review.Digest
+	dst.call("POST", route+"apply", selection, 200, nil)
+	var created metadata.RoleInspection
+	dst.call("GET", "/api/web/admin/acl/roles/sales", nil, 200, &created)
+	if got := dst.get(key, id); got.Values["managerId"] != created.RoleID || created.RoleID == role.ID {
+		t.Fatal(got)
+	}
+}

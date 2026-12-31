@@ -19,6 +19,6 @@ A trusted operator can manage installation sources through the [metadata CLI](GO
 
 ## Configuration transfer
 
-[Portable configuration](RECORD_EXCHANGE.md#portable-configuration) supports exporting selected definitions and records to JSON, previewing a package and applying a verified plan. The receiving installation must supply the referenced platform facilities. The package excludes credentials, histories and installation state.
+[Portable configuration](RECORD_EXCHANGE.md#portable-configuration) supports exporting selected definitions and records to JSON, previewing a package and applying a verified plan. The receiving installation must supply the referenced platform facilities. The selective package includes related definitions and selected permissions. [Encrypted system transfer](RECORD_EXCHANGE.md#encrypted-system-transfer) also restores accounts, assignments, history, files and personal settings on a compatible installation.
 
 The [configuration archive reader](GO_LEGACY_IMPORT.md) imports selected definitions and data from a version 1 ZIP. Inspect the available sections, preview the selected content and mappings, then apply those same bytes with the preview digest. Its format is input-only. A [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration) requires an eligible archive and a fresh installation. Use [record exchange](RECORD_EXCHANGE.md) for tabular data and the [backup procedure](../../mp-backend/README.md#pausing-for-a-backup) for recovery.

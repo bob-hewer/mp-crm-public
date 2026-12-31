@@ -14,7 +14,7 @@ import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
 import { ShellLoading } from './ui/shell/ShellLoading'
 import { IAMError, previewInvitation, readAuth, readEntryMessages, register, resetPassword, signIn } from './iam'
-import { InstallationRestart } from './installation-restart'
+import { InstallationRestart, SystemRestored } from './installation-restart'
 import type { RegistrationProfile } from './iam-registration'
 
 const Workspace = lazy(() => import('./workspace/Workspace'))
@@ -83,6 +83,7 @@ export function App() {
   }, [atReset, linkName, linkKey, location.hash, location.search, location.pathname, navigate, target])
 
   const restarting = useRef(false)
+  const [restored, setRestored] = useState(false)
   const directLink = atReset || invitation !== null
   const entry = useQuery({
     queryKey: ['web', 'iam', 'entry-messages'],
@@ -174,7 +175,9 @@ export function App() {
             <Route path="/crm/:object?/:section?/:key?" element={
               <Suspense fallback={<ShellLoading>{i18n._('crm.loading')}</ShellLoading>}>
                 <InstallationRestart value={restarting}>
-                  <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
+                  <SystemRestored value={() => setRestored(true)}>
+                    <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
+                  </SystemRestored>
                 </InstallationRestart>
               </Suspense>
             } />
@@ -201,8 +204,12 @@ export function App() {
       {location.state?.passwordReset === true && <div className="mb-4">
         <Alert tone="success" dark={dark} title={i18n._('auth.resetDone')} />
       </div>}
+      {restored && <div className="mb-4">
+        <Alert inline tone="success" dark={dark} title={i18n._('builder.systemDone')} description={i18n._('builder.systemLogin')} />
+      </div>}
       <AuthForm key="login" mode="login" dark={dark} retry={retry} submit={async (login, password, { rememberMe }) => {
         await signIn(login, password, rememberMe)
+        setRestored(false)
         appearance.signedIn()
         const result = await auth.refetch()
         if (result.isError) {

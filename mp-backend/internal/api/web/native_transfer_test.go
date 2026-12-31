@@ -364,3 +364,38 @@ func TestNativePackageSelectionIssues(t *testing.T) {
 		t.Fatal("invalid selection reached repository")
 	}
 }
+
+func TestNativeRoleSelectionNeverWidensInvalidScope(t *testing.T) {
+	rt, _ := configurationRouter(t)
+	const prefix = `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":{}},"records":[],"roles":{"` + transferRecord + `":{"name":"Seller","key":"seller","permissions":{}}}},"roles":{"` + transferRecord + `":{"action":"create",`
+	for _, scope := range []string{`"permissions":null`, `"fields":null`, `"fields":{"/objects/Deal/read":null}`, `"permissions":[],"Permissions":null`} {
+		if reply := configurationRequest(rt, "preview", prefix+scope+"}}}"); reply.Code != 400 {
+			t.Fatal(scope, reply.Code)
+		}
+	}
+}
+
+func TestNativeRejectsMissingSource(t *testing.T) {
+	rt, fixture := configurationRouter(t)
+	fixture.catalog = fixture.catalog.WithSourceFiles(map[string][]byte{})
+	if res := configurationRequest(rt, "export", `{"objects":["Deal"]}`); res.Code != 503 {
+		t.Fatal(res.Code)
+	}
+}
+
+func TestNativePartialDefinitionMatches(t *testing.T) {
+	rt, _ := configurationRouter(t)
+	resp := configurationRequest(rt, "preview", `{"choices":{},"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":{"fields":{"qty":{}}}},"records":[]}}`)
+	var review transfer.NativeReview
+	if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &review) != nil || len(review.Differences) != 0 {
+		t.Fatal(resp.Code, resp.Body.String())
+	}
+}
+
+func TestNativeTransferRequiresUTF8(t *testing.T) {
+	request := httptest.NewRequest("POST", "/", strings.NewReader("{\"message\":\"\xff\"}"))
+	request.Header.Set("Content-Type", "application/json")
+	if _, _, err := readTransferBody(httptest.NewRecorder(), request, 1024); err == nil {
+		t.Fatal("accepted malformed JSON string")
+	}
+}
