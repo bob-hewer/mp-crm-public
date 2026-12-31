@@ -1750,7 +1750,7 @@ test('object and field access publish role rows together and keep a failed draft
     .map<Policy['grants'][number]>(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
   const editorRead = grant(editors, 'all')
   const initial = [...defaults, editorRead, grant(sales, 'own')]
-  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }
+  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, protectedRoleIds: [general], grants: initial }
   const writes: Policy[] = []
   await page.route('**/admin/metadata', route => {
     expect(route.request().method()).toBe('GET')
@@ -1997,4 +1997,57 @@ test('a new departure after correcting the name follows only the last destinatio
   await expect(page).toHaveURL('/crm/settings/Deal')
   await expect(name).toHaveValue('Quote')
   expect(writes()).toBe(1)
+})
+
+for (const entry of ['object', 'field']) test(entry + ' matrix resolves a stale permission without losing other edits', async ({ page }) => {
+  const fixed = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const roleId = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
+  const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
+  const item = savedDealEntry(definition)
+  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read'] })) }]
+  const read = { roleId, action: 'read', scope: 'all' } as const
+  const remote = { roleId: fixed, action: 'read', scope: 'all' } as const
+  let acl: Policy = { revision, defaultRoleId: fixed, protectedRoleIds: [fixed], availableScopes: ['all', 'own'], grants: [read] }
+  const writes: Policy[] = []
+  await page.route('**/admin/metadata', route => route.fulfill({ json: {
+    revision: acl.revision, objects, fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: fixed, version: 1, values: { name: 'Protected' } }, { id: roleId, version: 1, values: { name: 'Sales' } },
+  ] } }))
+  await page.route('**/admin/acl/Deal', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: acl })
+    const body: Policy = route.request().postDataJSON()
+    if (body.revision !== acl.revision) return route.fulfill({ status: 409, json: { error: 'acl_conflict' } })
+    writes.push(body)
+    acl = { ...body, revision: 'c'.repeat(64) }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/settings/Deal')
+  if (entry === 'field') {
+    await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+    await page.getByRole('row', { name: /Cost/ }).click()
+  }
+  await page.getByRole('tab', { name: 'Access', exact: true }).click()
+  const choice = page.getByRole('combobox', { name: entry === 'field' ? 'Read · Sales · Cost' : 'Read · Sales', exact: true })
+  await choice.click()
+  await page.getByRole('option', { name: 'Own' }).click()
+  acl = { ...acl, revision: 'b'.repeat(64), grants: entry === 'field' ?
+    [remote, { ...read, fieldAccess: { cost: 'none', margin: 'own' } }] : [remote] }
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  const review = page.getByRole('dialog', { name: /Sales/ })
+  await expect(review).toContainText('Own')
+  await expect(review).toContainText('No')
+  await review.getByRole('button', { name: 'Cancel' }).click()
+  await expect(choice).toHaveText('Own')
+  expect(writes).toHaveLength(0)
+  await save.click()
+  await review.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].grants).toEqual(expect.arrayContaining([remote, entry === 'field' ?
+    { ...read, fieldAccess: { cost: 'own', margin: 'own' } } : { ...read, scope: 'own' }]))
 })
