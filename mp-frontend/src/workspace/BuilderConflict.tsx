@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { EditCancelled } from '../compare-edit'
+import { resolveSettings } from './resolve-settings'
 import { RecordRequestError, request } from '../records'
 import { ModalActivity } from '../ui/Modal'
 import { useEditConflict } from '../ui/EditConflict'
@@ -90,20 +92,14 @@ export function BuilderReview({ dark, conflicts, value, reload, retry }: {
   const review = useEffectEvent(async (active: () => boolean) => {
     // Never apply a partial decision. The proposal already contains local
     // values and all unrelated remote edits, including ordered collections.
-    const next = structuredClone(value)
-    for (const { path, local, remote } of conflicts) {
-      const choice = await choose({ label: path.slice(1).join(' · '), local, remote })
-      if (!active()) return
-      if (choice === 'cancel') return cancel(true)
-      if (choice === 'remote') {
-        let parent = next as Record<string, unknown>
-        for (const key of path.slice(0, -1)) parent = parent[key] as Record<string, unknown>
-        const key = path.at(-1)!
-        if (remote === undefined) delete parent[key]
-        else parent[key] = remote
-      }
+    try {
+      const next = await resolveSettings(value, conflicts, ({ path, local, remote }) =>
+        choose({ label: path.slice(1).join(' · '), local, remote }))
+      if (active()) retry(next)
+    } catch (error) {
+      if (!(error instanceof EditCancelled)) throw error
+      if (active()) cancel(true)
     }
-    retry(next)
   })
   useEffect(() => {
     if (cancelled) return

@@ -119,7 +119,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const [blocked, setBlocked] = useState(false)
   const [checked, check] = useState(false)
   const issue = problem(field)
-  const scoped = object === 'Task' && setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
+  const scoped = setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
   const scopeIssue = taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
   function update(patch: Partial<DraftField>) {
     setField({ ...field, ...patch, ...patch.settings?.hidden === true && { taskScope: undefined } })

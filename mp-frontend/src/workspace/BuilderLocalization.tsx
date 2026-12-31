@@ -1,7 +1,10 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { request } from '../records'
+import { RecordRequestError, request } from '../records'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
+import { saveSettings } from './save-settings'
 import { renderMessage } from '../message-ref'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
@@ -9,7 +12,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { TextareaControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { caption, receipt, type Manager } from './builder-model'
+import { caption, manager, receipt, type Manager } from './builder-model'
 import { inventory, publication, type Category, type Row } from './translation-editor'
 
 const pageSize = 24
@@ -26,6 +29,7 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
   const source = useMemo(() => inventory(base?.data ?? data, base?.locale ?? locale), [base, data, locale])
   const [edits, setEdits] = useState<Record<string, string>>({})
   const { issues, body } = useMemo(() => publication(source, edits), [source, edits])
+  const conflict = useEditConflict(dark, i18n.locale)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
   const [query, search] = useState('')
@@ -77,17 +81,30 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
   async function save() {
     setBusy(true)
     try {
-      receipt.parse(await request('admin/metadata/localization', { method: 'PUT', csrfToken, body }))
+      const path = 'admin/metadata/localization'
+      const document = (current: typeof source) => ({
+        revision: current.revision, locale: current.locale, messages: current.overrides,
+        objects: Object.fromEntries(Object.keys(body.objects).map(key => [key, current.objects[key]])),
+      })
+      await saveSettings(document(source), body, conflict.choose, async () => {
+        const current = inventory(manager.parse(await request(path, { method: 'GET' })), source.locale)
+        const editable = new Set(current.rows.filter(row => !row.readonly).map(row => row.id))
+        if (Object.keys(edits).some(key => !editable.has(key))) throw new RecordRequestError(403)
+        return document(current)
+      }, async next => {
+        receipt.parse(await request(path, { method: 'PUT', csrfToken, body: next }))
+      }, () => undefined)
       await onPublished()
       update({})
     } catch (error) {
-      setFailure(problem(error))
+      if (!(error instanceof EditCancelled)) setFailure(problem(error))
     } finally {
       setBusy(false)
     }
   }
   return <Tabs.Root value={category} onValueChange={next => { select(next); choose(''); go(0); search('') }}
     className="flex min-h-0 min-w-0 flex-1 flex-col">
+    {conflict.dialog}
     <ViewTabList label={i18n._('settings.localization')} dark={dark} variant="subtle-pill" reveal={category}>
       {categories.map(id => <ViewTab key={id} value={id} name={label(id)} active={category === id} />)}
     </ViewTabList>

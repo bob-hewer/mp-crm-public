@@ -1,7 +1,10 @@
 import { IconPlus } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { RecordRequestError } from '../records'
+import { RecordRequestError, request } from '../records'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
+import { saveSettings } from './save-settings'
 import { ButtonControl } from '../ui/ActionControls'
 import { useSettingTarget } from './setting-target'
 import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
@@ -10,9 +13,9 @@ import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { BuilderDirectory, useBuilderSearch } from './BuilderCatalog'
 import { Choice, useBuilderLabels } from './BuilderFields'
-import { catalogLabels, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
+import { catalogLabels, manager, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
-import { saveTagCatalog, storeTagCatalog, type TagCatalog } from './tag-catalog'
+import { tagCatalog, saveTagCatalog, storeTagCatalog, type TagCatalog } from './tag-catalog'
 import { catalogWrite } from './catalog-updates'
 
 type Value = Settings[string]
@@ -100,9 +103,10 @@ type CatalogEditor = {
   onDirty: () => void; cancel: () => void; saved: () => void; reload: () => void
 }
 
-function useCatalogStatus(dark: boolean, stale: boolean, error: Error | null, reload: () => void) {
+function useCatalogStatus(dark: boolean, error: Error | null, reload: () => void) {
   const { t, problem } = useBuilderLabels(dark)
-  const conflict = stale || error instanceof RecordRequestError && error.status === 409
+  if (error instanceof EditCancelled) return {}
+  const conflict = error instanceof RecordRequestError && error.status === 409
   return { onReload: conflict ? reload : undefined, error: conflict ? t('conflict') : error ? problem(error) : undefined }
 }
 
@@ -119,6 +123,8 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
     }
   })
   const { list } = source
+  const { i18n } = useBuilderLabels(dark)
+  const conflict = useEditConflict(dark, i18n.locale)
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (value: CatalogValue) => {
@@ -126,16 +132,24 @@ export function SharedOptions({ dark, csrfToken, data, selected, editable, onDir
       const options = serializeOptions(list?.options ?? [], value.options)
       const body = { revision: source.revision, id: source.id, key: value.key || undefined,
         name: renamed ? value.name : list?.name ?? value.name, names: renamed ? undefined : list?.names, options }
-      return saveOptionCatalog(csrfToken, body)
+      const document = (revision: string, entry?: typeof list) => ({
+        revision, id: source.id, name: entry?.name ?? '', names: entry?.names, key: entry?.key, options: entry?.options ?? [],
+      })
+      return saveSettings(document(source.revision, list), body, conflict.choose, async () => {
+        const latest = manager.parse(await request('admin/metadata/catalogs', { method: 'GET' }))
+        const current = latest.optionCatalogs[source.id]
+        if (current?.readOnly || !current && list) throw new RecordRequestError(403)
+        return document(latest.revision, current)
+      }, next => saveOptionCatalog(csrfToken, next), latest => ({ revision: latest.revision }))
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ['crm'] }),
   })
-  const status = useCatalogStatus(dark, !save.isPending && source.revision !== data.revision, save.error, reload)
+  const status = useCatalogStatus(dark, save.error, reload)
   const keys = Object.entries(data.optionCatalogs).flatMap(([id, entry]) => id !== selected && entry.key ? [entry.key] : [])
-  return <CatalogDialog {...status} dark={dark} creating={selected === 'new'} readOnly={!editable || list?.readOnly}
+  return <><CatalogDialog {...status} dark={dark} creating={selected === 'new'} readOnly={!editable || list?.readOnly}
     system={priorityCatalog(list) ? 'priority' : undefined}
     source={source.value} keys={keys} multiUse={list?.multiUse} usages={catalogUsages(data).get(selected) ?? []}
-    onClose={cancel} onDirty={onDirty} saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
+    onClose={cancel} onDirty={onDirty} saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />{conflict.dialog}</>
 }
 
 export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, saved, reload }: CatalogEditor & { data: TagCatalog }) {
@@ -143,12 +157,16 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
   const client = useQueryClient()
   const subject = useSubject()
   const [source] = useState(data)
+  const { i18n } = useBuilderLabels(dark)
+  const conflict = useEditConflict(dark, i18n.locale)
   const target = useSettingTarget()
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('tags'),
     mutationFn: async (value: CatalogValue) => {
       const items = value.options.map(option => ({ ...option, color: option.color || 'neutral', active: option.active !== false }))
-      return saveTagCatalog(csrfToken, source.version, items)
+      return saveSettings(source, { version: source.version, items }, conflict.choose,
+        async () => tagCatalog.parse(await request('tags', { method: 'GET' })),
+        next => saveTagCatalog(csrfToken, next.version, next.items), latest => latest)
     },
     onSuccess: async next => {
       await storeTagCatalog(client, subject, next)
@@ -156,10 +174,10 @@ export function TagOptions({ dark, csrfToken, data, editable, onDirty, cancel, s
       await client.invalidateQueries({ queryKey: ['crm'], predicate: query => query.queryKey[1] !== 'tags' })
     },
   })
-  const status = useCatalogStatus(dark, !save.isPending && source.version !== data.version, save.error, reload)
-  return <CatalogDialog {...status} dark={dark} system="tags" identityRef={target('tags')} readOnly={!editable} usages={[b('allObjects')]}
+  const status = useCatalogStatus(dark, save.error, reload)
+  return <><CatalogDialog {...status} dark={dark} system="tags" identityRef={target('tags')} readOnly={!editable} usages={[b('allObjects')]}
     source={{ name: b('tagCatalog'), key: 'tags', options: source.items }} onClose={cancel} onDirty={onDirty}
-    saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />
+    saving={save.isPending} onSave={value => save.mutate(value, { onSuccess: saved })} />{conflict.dialog}</>
 }
 
 export function optionRecord(value: Value) {

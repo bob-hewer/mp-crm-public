@@ -3163,3 +3163,40 @@ it('renders the inventoried field switches and writes explicit values through on
   expect(next.fields.code.settings).toMatchObject(expected)
   expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')).toHaveLength(1)
 })
+
+it('resolves translation collisions without overwriting a new translation in another language', async () => {
+  let writes = 0
+  const { calls, published } = mount((_, init) => {
+    if (init.method === 'PUT') return writes++ === 0 ? Response.json({ error: 'conflict' }, { status: 409 }) :
+      Response.json({ revision: 'c'.repeat(64) })
+    return Response.json({ ...metadata, revision: writes ? candidate : revision, objects: [{ ...custom, properties: [
+      ...custom.properties, { path: '/settings/translations', editable: true,
+        value: writes ? { ru: { label: 'Заказ' }, en: { label: 'Invoice' } } : {} },
+    ] }] })
+  }, 'localization', { admin: false, canManage: true })
+  await input('label', 'Purchase')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace with mine' }))
+  await waitFor(() => expect(published).toHaveBeenCalled(), { timeout: 2500 })
+  expect(JSON.parse(String(calls.mock.calls[3][1].body))).toEqual({
+    revision: candidate, locale: 'en', messages: {}, objects: { Order: { ru: { label: 'Заказ' }, en: { label: 'Purchase' } } },
+  })
+})
+
+it('keeps independent catalog options while retrying a rename on the latest revision', async () => {
+  let writes = 0
+  const { calls, published } = mount((url, init) => {
+    if (url === tagsPath) return Response.json(emptyTags)
+    if (init.method === 'PUT') return writes++ === 0 ? Response.json({ error: 'conflict' }, { status: 409 }) :
+      Response.json({ revision: 'c'.repeat(64) })
+    return Response.json({ ...metadata, revision: writes ? candidate : revision,
+      optionCatalogs: { [first]: { name: 'Statuses', options: writes ? ['open', 'won'] : ['open'] } } })
+  }, 'catalogs')
+  fireEvent.click(await screen.findByRole('row', { name: /Statuses/ }))
+  await input('List name', 'Phases')
+  await click('Save list')
+  await screen.findByRole('button', { name: 'Create list' })
+  expect(published).not.toHaveBeenCalled()
+  const changes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(JSON.parse(String(changes[1][1].body))).toEqual({ id: first, revision: candidate, name: 'Phases', options: ['open', 'won'] })
+})
