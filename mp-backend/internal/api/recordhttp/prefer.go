@@ -7,7 +7,7 @@ import (
 
 // RFC 7240 considers only the first occurrence of a preference across all
 // header lines. Unrelated preferences and optional parameters are ignored.
-func prefersRepresentation(header http.Header) bool {
+func prefersReturn(header http.Header, mode string) bool {
 	for _, line := range header.Values("Prefer") {
 		for line != "" {
 			var preference string
@@ -16,7 +16,7 @@ func prefersRepresentation(header http.Header) bool {
 			name, value, _ := strings.Cut(token, "=")
 			if strings.EqualFold(strings.TrimSpace(name), "return") {
 				value = strings.TrimSpace(value)
-				return value == "representation" || value == `"representation"`
+				return value == mode || value == `"`+mode+`"`
 			}
 		}
 	}

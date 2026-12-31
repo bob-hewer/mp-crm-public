@@ -42,7 +42,7 @@ import { useCardActions } from './Actions'
 import { LaunchButton } from './WorkflowButton'
 import { useIdentitySlots } from './Identity'
 import { PreferencesContext } from './preferences'
-import { RetireCard, useLinkedCard, type recordOpening } from './card-navigation'
+import { PatchConfirmed, RetireCard, useLinkedCard, type recordOpening } from './card-navigation'
 import { useFavoriteCommand } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
@@ -276,6 +276,7 @@ function CardSession(props: Props & {
     },
   })
   const retireCard = useContext(RetireCard)
+  const confirmPatch = useContext(PatchConfirmed)
   useEffect(() => {
     if (!draft && !props.covered && (live.status === 'revoked' || live.status === 'ready' && !live.rows.length)) {
       retireCard(object, id)
@@ -313,6 +314,15 @@ function CardSession(props: Props & {
   function writeProblem(reason: unknown) {
     if (reason instanceof RecordRequestError && reason.status === 403) return t('actionDenied')
     return reason instanceof UnconfirmedWrite ? t('unconfirmed') : problem(reason)
+  }
+  function receivedWithoutProjection() {
+    setFailure(undefined)
+    confirmPatch()
+    // The save is final. Check only whether this screen is still available.
+    void rights.refetch({ cancelRefetch: false }).then(result => {
+      if (result.isSuccess ? !result.data.some(row => row.id === id && row.actions.includes('read'))
+        : result.error instanceof RecordRequestError && [403, 404].includes(result.error.status)) retireCard(object, id)
+    })
   }
   function refreshAfterSave() {
     setFailure(undefined)
@@ -614,7 +624,7 @@ function CardSession(props: Props & {
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   const body = <>
     <FieldSet usage="card" locale={locale}>
-      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave}
+      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave} onReceipt={receivedWithoutProjection}
         resolveRebooking={object === 'Task' ? rebooking.resolveRebooking : undefined} previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return

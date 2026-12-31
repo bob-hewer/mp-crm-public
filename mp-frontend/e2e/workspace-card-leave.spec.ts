@@ -323,3 +323,28 @@ test('reloading while focused leaves the record and draft collection untouched',
   await expect(title).toHaveValue('First')
   expect(writes).toEqual([])
 })
+
+test('a minimal receipt after a lost PATCH confirms success and leaves a revoked card', async ({ page }) => {
+  const { title, card } = await openOrders(page)
+  const writes: { key: string; body: unknown }[] = []
+  let checks = 0
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    if (route.request().postDataJSON().ids.includes(id)) checks++
+    return route.fulfill({ json: { revision: 'r', items: [] } })
+  })
+  await page.route('**' + path, route => {
+    const req = route.request()
+    expect(req.method()).toBe('PATCH')
+    writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
+    if (writes.length === 1) return route.abort()
+    expect(req.headers().prefer).toBe('return=minimal')
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await title.fill('Accepted')
+  await title.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(card).toHaveCount(0)
+  expect(checks).toBe(1)
+  expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { name: 'Accepted' } } }, writes[0]])
+})

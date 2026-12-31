@@ -62,6 +62,7 @@ export function cardRoutes(route: Partial<WorkspaceAddress>, state: unknown, ser
 
 // The workspace owns the current route even if a confirmation unmounts
 // before its HTTP response, or the live subscription wins the race.
+export const PatchConfirmed = createContext<() => void>(() => {})
 export const RetireCard = createContext<(object: string, id: string, removed?: boolean) => void>(() => {})
 
 export function recoveryRoute(route: Partial<WorkspaceAddress>, state: unknown,
