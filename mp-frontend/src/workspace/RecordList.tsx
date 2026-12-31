@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   IconCalendarMonth, IconChartBar, IconChecks, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconSortAscending, IconTable, IconX,
@@ -24,7 +24,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { displayAliases, displayKeys, listFields, valueFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
-import { type Screen, useLabels } from './runtime'
+import { catalogQuery, schemaQuery, type Screen, useLabels, useSubject } from './runtime'
 import { defaultPipelineLabel } from './pipeline'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import type { ViewSource } from './card-navigation'
@@ -115,6 +115,8 @@ export function RecordList(props: ListProps) {
 function SessionList({ catalogRevision, ...props }: ListProps) {
   // Publishing a new field remounts the views with fresh metadata. Only then
   // can the usual Add action validate and persist the new board grouping.
+  const client = useQueryClient()
+  const subject = useSubject()
   const [createdBoard, setCreatedBoard] = useState<BoardRequest>()
   const pending = useRef(false)
   async function published(board: BoardRequest) {
@@ -125,12 +127,17 @@ function SessionList({ catalogRevision, ...props }: ListProps) {
   function consume() {
     // Suspense and Strict Mode can reconnect the same layout effect twice.
     if (!pending.current) return false
+    // Refresh can finish before React renders the new schema or remounts
+    // RecordViews for the new catalog. Keep the request for that render.
+    const latestSchema = client.getQueryData<Screen['schema']>(schemaQuery(subject, item.object, i18n.locale).queryKey)
+    const latestCatalog = client.getQueryData<{ revision: string }>(catalogQuery(subject, i18n.locale).queryKey)
+    if (latestSchema?.revision !== schema?.revision || latestCatalog?.revision !== catalogRevision) return false
     pending.current = false
     setCreatedBoard(undefined)
     return true
   }
   const { item, dark, schema } = props
-  const { t, action, problem } = useLabels(dark)
+  const { t, action, problem, i18n } = useLabels(dark)
   const result = useSavedViews(item.object)
   const [connection, setConnection] = useState<{ revision?: string; status: LiveRecords['status'] }>()
   const status = connection && connection.revision === catalogRevision ? connection.status : 'connecting'
@@ -496,7 +503,7 @@ function RecordViews(props: Props & {
     const { name, groupBy } = props.createdBoard
     if (canCreate && boardGroups.includes(groupBy)) createView('board', name, groupBy)
     else show('boardUnavailable')
-  }, [props.createdBoard])
+  }, [props.createdBoard, schema.revision])
   const additions = [...modes]
   if (!boardGroups.length) additions.splice(rowModes.length, 0, 'board')
   const addItems = additions.map(mode => {
