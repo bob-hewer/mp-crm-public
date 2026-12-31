@@ -1,9 +1,8 @@
 import { z } from 'zod'
 import { Temporal } from 'temporal-polyfill'
-import enBuilder from '../../resources/i18n/en/builder.json'
-import ruBuilder from '../../resources/i18n/ru/builder.json'
-import enPipelines from '../../resources/i18n/en/pipelines.json'
-import ruPipelines from '../../resources/i18n/ru/pipelines.json'
+import type enBuilder from '../../resources/i18n/en/builder.json'
+import type enPipelines from '../../resources/i18n/en/pipelines.json'
+import { factoryMessages, translatedOverride } from '../i18n'
 import { request, requestRaw, type RecordValues } from '../records'
 import { englishOptionName, optionKey, type CatalogOption } from '../ui/catalog-model'
 import { factoryCaptions, factoryFieldCaption, localizedFieldCaption, localizedObjectCaptions, objectKey, type FieldInfo } from './schema'
@@ -176,28 +175,22 @@ export const primaryCardFields = [
   { key: 'checklist', type: 'checklist' },
 ] as const
 
-function generatedCaptions(locale: string) {
-  const b = locale === 'ru' ? ruBuilder : enBuilder
-  const pipeline = locale === 'ru' ? ruPipelines : enPipelines
-  return {
-    description: b['builder.description'], checklist: b['builder.checklist'],
-    scheduleStart: b['builder.scheduleStartField'], scheduleEnd: b['builder.scheduleEndField'],
-    scheduleDuration: b['builder.scheduleDurationField'], scheduleAllDay: b['builder.scheduleAllDayField'],
-    scheduleDeadline: b['builder.taskDeadlineField'], priority: b['builder.priorityEnabled'], stage: pipeline.stage, pipeline: pipeline.title,
-  }
-}
+const generatedIds = {
+  description: 'builder.description', checklist: 'builder.checklist',
+  scheduleStart: 'builder.scheduleStartField', scheduleEnd: 'builder.scheduleEndField',
+  scheduleDuration: 'builder.scheduleDurationField', scheduleAllDay: 'builder.scheduleAllDayField',
+  scheduleDeadline: 'builder.taskDeadlineField', priority: 'builder.priorityEnabled', stage: 'pipelines.stage', pipeline: 'pipelines.title',
+} satisfies Record<string, keyof typeof enBuilder | `pipelines.${keyof typeof enPipelines}`>
+type GeneratedField = keyof typeof generatedIds
 
-const generatedNames = { en: generatedCaptions('en'), ru: generatedCaptions('ru') }
-type GeneratedField = keyof typeof generatedNames.en
-
-export function fieldCaption(item: ObjectSummary, field: FieldSummary, locale: string, draft?: Definition) {
+export function fieldCaption(item: ObjectSummary, field: FieldSummary, locale: string, draft?: Definition, factoryOnly = false) {
   const key = field.key
   const property = setting(field, 'label')
   const label = text(property?.editable ? draft?.fields?.[key]?.settings?.label ?? property.value : property?.value)
   const messages = setting(item, 'translations')
   const translations = messages?.editable ? draft?.settings?.translations ?? messages.value : messages?.value
   const translated = objectValue(objectValue(objectValue(translations)[locale]).fields)[key]
-  return resolveCaption(item.key, key, locale, label, translated)
+  return resolveCaption(item.key, key, locale, label, translated, factoryOnly)
 }
 
 export function definitionFieldCaption(object: string, definition: Definition, key: string, locale: string) {
@@ -205,13 +198,14 @@ export function definitionFieldCaption(object: string, definition: Definition, k
   return resolveCaption(object, key, locale, text(definition.fields?.[key]?.settings?.label), translated)
 }
 
-function resolveCaption(object: string, key: string, locale: string, label: string | undefined, translated: unknown) {
-  const name = localizedFieldCaption(object, key, locale, label, translated, key === 'tags')
+function resolveCaption(object: string, key: string, locale: string, label: string | undefined, translated: unknown, factoryOnly = false) {
+  const name = localizedFieldCaption(object, key, locale, label, translated, key === 'tags', false, factoryOnly)
   if (name) return name
-  if (Object.hasOwn(generatedNames.en, key)) {
-    const base = key as GeneratedField
-    if (!label || label === key || label === generatedNames.en[base] || label === generatedNames.ru[base]) {
-      return generatedNames[locale === 'ru' ? 'ru' : 'en'][base]
+  if (Object.hasOwn(generatedIds, key)) {
+    const id = generatedIds[key as GeneratedField]
+    if (!label || label === key || label === factoryMessages.en[id] || label === factoryMessages.ru[id]) {
+      const fallback = factoryMessages[locale === 'ru' ? 'ru' : 'en'][id]
+      return factoryOnly ? fallback : translatedOverride(locale, id) ?? fallback
     }
   }
   return label || key
@@ -362,7 +356,10 @@ export type DraftField = ReturnType<typeof newField> & { automaticName?: Generat
 export type NewTitle = { key: string; label?: string }
 
 export function titleName(title: NewTitle, locale: string) {
-  return title.label ?? (locale === 'ru' ? ruBuilder['builder.defaultTitle'] : englishOptionName(title.key))
+  if (title.label !== undefined) return title.label
+  if (locale !== 'ru' && title.key !== 'name') return englishOptionName(title.key)
+  const language = locale === 'ru' ? 'ru' : 'en'
+  return translatedOverride(language, 'builder.defaultTitle') ?? factoryMessages[language]['builder.defaultTitle']
 }
 
 // Keep localized labels in the editor. Only the publication document needs
@@ -381,8 +378,8 @@ export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added:
   for (const { key, automaticName, label } of added) {
     const settings = doc.fields[key]?.settings
     if (!automaticName || !settings) continue
-    const english = generatedNames.en[automaticName]
-    const russian = generatedNames.ru[automaticName]
+    const english = factoryMessages.en[generatedIds[automaticName]]
+    const russian = factoryMessages.ru[generatedIds[automaticName]]
     settings.label = locale === 'ru' ? english : label.trim()
     doc.settings = withFieldTranslation(doc.settings, 'ru', key, locale === 'ru' ? label.trim() : russian)
   }

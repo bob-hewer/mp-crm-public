@@ -1,9 +1,8 @@
 import { createPortal } from 'react-dom'
-import { setupI18n } from '@lingui/core'
-import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { componentI18n } from '../i18n'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { IconFilter, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
 import en from '../../resources/i18n/en/filter.json'
-import ru from '../../resources/i18n/ru/filter.json'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CalendarAction } from '../ui/CalendarControl'
@@ -34,7 +33,7 @@ import { type Screen, useLabels } from './runtime'
 function useFilterLabels(dark: boolean) {
   const ui = useLabels(dark)
   const locale: 'ru' | 'en' = ui.i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
+  const labels = componentI18n(locale, 'filter')
   const f = (key: keyof typeof en) => labels._(key)
   function operator(name: string, kind: string): string {
     if (kind === 'date' || kind === 'datetime') {
