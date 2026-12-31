@@ -33,6 +33,7 @@ type ExportRequest struct {
 }
 
 type NativeImport struct {
+	Choices      Choices           `json:"choices"`
 	Package      Package           `json:"package"`
 	Objects      []string          `json:"objects,omitempty"`
 	Records      []string          `json:"records,omitempty"`
@@ -49,6 +50,9 @@ type Conflict struct {
 }
 
 type NativeReview struct {
+	Differences     []Difference                        `json:"differences,omitempty"`
+	Losses          *Losses                             `json:"losses,omitempty"`
+	Settings        []string                            `json:"settings,omitempty"`
 	CreationChanges []metadata.CreationChange           `json:"creationChanges,omitempty"`
 	Revision        string                              `json:"revision"`
 	Digest          string                              `json:"digest,omitempty"`
@@ -207,7 +211,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		return empty, err
 	}
 	out := NativeReview{Revision: c.Digest(), Objects: []string{}, Conflicts: []Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}}
-	changes, err := out.mergeObjects(c, objects, in.KeepExisting, in.Package.Catalogs)
+	changes, err := out.mergeSelected(c, objects, in.KeepExisting, in.Package.Catalogs, in.Choices)
 	if err != nil {
 		return empty, err
 	}

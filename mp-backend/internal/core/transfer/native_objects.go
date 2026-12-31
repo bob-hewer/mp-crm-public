@@ -43,6 +43,10 @@ func prepareObjectDocument(doc map[string]any) {
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
 func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
+	return out.mergeSelected(current, objects, keepExisting, packaged, nil)
+}
+
+func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage, choices Choices) (ImportDefinitions, error) {
 	changes := ImportDefinitions{Objects: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
 	keep := map[string]bool{}
 	for _, key := range keepExisting {
@@ -76,6 +80,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			}
 		}
 		added := !exists
+		root := Difference{Path: "/objects/" + key, Label: key, Kind: "object"}
 		dependencies := map[string]bool{}
 		for _, group := range slices.Sorted(maps.Keys(input)) {
 			members, ok := input[group].(map[string]any)
@@ -97,6 +102,31 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			for _, name := range slices.Sorted(maps.Keys(members)) {
 				value := members[name]
 				path := "/" + group + "/" + name
+				if choices != nil && exists && !keep[key] {
+					old, found := prior[name]
+					if found && (reflect.DeepEqual(old, value) || group == "fields" && sameGeneratedField(current, key, name, old, value)) {
+						if group != "relations" && group != "fields" {
+							continue
+						}
+					} else {
+						kind := "setting"
+						if group == "fields" {
+							kind = "field"
+						}
+						item := Difference{Path: root.Path + path, Label: name, Kind: kind}
+						value = mergeDifference(&item, choices, old, value)
+						root.Children = append(root.Children, item)
+						if reflect.DeepEqual(old, value) {
+							continue
+						}
+						if found && group == "fields" && !compatibleMember(group, old, value) {
+							out.Conflicts = append(out.Conflicts, Conflict{key, path, "incompatible_definition"})
+							continue
+						}
+						prior[name] = value
+						added = true
+					}
+				}
 				if group == "fields" {
 					if old, exists := prior[name]; exists && (keep[key] && compatibleMember(group, old, value) || sameGeneratedField(current, key, name, old, value)) {
 						continue
@@ -164,6 +194,9 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 				prior[name] = value
 				added = true
 			}
+		}
+		if len(root.Children) > 0 {
+			out.Differences = append(out.Differences, root)
 		}
 		if len(dependencies) > 0 {
 			out.Dependencies[key] = slices.Sorted(maps.Keys(dependencies))
@@ -279,4 +312,30 @@ func compatibleMember(group string, old, next any) bool {
 	}
 	// Relationship direction, ownership and targets must match in full.
 	return false
+}
+
+// A partial document carries only the authored members being transferred.
+// Missing settings never erase unrelated local values.
+func mergeDifference(node *Difference, choices Choices, local, incoming any) any {
+	before, both := local.(map[string]any)
+	after, ok := incoming.(map[string]any)
+	if both && ok {
+		result := maps.Clone(before)
+		for _, key := range slices.Sorted(maps.Keys(after)) {
+			if reflect.DeepEqual(before[key], after[key]) {
+				continue
+			}
+			child := Difference{Path: node.Path + "/" + key, Label: key, Kind: "setting"}
+			value := mergeDifference(&child, choices, before[key], after[key])
+			if _, exists := before[key]; exists || value != nil {
+				result[key] = value
+			}
+			node.Children = append(node.Children, child)
+		}
+		return result
+	}
+	if choices.Keep(node.Path) {
+		return local
+	}
+	return incoming
 }

@@ -229,3 +229,41 @@ func TestCreationLockThroughNativeTransfer(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferScopedDecisions(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferProposal"
+	source := func(title, amount, stage string) obj {
+		return obj{"format": "mpcrm.configuration", "version": 1, "records": []obj{}, "objects": obj{key: obj{
+			"settings": obj{"titleField": title},
+			"fields":   obj{"amount": obj{"type": "short_text", "settings": obj{"defaultValue": amount}}, "stage": obj{"type": "short_text", "settings": obj{"defaultValue": stage}}},
+		}}}
+	}
+	apply := func(pack obj, choices obj) transfer.NativeReview {
+		t.Helper()
+		var preview transfer.NativeReview
+		in := obj{"package": pack, "choices": choices}
+		web.call("POST", route+"preview", in, 200, &preview)
+		if preview.Digest == "" {
+			t.Fatal(preview)
+		}
+		in["digest"] = preview.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		return preview
+	}
+	apply(source("name", "local", "local"), obj{})
+	base := "/objects/" + key
+	result := apply(source("stage", "incoming", "incoming"), obj{base: "keep", base + "/fields/amount": "replace"})
+	if len(result.Objects) != 1 {
+		t.Fatal(result)
+	}
+	var pack obj
+	web.call("POST", route+"export", obj{"objects": []string{key}}, 200, &pack)
+	doc := pack["objects"].(obj)[key].(obj)
+	fields := doc["fields"].(obj)
+	if doc["settings"].(obj)["titleField"] != "name" || fields["amount"].(obj)["settings"].(obj)["defaultValue"] != "incoming" || fields["stage"].(obj)["settings"].(obj)["defaultValue"] != "local" {
+		t.Fatal(doc)
+	}
+}

@@ -164,6 +164,11 @@ func importSelection(body map[string]any, apply bool) (in transfer.NativeImport,
 			if in.Records, ok = transferList(value, records.ValidID); !ok {
 				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 			}
+		case "choices":
+			in.Choices, err = importChoices(value)
+			if err != nil {
+				return in, err
+			}
 		case "replacements", "decisions":
 			entries, ok := value.(map[string]any)
 			if !ok {
@@ -301,4 +306,19 @@ func nativePackage(value any) (pack transfer.Package, err error) {
 		}
 	}
 	return pack, nil
+}
+
+func importChoices(value any) (transfer.Choices, error) {
+	items, ok := value.(map[string]any)
+	if !ok {
+		return nil, records.ErrInvalid
+	}
+	out := transfer.Choices{}
+	for path, raw := range items {
+		if !strings.HasPrefix(path, "/") || len(path) > 2048 || (raw != "keep" && raw != "replace") {
+			return nil, records.ErrInvalid
+		}
+		out[path] = raw.(string)
+	}
+	return out, nil
 }
