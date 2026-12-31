@@ -441,3 +441,43 @@ func TestTransferRecordDecisions(t *testing.T) {
 		t.Fatal("identical record", got)
 	}
 }
+
+func TestTransferCatalogIdentity(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const key = "TransferChoice"
+	local, foreign := records.NewID(), records.NewID()
+	pack := func(id string, options []string) obj {
+		return obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{key: obj{"fields": obj{"tier": obj{"type": "enum", "settings": obj{"optionSource": obj{"kind": "catalog", "catalogId": id}}}}}}, "records": []obj{}, "catalogs": obj{id: obj{"key": "serviceLevel", "name": "Level", "names": obj{}, "options": options}}}
+	}
+	apply := func(bundle obj, choices obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		in := obj{"package": bundle, "choices": choices}
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		return review
+	}
+	apply(pack(local, []string{"a", "b"}), obj{})
+	if r := apply(pack(foreign, []string{"a", "b"}), obj{}); len(r.Differences)+len(r.Objects)+len(r.Catalogs) != 0 {
+		t.Fatal("equal lists", r)
+	}
+	incoming := pack(foreign, []string{"b", "a"})
+	if r := apply(incoming, obj{"/catalogs/" + local: "keep"}); len(r.Differences) != 1 || len(r.Catalogs) != 0 {
+		t.Fatal("local list", r)
+	}
+	if r := apply(incoming, obj{}); len(r.Differences) != 1 || len(r.Catalogs) != 1 || r.Catalogs[0] != local {
+		t.Fatal("incoming list", r)
+	}
+	var result transfer.Package
+	web.call("POST", route+"export", obj{"objects": []string{key}}, 200, &result)
+	var list struct{ Options []string }
+	if json.Unmarshal(result.Catalogs[local], &list) != nil || !reflect.DeepEqual(list.Options, []string{"b", "a"}) {
+		t.Fatal("order not restored")
+	}
+}

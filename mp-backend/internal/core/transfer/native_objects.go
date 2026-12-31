@@ -61,6 +61,15 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 	files := current.SourceFiles()
 	var installed map[string]metadata.OptionCatalog
 	catalogIssues := map[string]string{}
+	references := map[string]string{}
+	if choices != nil && len(packaged) > 0 {
+		installed = current.Definitions().OptionCatalogs
+		var err error
+		packaged, references, err = alignCatalogs(installed, packaged)
+		if err != nil {
+			return ImportDefinitions{}, err
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(objects)) {
 		if !metadata.ValidObjectKey(key) {
 			return ImportDefinitions{}, records.ErrInvalid
@@ -104,6 +113,12 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 			}
 			for _, name := range slices.Sorted(maps.Keys(members)) {
 				value := members[name]
+				if group == "fields" {
+					if target := references[fieldCatalogID(value)]; target != "" {
+						doc, _ := value.(map[string]any)
+						property(property(doc, "settings"), "optionSource")["catalogId"] = target
+					}
+				}
 				path := "/" + group + "/" + name
 				if choices != nil && exists && !keep[key] {
 					old, found := prior[name]
@@ -135,7 +150,7 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 						continue
 					}
 					if id := fieldCatalogID(value); id != "" {
-						if len(catalogIssues) == 0 {
+						if installed == nil {
 							installed = current.Definitions().OptionCatalogs
 						}
 						// Compare a shared list once, then report every affected field.
@@ -144,6 +159,17 @@ func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[st
 							code, err = changes.includeCatalog(id, installed, packaged)
 							if err != nil {
 								return ImportDefinitions{}, err
+							}
+							if choices != nil && code == "different_definition" {
+								path := "/catalogs/" + id
+								out.Differences = append(out.Differences, Difference{Path: path, Kind: "catalog", Label: installed[id].Name})
+								if !choices.Keep(path) {
+									if err = current.ValidateCatalogEdit(id, packaged[id]); err != nil {
+										return ImportDefinitions{}, err
+									}
+									changes.Catalogs[id] = packaged[id]
+								}
+								code = ""
 							}
 							catalogIssues[id] = code
 						}
@@ -341,4 +367,41 @@ func mergeDifference(node *Difference, choices Choices, local, incoming any) any
 		return local
 	}
 	return incoming
+}
+
+// A stable catalog key can identify the destination list even when the two
+// installations allocated different UUIDs. Conflicting identities are never
+// resolved by display name or by order of appearance.
+func alignCatalogs(installed map[string]metadata.OptionCatalog, packed map[string]json.RawMessage) (map[string]json.RawMessage, map[string]string, error) {
+	keys := map[string]string{}
+	for id, list := range installed {
+		if list.Key != "" {
+			keys[list.Key] = id
+		}
+	}
+	out := map[string]json.RawMessage{}
+	refs := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(packed)) {
+		raw := packed[id]
+		var list metadata.OptionCatalog
+		if json.Unmarshal(raw, &list) != nil {
+			return nil, nil, records.ErrInvalid
+		}
+		identity := id
+		if local, ok := installed[id]; ok && local.Key != list.Key && local.Key != "" {
+			return nil, nil, &records.FieldError{Path: "/catalogs/" + id + "/key", Code: "incompatible_mapping"}
+		}
+		if stable := keys[list.Key]; stable != "" && stable != id {
+			if _, used := installed[id]; used {
+				return nil, nil, &records.FieldError{Path: "/catalogs/" + id, Code: "incompatible_mapping"}
+			}
+			identity = stable
+			refs[id] = stable
+		}
+		if _, ambiguous := out[identity]; ambiguous {
+			return nil, nil, &records.FieldError{Path: "/catalogs/" + id, Code: "incompatible_mapping"}
+		}
+		out[identity] = raw
+	}
+	return out, refs, nil
 }
