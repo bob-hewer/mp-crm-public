@@ -143,11 +143,9 @@ func fieldScopes(object string, d metadata.RecordAccess, action string) metadata
 }
 
 func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
-	// The standard role is immutable. Assigning it to users and groups
-	// remains a normal administrative relationship edit.
-	if ref.Object == "Role" && ref.ID == metadata.GeneralRoleID && action == "update" {
+	if action == "update" {
 		for _, field := range fields {
-			if field != "users" && field != "groups" {
+			if !t.cat.RecordFieldEditable(ref.Object, ref.ID, field) {
 				return records.ErrForbidden
 			}
 		}

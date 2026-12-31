@@ -730,7 +730,7 @@ it('shows General read-only and publishes edits to multiple roles together, pres
   const reader = 'c6bcaf84-2014-4393-b9ae-b7c5ca82c4c8'
   const roleId = 'c52340d6-9558-457b-bd10-3a4abd2ee00a'
   const original = {
-    revision, defaultRoleId: 'aa5372ce-facc-4257-a5c2-4702b0ad002e', availableScopes: ['all', 'own'], ownerField: 'assignee',
+    revision, defaultRoleId: 'aa5372ce-facc-4257-a5c2-4702b0ad002e', protectedRoleIds: ['aa5372ce-facc-4257-a5c2-4702b0ad002e'], availableScopes: ['all', 'own'], ownerField: 'assignee',
     grants: [
       { roleId, action: 'read', scope: 'all', fields: ['name'] },
       { roleId: 'aa5372ce-facc-4257-a5c2-4702b0ad002e', action: 'delete', scope: 'all' },
@@ -1762,7 +1762,7 @@ it('edits permissions without changing ownership, General or unlisted fields', a
   const read = { roleId: other, action: 'read', scope: 'all' }
   const grant = { roleId: other, action: 'update', scope: 'group', fields: ['name', 'code'],
     fieldAccess: { name: 'own' }, attributeAccess: { name: 'all' } }
-  const original = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], groupField: 'team', grants: [general, read, grant] }
+  const original = { revision, defaultRoleId: roleId, protectedRoleIds: [roleId], availableScopes: ['all', 'own'], groupField: 'team', grants: [general, read, grant] }
   const item = { ...custom, fields: [
     { key: 'name', open: true, grantActions: ['read', 'update'], attributes: [{ key: 'name', role: 'value', open: true }] },
     { key: 'team', open: true, scopeTarget: 'Group' },
@@ -1827,7 +1827,7 @@ it('keeps the field access draft on conflict and never grants more than object a
     { roleId: editor, action: 'create', scope: 'all' },
   ]
   const item = { ...custom, fields: [{ ...codeField, grantActions: ['read', 'create', 'update'] }] }
-  const original = { revision, defaultRoleId: general, availableScopes: ['all', 'own'], grants }
+  const original = { revision, defaultRoleId: general, protectedRoleIds: [general], availableScopes: ['all', 'own'], grants }
   const { calls, published } = mount((url, init) => {
     if (url === path) return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({ error: 'forbidden' }, { status: 403 })
