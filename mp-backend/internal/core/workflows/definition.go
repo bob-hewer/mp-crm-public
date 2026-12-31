@@ -330,6 +330,7 @@ type ActionLaunch struct {
 }
 
 type Receipt struct {
+	Inline   bool            `json:"inline,omitempty"`
 	ID       string          `json:"id,omitempty"`
 	Version  int64           `json:"version"`
 	Launches *[]ActionLaunch `json:"launches,omitempty"`

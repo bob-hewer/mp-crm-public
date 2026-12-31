@@ -67,6 +67,7 @@ it('sends typed input for a record action with a stable key on retry', async () 
     expect(headers.get('X-CSRF-Token')).toBe('csrf')
     keys.push(headers.get('Idempotency-Key'))
     if (keys.length === 1) throw new TypeError('network')
+    if (keys.length === 2) return new Response(null, { status: 403 })
     return Response.json({ id: processId, version: 3 }, { status: 202 })
   })
   await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
@@ -76,13 +77,15 @@ it('sends typed input for a record action with a stable key on retry', async () 
   await userEvent.click(await screen.findByRole('button', { name: 'Run' }))
   await screen.findByRole('alert')
   await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled())
+  await userEvent.click(screen.getByRole('button', { name: 'Run' }))
   await screen.findByText('Process started')
   expect(screen.queryByText(processId)).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Check status' }))
   expect(await screen.findByText('Running · Review the offer')).toBeVisible()
   expect(keys[0]).toBeTruthy()
-  expect(keys[1]).toBe(keys[0])
-  expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(2)
+  expect(keys).toEqual([keys[0], keys[0], keys[0]])
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(3)
 })
 
 it('only sends an explicit decision for the selected assignment using its current node', async () => {
@@ -231,11 +234,11 @@ it('holds a record button during reconnect and starts the current publication wi
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-it('rechecks a pending first step promptly without scanning unrelated assignments', async () => {
+it.each([false, true])('follows the accepted inline question even with stale discovery (%s)', async stale => {
   let reads = 0
   const mock = vi.fn(async (url: string) => {
-    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
-    if (url.endsWith('/run')) return Response.json({ version: 3, id: processId })
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: !stale, parameters: undefined }] })
+    if (url.endsWith('/run')) return Response.json(stale ? { version: 4, inline: true, id: processId } : { version: 3, id: processId })
     if (url.endsWith('/' + processId)) return Response.json(++reads === 1
       ? { id: processId, object: action.object, process: 'review', node: 'accept', status: 'pending' }
       : { ...assignment, delivery: 'inline', task: { title: 'Approve offer' } })
@@ -390,4 +393,28 @@ it('binds every rejected action parameter and preserves the other explanation du
   await userEvent.type(screen.getByLabelText('Quantity'), '5')
   expect(quantity).not.toBeInTheDocument()
   expect(amount).toBeVisible()
+})
+
+it('keeps an uncertain action across receipt denial and starts fresh only after a known outcome', async () => {
+  const attempts: RequestInit[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
+    attempts.push(init)
+    if (attempts.length === 2) throw new TypeError('lost')
+    if ([1, 3].includes(attempts.length)) return new Response(null, { status: 403 })
+    return Response.json({ id: processId, version: 3 }, { status: 202 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  const button = await screen.findByRole('button', { name: 'Make offer' })
+  for (let i = 0; i < 5; i++) {
+    await userEvent.click(button)
+    await waitFor(() => expect(button).toBeEnabled())
+  }
+  const keys = attempts.map(init => new Headers(init.headers).get('Idempotency-Key'))
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys.slice(1, 4)).toEqual([keys[1], keys[1], keys[1]])
+  expect(attempts.slice(1, 4).map(init => JSON.parse(String(init.body)))).toEqual([{ id }, { id }, { id }])
+  expect(keys[4]).not.toBe(keys[1])
 })

@@ -384,19 +384,21 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       if (live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
       // Capture values at submission but use the version at the head of the queue.
       const body = { version: currentVersion, ...changes }
-      const idempotencyKey = crypto.randomUUID()
       const finish = beginWrite(object, id, body.version, fields)
       let confirmed: RecordRow | undefined
       try {
         const receipt = Symbol()
-        const submit = () => request(url, { method, body, csrfToken, idempotencyKey }, signal)
-        const response = await submit().catch(async error => {
-          // A lost response can follow a committed graph. Replay once with the
-          // exact command before treating the acknowledgement as uncertain.
-          if (error instanceof TypeError && !signal?.aborted) {
+        async function submit(body: object) {
+          const idempotencyKey = crypto.randomUUID()
+          const command = { method, body, csrfToken, idempotencyKey }
+          try {
+            return await request(url, command, signal)
+          } catch (error) {
+            // Replay only the exact command whose response was lost.
+            if (!(error instanceof TypeError) || signal?.aborted) throw error
             try {
-              if (method !== 'PATCH') return await submit()
-              const replay = await requestRaw(url, { method, body, csrfToken, idempotencyKey, minimalReceipt: true }, signal)
+              if (method !== 'PATCH') return await request(url, command, signal)
+              const replay = await requestRaw(url, { ...command, minimalReceipt: true }, signal)
               if (replay.status !== 204) return await replay.json()
               if (replay.headers.get('Preference-Applied') === 'return=minimal') return receipt
               throw new Error('Missing receipt marker')
@@ -405,6 +407,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
               throw new UnconfirmedWrite('Unable to confirm the original write', { cause })
             }
           }
+        }
+        const response = await submit(body).catch(async error => {
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
@@ -414,7 +418,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
           signal?.throwIfAborted()
           if (!writable || currentVersion === receiptVersion) throw new RecordRequestError(403)
           if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
-          return request(url, { method, body: { ...body, rebook }, csrfToken, idempotencyKey: crypto.randomUUID() }, signal)
+          return submit({ ...body, rebook })
         })
         signal?.throwIfAborted()
         if (response === receipt) {
