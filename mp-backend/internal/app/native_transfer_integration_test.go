@@ -3,10 +3,12 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/transfer"
 )
@@ -198,4 +200,32 @@ func testCatalogRoundTrip(t *testing.T, server recordTestServer) {
 		t.Fatal("unrelated catalog translations changed")
 	}
 
+}
+
+func TestCreationLockThroughNativeTransfer(t *testing.T) {
+	server := newRecordTestServer(t)
+	web := server.web
+	type obj = map[string]any
+	const key = "Contract"
+	const transferPath = "/api/web/admin/configuration/"
+	pack := obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{key: obj{"fields": obj{
+		"reference": obj{"type": "short_text", "settings": obj{"editability": "read_only_after_create"}},
+	}}}, "records": []obj{}}
+	var review transfer.NativeReview
+	web.call("POST", transferPath+"preview", obj{"package": pack}, 200, &review)
+	web.call("POST", transferPath+"apply", obj{"package": pack, "digest": review.Digest}, 200, nil)
+	public, account := web.issueRecordKey()
+	general := web.get("Role", metadata.GeneralRoleID)
+	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, account.UserID, general.Version), nil, 200, nil)
+	for _, client := range []recordHTTPFixture{web, public} {
+		path := client.recordsPath(key)
+		for _, values := range []obj{{"name": "Empty"}, {"name": "With value", "reference": "Initial"}} {
+			var created records.Row
+			client.call("POST", path, obj{"values": values}, 201, &created)
+			client.call("PATCH", path+"/"+created.ID, obj{"version": created.Version, "values": obj{"reference": "Changed"}}, 403, nil)
+			if saved := client.get(key, created.ID); saved.Values["reference"] != values["reference"] {
+				t.Fatalf("creation-only value changed: %+v", saved)
+			}
+		}
+	}
 }
