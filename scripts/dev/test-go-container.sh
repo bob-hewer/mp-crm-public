@@ -64,7 +64,7 @@ cd "$root"
 cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh \
     mp-backend/internal/postgres/catalog_schema.sql mp-backend/internal/api/v1/openapi.json mp-backend/internal/app/testdata/{legacy-v1.zip,quote.json} \
     mp-backend/internal/core/expressions/testdata/filter-cases.json mp-backend/internal/migrations/testdata/cbbaedc_model.json \
-    mp-backend/tools/webopenapi/drafts.json "$fixture"
+    mp-backend/tools/webopenapi/drafts.json mp-backend/resources/testdata/editor-inventory.json "$fixture"
 if [[ $fresh_only == false ]]; then
     # Mount the historical transfer fixtures only for the offline test run.
     examples=mp-backend/internal/core/transfer/testdata/legacy-entities

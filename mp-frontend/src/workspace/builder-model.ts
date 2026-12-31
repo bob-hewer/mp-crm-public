@@ -500,7 +500,7 @@ export function compileFields(source: Definition, label: string | undefined, add
     else if (field.when) config.rules = { ...objectValue(config.rules), required: [{ field: field.when, op: 'eq', value: true }] }
     else if (field.required) config.required = true
     if (field.catalog) config.optionSource = { kind: 'catalog', catalogId: field.catalog }
-    else if (field.type === 'enum' || field.type === 'multi_enum') {
+    else if (field.options.length || field.type === 'enum' || field.type === 'multi_enum') {
       const options = field.options
       config.options = options
       if (field.pipeline) {
@@ -517,7 +517,7 @@ export function compileFields(source: Definition, label: string | undefined, add
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
 }
 
-function boardFieldAvailable({ settings }: FieldDefinition) {
+export function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
 }
@@ -526,7 +526,7 @@ export function canGroupBoard(field: FieldDefinition) {
   return boardFieldAvailable(field) && field.type === 'enum'
 }
 
-function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
+export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
   const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
   if (field?.type === 'currency' && !field.settings?.currency) return ['count']
   if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {

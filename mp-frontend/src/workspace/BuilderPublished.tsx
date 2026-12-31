@@ -163,7 +163,7 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
   const [label, rename] = useState(() => caption(field))
   const labelTarget = captionTarget(item, i18n.locale, key, true)
   const descriptor = fieldTypes.find(item => item.key === type)
-  const choice = type === 'enum' || type === 'multi_enum'
+  const choice = type === 'enum' || type === 'multi_enum' || allows('options')
   const sourceId = objectValue(settings.optionSource).catalogId
   const catalogId = typeof sourceId === 'string' ? sourceId : ''
   const [edits, setEdits] = useState<CatalogOption[]>()

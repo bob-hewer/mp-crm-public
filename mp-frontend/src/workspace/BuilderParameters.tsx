@@ -133,7 +133,7 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
   const grid = 'grid min-w-0 grid-cols-1 items-end gap-2.5 empty:hidden @min-[26rem]:grid-cols-2'
   function flag(key: string) {
     if (!can(key)) return null
-    return <Toggle label={b(key)} dark={dark} checked={(settings[key] ?? setting(field, key)?.value) === true}
+    return <Toggle label={b(key)} dark={dark} checked={(settings[key] ?? setting(field, key)?.value ?? (key === 'showInFeed')) === true}
       change={value => write(key, value)} />
   }
   function pair(left: ReactNode, right: ReactNode) {

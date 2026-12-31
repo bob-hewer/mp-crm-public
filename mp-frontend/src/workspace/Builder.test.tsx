@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { z } from 'zod'
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -3094,4 +3096,70 @@ it('opens a policy-enabled factory field, writes a sparse override and can reset
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.fields).toEqual({
     memo: { settings: { api: { write: false } } },
   })
+})
+
+it('sets board defaults without configuring a pipeline or changing a board tab', async () => {
+  const item = { ...custom, properties: [...custom.properties,
+    ...['kanbanEnabled', 'kanbanField', 'kanbanColorColumns'].map(key => ({ path: '/settings/' + key, editable: true }))] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
+        fields: { ...authored.fields, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  fireEvent.click(await screen.findByRole('button', { name: 'Kanban settings' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
+  expect((await latestObject(calls)).settings).toEqual({
+    ...authored.settings, kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
+  })
+})
+
+const inventory = z.array(z.object({
+  scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
+  properties: z.string().array(), control: z.literal('switch').optional(),
+})).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
+
+it('connects every server-declared editor and submitter to a client component or hook', async () => {
+  const modules = import.meta.glob<Record<string, unknown>>(['./Builder*.tsx', './TaskFieldScope.tsx', './*-publication.ts',
+    '!./*.test.tsx', '!./*.stories.tsx'])
+  for (const reference of new Set(inventory.flatMap(({ editor, save }) => [editor, save]))) {
+    const [file, name] = reference.split('.')
+    const load = modules['./' + file + '.tsx'] ?? modules['./' + file + '.ts']
+    expect(load, reference).toBeTypeOf('function')
+    expect((await load())[name], reference).toBeTypeOf('function')
+  }
+})
+
+it('renders the inventoried field switches and writes explicit values through one save', async () => {
+  const keys = inventory.filter(item => item.control === 'switch').flatMap(item => item.properties)
+  const i18n = createI18n(['en'])
+  const field = { key: 'code', open: true, properties: [
+    { path: '/type', editable: false, value: 'short_text' },
+    { path: '/settings/label', editable: false, value: 'Code' },
+    ...keys.map(key => ({ path: '/settings/' + key, editable: true })),
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [{ ...custom, fields: [field] }] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: authored },
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
+  const expected: Record<string, boolean> = {}
+  for (const key of keys.sort((a, b) => Number(b === 'hidden') - Number(a === 'hidden'))) {
+    const control = screen.getByRole('switch', { name: i18n._('builder.' + key) })
+    expect(control).toBeEnabled()
+    fireEvent.click(control)
+    expected[key] = control.getAttribute('aria-checked') === 'true'
+  }
+  await click('Apply changes')
+  await autosaved(calls)
+  const next = JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order
+  expect(next.fields.code.settings).toMatchObject(expected)
+  expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')).toHaveLength(1)
 })
