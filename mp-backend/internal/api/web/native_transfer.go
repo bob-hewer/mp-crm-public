@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -35,36 +39,33 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 	export := strings.HasSuffix(r.URL.Path, "/export")
 	limit := int64(maxMetadataChangeBytes)
 	if !export {
-		limit += transfer.NativeMaxBytes
+		limit += transfer.SystemMaxBytes
 	}
 	if r.ContentLength > limit {
 		reject(w, 413, "request_too_large")
 		return
 	}
-	var raw json.RawMessage
-	if !decodeLimitedBody(w, r, &raw, "invalid_import", limit) {
+	body, size, err := readTransferBody(w, r, limit)
+	if err != nil {
+		var large *http.MaxBytesError
+		if errors.As(err, &large) {
+			reject(w, 413, "request_too_large")
+		} else {
+			reject(w, 400, "invalid_import")
+		}
 		return
 	}
-	// A large import can spend the extra MiB only on its envelope. Check
-	// the package as transmitted before normalizing JSON or staging changes.
-	if len(raw) > maxMetadataChangeBytes {
-		var envelope struct {
-			Package json.RawMessage `json:"package"`
-		}
-		if json.Unmarshal(raw, &envelope) != nil {
-			reject(w, 400, "invalid_import")
-			return
-		}
-		if len(envelope.Package) > transfer.NativeMaxBytes || len(raw)-len(envelope.Package) > maxMetadataChangeBytes {
-			reject(w, 413, "request_too_large")
-			return
-		}
+	if body == nil {
+		return
 	}
-	// The package, record array and node add three levels inside the
-	// request. Keep exact numeric tokens and reject nested duplicate names.
-	body, err := jsonutil.ParseObjectWithDepth(raw, jsonutil.MaxDepth+4)
-	if err != nil {
-		reject(w, 400, "invalid_import")
+	pack, _ := body["package"].(map[string]any)
+	full := export && body["mode"] == "full" || !export && pack["format"] == transfer.SystemFormat
+	if !export && (size > transfer.SystemMaxBytes || !full && size > transfer.NativeMaxBytes) {
+		reject(w, 413, "request_too_large")
+		return
+	}
+	if full {
+		systemTransfer(w, r, ctx, p, publisher, store, body, export)
 		return
 	}
 	if export {
@@ -73,7 +74,7 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 		source, editor := body["sourceOnly"]
 		delete(body, "sourceOnly")
 		req, ok := exportSelection(body)
-		if !ok || editor && (source != true || len(req.Objects) != 1 || req.Records != nil) {
+		if !ok || editor && (source != true || len(req.Objects) != 1 || req.Records != nil || req.Mode != "" || req.Roles != nil || req.IncludeResources) {
 			reject(w, 400, "invalid_import")
 			return
 		}
@@ -112,6 +113,19 @@ func transferList(value any, valid func(string) bool) ([]string, bool) {
 func exportSelection(body map[string]any) (out transfer.ExportRequest, ok bool) {
 	for key, value := range body {
 		switch key {
+		case "mode":
+			if value != "selective" {
+				return out, false
+			}
+			out.Mode = "selective"
+		case "roles":
+			if out.Roles, ok = transferList(value, records.ValidID); !ok {
+				return out, false
+			}
+		case "includeResources":
+			if out.IncludeResources, ok = value.(bool); !ok {
+				return out, false
+			}
 		case "objects":
 			if out.Objects, ok = transferList(value, metadata.ValidObjectKey); !ok {
 				return out, false
@@ -163,6 +177,10 @@ func importSelection(body map[string]any, apply bool) (in transfer.NativeImport,
 		case "records":
 			if in.Records, ok = transferList(value, records.ValidID); !ok {
 				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
+			}
+		case "roles":
+			if !strictSelection(value, &in.Roles) {
+				return in, records.ErrInvalid
 			}
 		case "choices":
 			in.Choices, err = importChoices(value)
@@ -248,6 +266,10 @@ func nativePackage(value any) (pack transfer.Package, err error) {
 	doc, _ := value.(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(doc)) {
 		switch key {
+		case "roles":
+			if !strictSelection(doc[key], &pack.Roles) {
+				return pack, records.ErrInvalid
+			}
 		case "format", "version", "objects", "records", "catalogs":
 		default:
 			return pack, unknownProperty("", key)
@@ -321,4 +343,76 @@ func importChoices(value any) (transfer.Choices, error) {
 		out[path] = raw.(string)
 	}
 	return out, nil
+}
+
+func strictSelection[T any](value any, dst *map[string]T) bool {
+	entries, ok := value.(map[string]any)
+	if !ok || len(entries) > records.MaxRequestRecords {
+		return false
+	}
+	for id := range entries {
+		if !records.ValidID(id) {
+			return false
+		}
+	}
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode(dst) == nil
+}
+
+// Read the envelope one member at a time. Decoding the entire import into
+// a RawMessage would duplicate the encrypted archive before decoding it.
+func readTransferBody(w http.ResponseWriter, r *http.Request, limit int64) (map[string]any, int64, error) {
+	typ, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
+	if err != nil || typ != "application/json" {
+		reject(w, 415, "unsupported_media_type")
+		return nil, 0, nil
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.UseNumber()
+	token, err := dec.Token()
+	if err != nil {
+		return nil, 0, err
+	}
+	if token != json.Delim('{') {
+		return nil, 0, records.ErrInvalid
+	}
+	var size int64
+	body := map[string]any{}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, 0, err
+		}
+		name, ok := key.(string)
+		if _, duplicate := body[name]; !ok || duplicate {
+			return nil, 0, records.ErrInvalid
+		}
+		start := dec.InputOffset()
+		value, err := jsonutil.ReadValue(dec, jsonutil.MaxDepth+3)
+		if err != nil {
+			return nil, 0, err
+		}
+		if name == "package" {
+			size = dec.InputOffset() - start - 1
+		}
+		body[name] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, 0, err
+	}
+	if dec.InputOffset()-size > maxMetadataChangeBytes {
+		return nil, 0, &http.MaxBytesError{Limit: maxMetadataChangeBytes}
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			err = records.ErrInvalid
+		}
+		return nil, 0, err
+	}
+	return body, size, nil
 }

@@ -267,3 +267,69 @@ func TestTransferScopedDecisions(t *testing.T) {
 		t.Fatal(doc)
 	}
 }
+
+func TestTransferPartialRoles(t *testing.T) {
+	type obj = map[string]any
+	const route = "/api/web/admin/configuration/"
+	const rolePath = "/api/web/admin/acl/roles/"
+	const order = "TransferOrder"
+	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
+		t.Helper()
+		var review transfer.NativeReview
+		web.call("POST", route+"preview", in, 200, &review)
+		if review.Digest == "" {
+			t.Fatal(review)
+		}
+		in["digest"] = review.Digest
+		web.call("POST", route+"apply", in, 200, nil)
+		delete(in, "digest")
+		return review
+	}
+	role := func(web recordHTTPFixture, key, name string) string {
+		t.Helper()
+		var row records.Row
+		web.call("POST", web.recordsPath("Role"), obj{"values": obj{"name": name, "key": key}}, 201, &row)
+		return row.ID
+	}
+	inspect := func(web recordHTTPFixture, key string) metadata.RoleInspection {
+		t.Helper()
+		var out metadata.RoleInspection
+		web.call("GET", rolePath+key, nil, 200, &out)
+		return out
+	}
+	apply(src, obj{"package": obj{"format": "mpcrm.configuration", "version": 1, "objects": obj{order: obj{"fields": obj{"price": obj{"type": "decimal"}}}}, "records": []obj{}}})
+	from := role(src, "seller", "Same")
+	src.grantRole("seller", func(d *metadata.RoleTemplate) { d.Admin["crm"]["read"] = true }, map[string][]string{order: {"read", "update"}, "Task": {"read"}})
+	local := role(dst, "manager", "Local")
+	dst.grantRole("manager", nil, map[string][]string{"Task": {"read"}})
+	same := role(dst, "other", "Same")
+	var pack obj
+	src.call("POST", route+"export", obj{"mode": "selective", "objects": []string{order}, "roles": []string{from}, "includeResources": true}, 200, &pack)
+	permission := "/objects/" + order + "/read"
+	selection := obj{"package": pack, "choices": obj{}, "roles": obj{from: obj{"action": "merge", "target": local, "permissions": []string{permission, "/admin/crm/read"}}}}
+	apply(dst, selection)
+	got := inspect(dst, "manager")
+	grants := got.Policies[order].Grants
+	if len(grants) != 1 || grants[0].Action != "read" || grants[0].RoleID != local || !got.Definition.Admin["crm"]["read"] || len(got.Policies["Task"].Grants) != 1 {
+		t.Fatal(got)
+	}
+	if other := inspect(dst, "other"); other.RoleID != same || len(other.Policies[order].Grants) > 0 {
+		t.Fatal(other)
+	}
+	if review := apply(dst, selection); len(review.Settings)+len(review.Differences) != 0 {
+		t.Fatal("repeat", review)
+	}
+	selection["roles"] = obj{from: obj{"action": "create", "name": "Imported", "permissions": []string{permission}, "fields": obj{permission: []string{"name"}}}}
+	apply(dst, selection)
+	created := inspect(dst, "seller")
+	g := created.Policies[order].Grants
+	if len(g) != 1 || g[0].Action != "read" || created.Definition.Admin["crm"]["read"] || len(created.Policies["Task"].Grants) != 0 || !reflect.DeepEqual(g[0].Fields, []string{"name"}) {
+		t.Fatal(created)
+	}
+	selection["roles"] = obj{from: obj{"action": "skip"}}
+	apply(dst, selection)
+	if after := inspect(dst, "seller"); !reflect.DeepEqual(after.Policies, created.Policies) {
+		t.Fatal("skip changed role")
+	}
+}

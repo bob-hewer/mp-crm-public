@@ -20,6 +20,7 @@ const NativeMaxBytes = 16 << 20
 // Package describes logical objects and writable inputs. The source server's
 // private file paths, ACLs, database identities and revision headers stay there.
 type Package struct {
+	Roles    map[string]PortableRole    `json:"roles,omitempty"`
 	Format   string                     `json:"format"`
 	Version  int                        `json:"version"`
 	Objects  map[string]json.RawMessage `json:"objects"`
@@ -28,19 +29,23 @@ type Package struct {
 }
 
 type ExportRequest struct {
-	Objects []string            `json:"objects,omitempty"`
-	Records map[string][]string `json:"records,omitempty"`
+	Mode             string              `json:"mode,omitempty"`
+	Roles            []string            `json:"roles,omitempty"`
+	IncludeResources bool                `json:"includeResources,omitempty"`
+	Objects          []string            `json:"objects,omitempty"`
+	Records          map[string][]string `json:"records,omitempty"`
 }
 
 type NativeImport struct {
-	Choices      Choices           `json:"choices"`
-	Package      Package           `json:"package"`
-	Objects      []string          `json:"objects,omitempty"`
-	Records      []string          `json:"records,omitempty"`
-	Decisions    map[string]string `json:"decisions,omitempty"`
-	Replacements map[string]string `json:"replacements,omitempty"`
-	KeepExisting []string          `json:"keepExisting,omitempty"`
-	Digest       string            `json:"digest,omitempty"`
+	Roles        map[string]RoleChoice `json:"roles,omitempty"`
+	Choices      Choices               `json:"choices"`
+	Package      Package               `json:"package"`
+	Objects      []string              `json:"objects,omitempty"`
+	Records      []string              `json:"records,omitempty"`
+	Decisions    map[string]string     `json:"decisions,omitempty"`
+	Replacements map[string]string     `json:"replacements,omitempty"`
+	KeepExisting []string              `json:"keepExisting,omitempty"`
+	Digest       string                `json:"digest,omitempty"`
 }
 
 type Conflict struct {
@@ -77,7 +82,7 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 	if current == nil {
 		return Package{}, records.ErrUnavailable
 	}
-	if len(request.Objects)+len(request.Records) == 0 || len(request.Objects) > records.MaxRequestRecords {
+	if len(request.Objects)+len(request.Records) == 0 && (len(request.Roles) == 0 || !request.IncludeResources) || len(request.Objects) > records.MaxRequestRecords {
 		return Package{}, records.ErrInvalid
 	}
 	ids := map[string]bool{}
@@ -147,6 +152,9 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 			pack.Records = append(pack.Records, node)
 		}
 	}
+	if err := pack.exportRoles(ctx, p, repo, current, request); err != nil {
+		return Package{}, err
+	}
 	if raw, err := json.Marshal(pack); err != nil || len(raw) > NativeMaxBytes {
 		return Package{}, records.ErrInvalid
 	}
@@ -194,7 +202,7 @@ func (in NativeImport) selected() (map[string]json.RawMessage, []records.Node, e
 			delete(ids, row.ID)
 		}
 	}
-	if len(ids) > 0 || len(rows)+len(objects) == 0 {
+	if len(ids) > 0 || len(rows)+len(objects) == 0 && len(pack.Roles) == 0 {
 		return nil, nil, &records.FieldError{Path: "/records", Code: "incompatible_mapping"}
 	}
 	return objects, rows, nil
@@ -238,6 +246,16 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		} else {
 			out.Objects = slices.Sorted(maps.Keys(changes.Objects))
 			out.Catalogs = slices.Sorted(maps.Keys(changes.Catalogs))
+		}
+	}
+	changes.Roles, err = in.roleChanges(ctx, p, repo, candidate, objects, &out)
+	if err != nil {
+		return empty, err
+	}
+	if len(changes.Roles) > 0 {
+		candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
+		if err != nil {
+			return empty, err
 		}
 	}
 	importedRows, external, err := in.resolve(candidate, rows, &out)

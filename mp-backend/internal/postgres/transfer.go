@@ -90,8 +90,9 @@ func (r *RecordRepository) ImportRecords(ctx context.Context, p access.Principal
 
 // A configuration transfer uses the publisher's transaction. Bad record
 // values or dependencies reject both the DDL and every imported page.
-func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node, check *records.ImportCheck, totals transfer.Totals) error {
-	return s.publishObjects(ctx, c, base, p, catalogOperation{importRows: func(tx pgx.Tx) error {
+func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, pages [][]records.Node, check *records.ImportCheck, in transfer.ImportDefinitions) error {
+	totals := transfer.Totals{Objects: len(in.Objects), Catalogs: len(in.Catalogs)}
+	op := catalogOperation{importRows: func(tx pgx.Tx) error {
 		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
 			return err
 		}
@@ -115,7 +116,45 @@ func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base s
 			return err
 		}
 		return t.acceptImport(pages, totals)
-	}})
+	}}
+	if len(in.Roles) == 0 {
+		return s.publishObjects(ctx, c, base, p, op)
+	}
+	initialized := metadata.RoleKeys{}
+	for _, role := range in.Roles {
+		if role.Create {
+			initialized[role.Key] = role.ID
+		}
+	}
+	op.scheduleEditor = &p
+	return s.publishCatalog(ctx, c.WithInitializedRoles(initialized, false), false, base, op, func(ctx context.Context, tx pgx.Tx) error {
+		prior := s.recordModel.Load()
+		if prior == nil || prior.cat.Digest() != base {
+			return metadata.ErrRevisionConflict
+		}
+		t := newRecordTx(ctx, tx, prior, p, records.GraphRules{})
+		if err := t.authorizeImport(base); err != nil {
+			return err
+		}
+		if err := requireProtectionEditor(ctx, tx, p, prior.cat, c); err != nil {
+			return err
+		}
+		t.suppressWorkflows = true
+		t.rolePublisher = true
+		for _, role := range in.Roles {
+			ref := records.Ref{Object: "Role", ID: role.ID}
+			if !role.Create {
+				if err := t.requireActive(ref); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := t.newGraph(ref).saveChange(records.Change{Values: map[string]any{"name": role.Name, "key": role.Key}}); err != nil {
+				return recordError(err)
+			}
+		}
+		return t.flushHistory()
+	})
 }
 
 func (t *recordTx) acceptImport(pages [][]records.Node, totals transfer.Totals) error {

@@ -40,6 +40,9 @@ func runTransfer(w http.ResponseWriter, ctx context.Context, history transfer.Hi
 	if pack, ok := result.(transfer.Package); ok && err == nil {
 		total = transfer.Totals{Objects: len(pack.Objects), Catalogs: len(pack.Catalogs), Records: len(pack.Records)}
 	}
+	if pack, ok := result.(transfer.SystemPackage); ok && err == nil {
+		total = pack.Totals
+	}
 	// Import success belongs to the publication transaction. A canceled
 	// browser request must not prevent recording a rollback or export.
 	review, legacy := result.(transfer.Review)
