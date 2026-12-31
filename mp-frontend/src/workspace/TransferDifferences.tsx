@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { useBuilderLabels } from './BuilderFields'
-import type { Choices, Difference } from './builder-transfer'
+import type { Choices, Difference, Review } from './builder-transfer'
 
 type TreeProps = {
   dark: boolean
@@ -64,5 +64,26 @@ export function TransferDifferences({ disabled, ...props }: TreeProps & { disabl
   return <>
     <ButtonControl label={b('differences')} appearance={action} disabled={disabled} onClick={() => show(true)} />
     {open && <DifferenceDialog {...props} close={() => show(false)} change={next => { show(false); props.change(next) }} />}
+  </>
+}
+
+function LossDetails({ dark, title, items }: { dark: boolean; title: string; items: string[] }) {
+  const [limit, show] = useState(50)
+  const { t, action } = useBuilderLabels(dark)
+  if (!items.length) return null
+  return <details className="wrap-anywhere">
+    <summary className="cursor-pointer font-semibold">{title} · {items.length}</summary>
+    <ul className="pl-5 text-sm">{items.slice(0, limit).map(item => <li key={item}>{item}</li>)}</ul>
+    {items.length > limit && <ButtonControl label={t('more')} appearance={action} onClick={() => show(limit + 50)} />}
+  </details>
+}
+
+export function TransferLosses({ dark, losses }: { dark: boolean; losses: NonNullable<Review['losses']> }) {
+  const { b } = useBuilderLabels(dark)
+  return <>
+    <LossDetails dark={dark} title={b('systemObjects')} items={losses.objects} />
+    <LossDetails dark={dark} title={b('systemFields')} items={losses.fields} />
+    <LossDetails dark={dark} title={b('systemRecords')} items={Object.entries(losses.records)
+      .flatMap(([object, ids]) => ids.map(id => object + ' · ' + id))} />
   </>
 }

@@ -97,7 +97,7 @@ function included(path: string, objects: string[]) {
 }
 
 export function missingScope({ permissions, fields }: RoleScope) {
-  return !permissions?.length && !!permissions || Object.values(fields ?? {}).some(keys => !keys.length)
+  return permissions?.length === 0 || Object.values(fields ?? {}).some(keys => !keys.length)
 }
 
 // Keep the draft scope across object selection changes, but never submit a

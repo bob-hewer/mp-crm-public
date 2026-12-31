@@ -172,3 +172,164 @@ test('transfers interface translations independently of definitions', async ({ p
   await preview.click()
   await expect(page.getByRole('button', { name: 'Apply configuration' })).toBeEnabled()
 })
+
+const full = { format: 'mpcrm.system', version: 1, archive: 'Y2lwaGVydGV4dA==' }
+const password = 'separate sample phrase'
+const losses = { objects: [], fields: [], records: {} }
+const restored = { ...summary, records: 932, losses }
+const systemFile = { name: 'system.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(full)) }
+
+test('downloads a protected full package and restores a clean installation in one action', async ({ page, iam }) => {
+  await page.route('**/api/web/admin/configuration/export', route => {
+    expect(route.request().postDataJSON()).toEqual({ mode: 'full', password })
+    return route.fulfill({ json: full })
+  })
+  await page.goto('/crm/settings/export')
+  await page.getByRole('combobox', { name: 'Transfer mode' }).click()
+  await page.getByRole('option', { name: 'Entire system' }).click()
+  await expect(page.getByRole('combobox', { name: 'Object definitions' })).toHaveCount(0)
+  const passphrase = page.getByLabel(/Package password/)
+  await expect(passphrase).toHaveAttribute('type', 'password')
+  await passphrase.fill('short')
+  const download = page.getByRole('button', { name: 'Download encrypted package' })
+  await expect(download).toBeDisabled()
+  await passphrase.fill(password)
+  const saving = page.waitForEvent('download')
+  await download.click()
+  const file = await saving
+  expect(file.suggestedFilename()).toBe('mpcrm.system.json')
+  await expect(passphrase).toHaveValue('')
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles(await file.path())
+  await expect(passphrase).toHaveValue('')
+  let steps: string[] = []
+  await page.route('**/api/web/admin/configuration/*', route => {
+    const req = route.request()
+    const applying = req.url().endsWith('/apply')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(req.headers()['content-type']).toBe('application/json')
+    expect(req.postDataJSON()).toEqual({ mode: 'full', password, package: full, choices: {}, ...applying && { digest } })
+    steps.push(applying ? 'apply' : 'preview')
+    return route.fulfill({ json: restored })
+  })
+  await passphrase.fill(password)
+  await page.getByRole('button', { name: 'Start transfer' }).click()
+  await expect(page.getByText('System restored', { exact: true })).toBeVisible()
+  expect(steps).toEqual(['preview', 'apply'])
+  iam.state = 'login_required'
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).toHaveURL('/login')
+})
+
+test('cancels a replacement and reconfirms changed losses without losing field choices', async ({ page }) => {
+  const fresh = 'c'.repeat(64)
+  const applies: string[] = []
+  const record = { path: root + '/records/' + source, label: 'Invoice 42', kind: 'record' }
+  await page.route('**/api/web/admin/configuration/*', route => {
+    const req = route.request()
+    const { choices, digest: confirmed } = req.postDataJSON()
+    if (req.url().endsWith('/apply')) {
+      applies.push(confirmed)
+      expect(choices).toEqual({ [cost]: 'keep' })
+      if (confirmed === digest) return route.fulfill({ status: 409, json: { error: 'import_conflict' } })
+      return route.fulfill({ json: restored })
+    }
+    return route.fulfill({ json: { ...restored, digest: applies.length ? fresh : digest,
+      differences: [{ ...differences[0], children: [...differences[0].children!, record] }],
+      losses: { objects: ['Quote'], fields: choices[cost] === 'keep' ? [] : ['Order.amount'],
+        records: { Order: applies.length ? [source, local] : [source] } },
+    } })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles(systemFile)
+  await page.getByLabel(/Package password/).fill(password)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Start transfer').click()
+  const warning = page.getByRole('dialog', { name: 'Replace this system?' })
+  await expect(warning.getByText('Objects to delete · 1')).toBeVisible()
+  await expect(warning.getByText('Fields to remove or replace · 1')).toBeVisible()
+  await warning.getByText('Affected records · 1').click()
+  await expect(warning.getByText(source, { exact: false })).toBeVisible()
+  await button('Cancel').click()
+  await expect(warning).toHaveCount(0)
+  expect(applies).toEqual([])
+  await button('Start transfer').click()
+  await button('Review differences').click()
+  const tree = page.getByRole('dialog', { name: 'Review differences' })
+  await tree.getByRole('button', { name: /Expand.*Order/ }).click()
+  await expect(tree.getByRole('group', { name: 'Record · Invoice 42' })).toBeVisible()
+  const keep = tree.getByRole('group', { name: 'Field · Amount' }).getByRole('button', { name: 'Keep' })
+  await keep.click()
+  await button('Apply choices').click()
+  await expect(warning.getByText('Affected records · 1')).toBeVisible()
+  await expect(warning.getByText(/Fields to remove/)).toHaveCount(0)
+  await button('Confirm replacement').click()
+  await expect(warning.getByText('Affected records · 2')).toBeVisible()
+  await expect(warning.getByText(/Data changed/)).toBeVisible()
+  expect(applies).toEqual([digest])
+  await button('Review differences').click()
+  await tree.getByRole('button', { name: /Expand.*Order/ }).click()
+  await expect(keep).toHaveAttribute('aria-pressed', 'true')
+  await tree.getByRole('button', { name: 'Cancel' }).click()
+  await button('Confirm replacement').click()
+  await expect(page.getByText('System restored', { exact: true })).toBeVisible()
+  expect(applies).toEqual([digest, fresh])
+})
+
+test('explains blocked system imports, leaves the password editable and retries with a fresh review', async ({ page }) => {
+  let available = false
+  let applied = 0
+  await page.route('**/api/web/admin/configuration/preview', route => {
+    const code = route.request().postDataJSON().password !== password ? 'system_password' : !available ? 'system_attachment' : ''
+    return code ? route.fulfill({ status: 400, json: { error: 'invalid_import', issues: [
+      { path: '/package/archive', code, severity: 'error' },
+    ] } }) : route.fulfill({ json: restored })
+  })
+  await page.route('**/api/web/admin/configuration/apply', route => {
+    applied++
+    return route.fulfill({ json: restored })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles(systemFile)
+  const secret = page.getByLabel(/Package password/)
+  const start = page.getByRole('button', { name: 'Start transfer' })
+  await secret.fill('wrong sample phrase')
+  await start.click()
+  const error = page.getByRole('alert')
+  await expect(error).toContainText(/password/i)
+  await secret.fill(password)
+  await start.click()
+  await expect(error).toContainText(/attachment/i)
+  await expect(secret).toHaveValue(password)
+  expect(applied).toBe(0)
+  available = true
+  await start.click()
+  await expect(page.getByText('System restored', { exact: true })).toBeVisible()
+  expect(applied).toBe(1)
+})
+
+test('rechecks selective record losses after a stale confirmation', async ({ page }) => {
+  const pack = { format: 'mpcrm.configuration', version: 1, objects: {}, records: [
+    { object: 'Order', id: source, values: { name: 'New title' } },
+    { object: 'Order', id: local, values: { name: 'Revised title' } },
+  ] }
+  let applied = 0
+  await page.route('**/api/web/admin/configuration/preview', route => route.fulfill({ json: {
+    ...summary, records: 2, losses: { ...losses, records: { Order: applied ? [source, local] : [source] } },
+  } }))
+  await page.route('**/api/web/admin/configuration/apply', route => {
+    applied++
+    return route.fulfill({ status: 409, json: { error: 'import_conflict' } })
+  })
+  await page.goto('/crm/settings/transfer')
+  await page.getByLabel('Configuration file').setInputFiles({ name: 'orders.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(pack)) })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Preview').click()
+  await button('Apply configuration').click()
+  await expect(page.getByText('Affected records · 1')).toBeVisible()
+  await button('Confirm import').click()
+  await expect(page.getByText('Affected records · 2')).toBeVisible()
+  expect(applied).toBe(1)
+  await button('Cancel').click()
+})

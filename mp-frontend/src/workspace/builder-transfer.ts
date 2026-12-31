@@ -5,6 +5,8 @@ import { objectKey } from './schema'
 
 export const selectionLimit = 200
 export const packageLimit = 16 * 1024 * 1024
+export class InvalidSystem extends Error {}
+export class SystemLimit extends Error {}
 export class InvalidPackage extends Error {}
 export class TransferLimit extends Error {}
 
@@ -60,8 +62,11 @@ export type Choices = Record<string, 'keep' | 'replace'>
 
 export const review = z.object({
   differences: difference.array().optional(),
+  losses: z.object({
+    objects: z.string().array(), fields: z.string().array(), records: z.record(z.string(), z.string().array()),
+  }).optional(),
   revision: z.string().regex(/^[0-9a-f]{64}$/), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative().max(selectionLimit),
+  objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative(),
   settings: z.string().array().optional(),
   creationChanges: z.array(z.object({ object: objectKey, field: z.string(), targets: objectKey.array() })).optional(),
   dependencies: z.record(objectKey, objectKey.array()), external: z.record(id, objectKey),
@@ -102,4 +107,22 @@ export function envelope(source: string, selection: Selection, digest?: string) 
   const suffix = ',' + options.slice(1)
   if (new TextEncoder().encode(prefix + suffix).length > 1024 * 1024) throw new TransferLimit()
   return prefix + source + suffix
+}
+
+// Check the exported envelope in bounded pieces before splicing the file into
+// the request Blob. An extra JSON property must never become a command option.
+export async function systemPackage(file: File, header: string) {
+  if (!/^\s*\{\s*"format"\s*:\s*"mpcrm\.system"/.test(header)) return false
+  if (file.size > 300 * 1024 * 1024) throw new SystemLimit()
+  const prefix = /^\s*\{\s*"format"\s*:\s*"mpcrm\.system"\s*,\s*"version"\s*:\s*1\s*,\s*"archive"\s*:\s*"/.exec(header)
+  const suffix = /"\s*\}\s*$/.exec(await file.slice(-512).text())
+  if (!prefix || !suffix) throw new InvalidSystem()
+  const start = prefix[0].length
+  const end = file.size - suffix[0].length
+  if (end <= start) throw new InvalidSystem()
+  const size = 1024 * 1024
+  for (let at = start; at < end; at += size) {
+    if (/[^A-Za-z0-9+/=]/.test(await file.slice(at, Math.min(end, at + size)).text())) throw new InvalidSystem()
+  }
+  return true
 }

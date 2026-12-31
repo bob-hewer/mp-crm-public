@@ -37,6 +37,7 @@ const codes = [
   'invalid_binding', 'invalid_money', 'unique',
   'unknown_property', 'invalid_package_value', 'invalid_catalog_name', 'invalid_catalog_key',
   'invalid_catalog_names', 'invalid_catalog_options', 'incompatible_mapping',
+  'system_password', 'system_incompatible', 'system_attachment', 'system_secret', 'system_dependency', 'system_busy', 'system_size',
   'invalid_type', 'invalid_choice', 'invalid_metadata_change', 'unknown_setting', 'invalid_bound', 'inverted_range',
   'invalid_webhook', 'duplicate_member', 'migration_required', 'archive_dependency',
   'required', 'not_nullable', 'invalid_value', 'invalid_integer', 'integer_range', 'invalid_decimal',
