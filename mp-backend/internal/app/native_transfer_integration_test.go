@@ -378,6 +378,10 @@ func TestTransferObjectSettings(t *testing.T) {
 		t.Fatal("missing relation dependency")
 	}
 	in := obj{"package": pack, "choices": obj{}}
+	layout := pack["settings"].(obj)[order].(obj)["layouts"].(obj)["compact"].(obj)
+	layout["fields"] = []string{"missing"}
+	dst.call("POST", route+"preview", in, 400, nil)
+	layout["fields"] = []string{"name"}
 	apply(dst, in)
 	var page records.EditorPage
 	dst.call("GET", path+"/layouts/compact", nil, 200, &page)

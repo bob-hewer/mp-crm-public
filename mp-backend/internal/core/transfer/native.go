@@ -307,7 +307,7 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 			return empty, err
 		}
 	}
-	changes.Settings, err = in.settings(ctx, p, repo, objects, &out)
+	changes.Settings, err = in.settings(ctx, p, repo, candidate, objects, &out)
 	if err != nil {
 		return empty, err
 	}

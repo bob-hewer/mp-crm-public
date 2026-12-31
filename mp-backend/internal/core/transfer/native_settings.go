@@ -120,7 +120,7 @@ func (out *NativeReview) addObjectDifference(object string, diff Difference) {
 	out.Differences = append(out.Differences, Difference{Path: path, Label: object, Kind: "object", Children: []Difference{diff}})
 }
 
-func (in NativeImport) settings(ctx context.Context, p access.Principal, repo NativeRepository, objects map[string]json.RawMessage, out *NativeReview) (map[string]ObjectSettings, error) {
+func (in NativeImport) settings(ctx context.Context, p access.Principal, repo NativeRepository, candidate *metadata.Catalog, objects map[string]json.RawMessage, out *NativeReview) (map[string]ObjectSettings, error) {
 	if len(in.Package.Settings) == 0 {
 		return nil, nil
 	}
@@ -164,6 +164,9 @@ func (in NativeImport) settings(ctx context.Context, p access.Principal, repo Na
 				continue
 			}
 			if replace("layouts", key, exists) {
+				if !item.ValidContent() || !item.ValidFields(candidate, p, object) {
+					return nil, &records.FieldError{Object: object, Path: "/layouts/" + key, Code: "invalid_package_value"}
+				}
 				plan.Layouts[key] = item
 			}
 		}

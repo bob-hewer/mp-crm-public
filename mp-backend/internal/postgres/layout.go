@@ -163,7 +163,7 @@ func (t *recordTx) editLayout(object string) error {
 	return nil
 }
 func (r *RecordRepository) PutLayout(ctx context.Context, p iam.Principal, object, key string, input records.Layout) (records.Layout, error) {
-	if input.Version < 0 || len(input.Content) == 0 || len(input.Content) > 1<<20 || !json.Valid(input.Content) || len(input.Fields) > 1000 || input.Fields == nil {
+	if !input.ValidContent() {
 		return records.Layout{}, records.ErrInvalid
 	}
 	var version int64
@@ -174,12 +174,8 @@ func (r *RecordRepository) PutLayout(ctx context.Context, p iam.Principal, objec
 		if input.Revision != t.cat.Digest() {
 			return records.ErrConflict
 		}
-		seen := map[string]bool{}
-		for _, field := range input.Fields {
-			if seen[field] || !records.ReadableField(t.cat, p, object, field) {
-				return records.ErrInvalid
-			}
-			seen[field] = true
+		if !input.ValidFields(t.cat, p, object) {
+			return records.ErrInvalid
 		}
 		var err error
 		if input.Version == 0 {
