@@ -199,3 +199,44 @@ it('keeps server hints until the next projection without requesting validation f
   expect(fetch).not.toHaveBeenCalled()
   expect(result.current.project(draft).ruleStates.gate.visible).toBe(false)
 })
+
+it('coalesces server-only previews for affected inputs on drafts and saved cards without calculations', async () => {
+  vi.useFakeTimers()
+  const hints = { review: { allowCreateRelation: false } }
+  const fetch = vi.fn().mockImplementation((_url, init) => {
+    const { revision, version } = JSON.parse(init.body)
+    return Response.json({ revision, version, schemaRevision: 'r', ruleStates: { review: { allowCreateRelation: true } } })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const schema = recordSchema.parse({ object, revision: 'r', maxHops: 1, fields: {
+    gate: { ...selector, previewRules: true },
+    review: { ...selector, relation: 'one', conditionalCreation: true, attributes: [] },
+  } })
+  const draft = { id, revision: 2, values: { gate: 'old' }, ruleStates: hints }
+  const props: Parameters<typeof useCalculationPreview>[0] = { ...initial, schema, draft, record: undefined }
+  const { result, rerender } = renderHook(useCalculationPreview, { initialProps: props })
+  const allowed = () => result.current.project(draft).ruleStates.review.allowCreateRelation
+  rerender({ ...props, edits: { qty: 3 } })
+  await settle()
+  expect(fetch).not.toHaveBeenCalled()
+  for (const gate of ['a', 'ab', 'abc']) rerender({ ...props, edits: { gate, qty: 3 } })
+  expect(allowed()).toBe(false)
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(allowed()).toBe(true)
+  rerender({ ...props, edits: { gate: 'abc', qty: 4 } })
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  rerender({ ...props, edits: { gate: 'old', qty: 4 } })
+  expect(allowed()).toBe(false)
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  rerender({ ...initial, schema, record: row })
+  act(() => { result.current.previewValues!(() => ({ qty: 3 }), 'qty') })
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  act(() => { result.current.previewValues!(() => ({ gate: 'new' }), 'gate') })
+  await settle()
+  expect(allowed()).toBe(true)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

@@ -6768,3 +6768,26 @@ for (const mode of ['new', 'saved']) test('card conditions flip from the base wh
   await expect(inverse).toHaveCount(0)
   expect(commands).toEqual([])
 })
+
+for (const draft of [true, false]) test('unsaved input can permit related creation on a ' + (draft ? 'draft' : 'saved card'), async ({ page }) => {
+  const { card, create } = await memberForm(page, draft)
+  const people = { ...peopleField, conditionalCreation: true, createTargets: ['Person'],
+    settings: { ...peopleField.settings, allowCreateRelation: false },
+    rules: { allowCreateRelation: [{ field: 'name', op: 'eq', value: 'Ready' }] } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, people } } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name },
+  } }))
+  const source = { id, values: { name: 'Waiting', people: [] }, ruleStates: { people: { allowCreateRelation: false } } }
+  if (draft) await page.route('**/api/web/records/Order/drafts/' + id, route => route.fulfill({ json: { ...source, revision: 1 } }))
+  else await liveCard(page, () => ({ ...source, version: 1 }))
+  await page.goto('/crm/Order/' + (draft ? 'draft/' : 'record/') + id)
+  const title = card.getByRole('textbox', { name: 'Subject' })
+  await expect(title).toHaveValue('Waiting')
+  await expect(create).toHaveCount(0)
+  await title.fill('Ready')
+  await expect(create).toBeEnabled()
+  await expect(title).toBeFocused()
+  await title.press('Escape')
+  await expect(create).toHaveCount(0)
+})

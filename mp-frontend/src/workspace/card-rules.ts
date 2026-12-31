@@ -1,6 +1,6 @@
 import type { RecordRow, RecordValues } from '../records'
 import { compileFilter, type Attribute, type Match } from './local-filter'
-import { options, type Schema } from './schema'
+import { options, relationCreationAllowed, type Schema } from './schema'
 
 type Row = Pick<RecordRow, 'values' | 'ruleStates'>
 type States = NonNullable<Row['ruleStates']>
@@ -10,7 +10,12 @@ type Update = (states: States, current: Row, saved: Row) => void
 // Unknown operands leave the corresponding server hint untouched.
 export function cardRules(schema: Schema, draft: boolean) {
   const attributes = new Map<string, Attribute>()
+  const serverInputs = new Set<string>()
   for (const [name, field] of Object.entries(schema.fields)) {
+    if (field.previewRules) {
+      serverInputs.add(name)
+      for (const { key } of field.attributes) serverInputs.add(key)
+    }
     if (field.multiple || field.calculated || field.relation) continue
     for (const { key, kind, operators } of field.attributes) attributes.set(key, { name, kind, operators })
   }
@@ -22,9 +27,9 @@ export function cardRules(schema: Schema, draft: boolean) {
   for (const [name, field] of Object.entries(schema.fields)) {
     const { rules, settings, optionRules } = field
     const base = { visible: settings?.visible !== false, required: settings?.required === true,
-      editable: settings?.editability !== 'read_only' }
+      editable: settings?.editability !== 'read_only', allowCreateRelation: relationCreationAllowed(settings?.allowCreateRelation) }
     const writable = (draft ? field.create : field.update) && !field.calculated && settings?.editability !== 'api_only'
-    for (const key of ['visible', 'required', 'editable'] as const) {
+    for (const key of ['visible', 'required', 'editable', 'allowCreateRelation'] as const) {
       const args = rules?.[key]
       if (!args?.length) continue
       const match = compile(args)
@@ -61,5 +66,5 @@ export function cardRules(schema: Schema, draft: boolean) {
     for (const update of updates) update(ruleStates, current, { values: row.values })
     return { ...row, ruleStates }
   }
-  return { project, dependencies }
+  return { project, dependencies, serverInputs }
 }

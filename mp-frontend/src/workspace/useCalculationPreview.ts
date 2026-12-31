@@ -1,3 +1,4 @@
+import { hashKey } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { recordDraft, recordRow, request, type RecordRow, type RecordValues } from '../records'
@@ -37,7 +38,9 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
     const immediate = !!field && rules.dependencies.has(field)
     const values = immediate ? read() : undefined
     preview(values)
-    if (!outputs.length) return () => preview(current => current === values ? undefined : current)
+    if (!outputs.length && (!field || !rules.serverInputs.has(field))) {
+      return () => preview(current => current === values ? undefined : current)
+    }
     clearTimeout(pending.current)
     stage(undefined)
     const timer = setTimeout(() => stage(immediate ? values : read()), previewDelay)
@@ -52,15 +55,27 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
     }
   }, [outputs, rules])
   const values = draft ? edits : input
+  // A rule preview validates the whole proposed graph. Only a change
+  // to a server-marked input should invalidate or launch that request.
+  const trigger = useMemo(() => {
+    if (!values || outputs.length) return values
+    const defaults = draft?.preview?.find(item => item.id === draft.id && item.object === schema.object)?.values
+    const changed = Object.entries(values).filter(([key, value]) => {
+      if (!rules.serverInputs.has(key)) return false
+      const prior = draft && Object.hasOwn(draft.values, key) ? draft.values[key] : defaults?.[key]
+      return !draft || hashKey([value]) !== hashKey([prior])
+    })
+    return changed.length ? hashKey([Object.fromEntries(changed)]) : undefined
+  }, [values, outputs, draft, schema, rules])
   const attempt = useMemo(() => {
     const source = draft ?? record
-    if (!enabled || !source || !outputs.length || !values || !Object.keys(values).length) return
+    if (!enabled || !source || !trigger || !values || !Object.keys(values).length) return
     const path = 'records/' + schema.object + (draft ? '/drafts/' : '/') + source.id + '/validate'
     const removeRelated = draft && detachedMembers(schema, draft, values)
     const body = draft ? { revision: draft.revision, values, removeRelated: removeRelated?.length ? removeRelated : undefined }
       : { version: record?.version, values }
     return { path, id: source.id, body }
-  }, [schema, draft, record, values, outputs, enabled])
+  }, [schema, draft, record, trigger, enabled])
   const [result, receive] = useState<{ attempt: NonNullable<typeof attempt>; values: RecordValues; ruleStates: RecordRow['ruleStates'] }>()
   useEffect(() => {
     if (!attempt) return
@@ -100,5 +115,5 @@ export function useCalculationPreview({ schema, csrfToken, draft, edits, record,
     const source = hints ? { ...row, ruleStates: { ...row.ruleStates, ...hints } } : row
     return rules.project(source, draft ? undefined : local)
   }
-  return { previewValues: outputs.length || rules.dependencies.size ? previewValues : undefined, display, project }
+  return { previewValues: outputs.length || rules.dependencies.size || rules.serverInputs.size ? previewValues : undefined, display, project }
 }
