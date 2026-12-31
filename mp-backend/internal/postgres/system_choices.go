@@ -12,6 +12,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/core/transfer"
+	"mpcrm/internal/iam"
 )
 
 // Difference paths identify logical members only. Package input cannot name a
@@ -49,10 +50,13 @@ func documentChoice(node *transfer.Difference, choices transfer.Choices, old, re
 	return remote
 }
 
-func mergeSystemDocuments(c *metadata.Catalog, local, remote metadata.Documents, choices transfer.Choices) (metadata.Documents, []transfer.Difference, error) {
+func mergeSystemDocuments(c, incoming *metadata.Catalog, local, remote metadata.Documents, choices transfer.Choices) (metadata.Documents, []transfer.Difference, error) {
 	result := maps.Clone(remote)
 	var changes []transfer.Difference
-	roles := c.RoleIdentities()
+	// Technical keys match the ACL documents across installations. Prefer
+	// the destination UUID for a collision and the package UUID for new roles.
+	roles := incoming.RoleIdentities()
+	maps.Copy(roles, c.RoleIdentities())
 	all := maps.Clone(local)
 	maps.Copy(all, remote)
 	for _, file := range sortedKeys(all) {
@@ -181,6 +185,19 @@ func (data *systemSnapshot) chooseRows(active *metadata.Catalog, local systemSna
 		id, key := row.text("id"), row.text("object_key")
 		keep[id] = choices.Keep(systemRecordPath(key, id))
 	}
+	roles := active.RoleIdentities()
+	roleMap := map[string]string{}
+	for _, row := range data.Tables[systemObject("Role")] {
+		id, key := row.text("id"), row.text(schema.AttributeColumn("key"))
+		localID := roles[key]
+		if localID == "" {
+			localID = id
+		}
+		roleMap[id] = localID
+		if choices.Keep(systemRecordPath("Role", localID)) {
+			keep[id] = true
+		}
+	}
 	for key := range active.Definitions().Objects {
 		name := systemObject(key)
 		existing := rowsByID(local.Tables[name])
@@ -217,13 +234,34 @@ func (data *systemSnapshot) chooseRows(active *metadata.Catalog, local systemSna
 		}
 		retain := func(snapshot systemSnapshot, owners systemOwners, keep bool, result []systemRow) []systemRow {
 			for _, row := range snapshot.Tables[name] {
-				if choices.Keep(owners.setting(name, row).path()) == keep {
+				setting := owners.setting(name, row)
+				if setting.object == "Role" && roleMap[setting.record] != "" {
+					setting.record = roleMap[setting.record]
+				}
+				if choices.Keep(setting.path()) == keep {
 					result = append(result, row)
 				}
 			}
 			return result
 		}
 		data.Tables[name] = retain(local, localOwners, true, retain(*data, incomingOwners, false, []systemRow{}))
+	}
+	// Retaining a role must not resurrect a replaced account or transfer
+	// membership by login. Attribute an orphaned audit reference to the
+	// system identity and leave the original actor in the historical event.
+	surviving := rowsByID(data.Tables[systemIdentityTable])
+	for i, row := range data.Tables[systemObject("Role")] {
+		if !keep[row.text("id")] {
+			continue
+		}
+		row = maps.Clone(row)
+		for _, key := range []string{"createdById", "updatedById"} {
+			column := schema.AttributeColumn(key)
+			if id := row.text(column); id != "" && surviving[id] == nil {
+				row[column], _ = json.Marshal(iam.SystemUserID)
+			}
+		}
+		data.Tables[systemObject("Role")][i] = row
 	}
 	for name := range local.Tables {
 		if !strings.HasPrefix(name, "mpcrm_data.rel_") {
@@ -232,6 +270,11 @@ func (data *systemSnapshot) chooseRows(active *metadata.Catalog, local systemSna
 		edges := retainRows(local.Tables[name], data.Tables[name], func(row systemRow) bool {
 			return keep[row.text("source_id")] || name == "mpcrm_data."+schema.RelationTable("Group", "roles") && keep[row.text("target_id")]
 		})
+		if name == "mpcrm_data."+schema.RelationTable("Role", "users") || name == "mpcrm_data."+schema.RelationTable("Group", "roles") {
+			edges = slices.DeleteFunc(edges, func(row systemRow) bool {
+				return surviving[row.text("source_id")] == nil || surviving[row.text("target_id")] == nil
+			})
+		}
 		if data.Tables[name] != nil || len(edges) > 0 {
 			data.Tables[name] = edges
 		}

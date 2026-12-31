@@ -9,13 +9,23 @@ import (
 
 var priorityCatalogID = FieldCatalogID("Task", "priority")
 
-// Factory choices come from protected fields. Only the shared priority
-// catalog accepts installation options while retaining its factory identity.
+// The field policy controls option edits independently of field editing.
+// A previously valid override stays dormant when the factory closes it.
 func installFactoryCatalogs(defs *Definitions, factory map[string]document) (map[string]relationKey, error) {
 	bindings := map[string]relationKey{}
 	used := map[string]bool{}
+	reserved := map[string]bool{}
+	for object := range defs.Objects {
+		shipped, _ := factory["objects/"+object+".json"]["fields"].(document)
+		for field := range shipped {
+			f := defs.Objects[object].Fields[field]
+			if (f.Type == "enum" || f.Type == "multi_enum") && f.Settings["optionSource"] == nil {
+				reserved[FieldCatalogID(object, field)] = true
+			}
+		}
+	}
 	for id, list := range defs.OptionCatalogs {
-		if id != priorityCatalogID {
+		if !reserved[id] {
 			used[list.Key] = true
 		}
 	}
@@ -32,10 +42,12 @@ func installFactoryCatalogs(defs *Definitions, factory map[string]document) (map
 			}
 			id, list := NewFieldCatalog(object, field, obj, used)
 			if override, duplicate := defs.OptionCatalogs[id]; duplicate {
-				if id != priorityCatalogID || !list.sameIdentity(override) {
+				if !list.sameIdentity(override) {
 					return nil, fmt.Errorf("%w: reserved factory catalog %s", ErrChangeForbidden, id)
 				}
-				list.Options = override.Options
+				if defs.Protection["objects/"+object].Fields[field].CatalogEditable {
+					list.Options = override.Options
+				}
 			}
 			if defs.OptionCatalogs == nil {
 				defs.OptionCatalogs = map[string]OptionCatalog{}
@@ -58,8 +70,13 @@ func (c *Catalog) IsFactoryCatalog(id string) bool {
 	return found
 }
 
+func (c *Catalog) FactoryCatalogEditable(id string) bool {
+	return c.IsFactoryCatalog(id) && !c.readOnlyCatalog(id)
+}
+
 func (c *Catalog) readOnlyCatalog(id string) bool {
-	return id != priorityCatalogID && c.IsFactoryCatalog(id)
+	owner, ok := c.factoryCatalogs[id]
+	return ok && !c.definitions.Protection["objects/"+owner.object].Fields[owner.field].CatalogEditable
 }
 
 func (list OptionCatalog) sameIdentity(other OptionCatalog) bool {

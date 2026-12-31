@@ -14,6 +14,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -68,7 +69,7 @@ func systemSelect(name string) string {
 		where = " WHERE bound_to IS NOT NULL"
 	case jobNamespace + ".jobs":
 		projection += " - 'queue_id'"
-		where = " WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>''"
+		where = " WHERE (state IN ('succeeded','failed','canceled') OR (state='queued' AND group_id='workflows' AND kind IN ('task_timer','workflow_step'))) AND group_id<>'storage' AND subject_id<>''"
 	case jobNamespace + ".results":
 		where = " WHERE job_id IN (SELECT id FROM mpcrm_jobs.jobs WHERE state IN ('succeeded','failed','canceled') AND group_id<>'storage' AND subject_id<>'')"
 	case jobNamespace + ".schedules":
@@ -214,11 +215,67 @@ func (s systemSnapshot) validate(model schema.Model) error {
 			delete(row, key)
 		}
 	}
+	return s.validateTimers()
+}
+
+// Timers retain their actor, credential and generation. Worker admission
+// and every subsequent step still recheck access under the restored model.
+func (s systemSnapshot) validateTimers() error {
+	users := rowsByID(s.Tables[systemObject("User")])
+	steps := map[stepTicket]string{}
+	timers := map[taskTicket]bool{}
 	for _, row := range s.Tables[jobNamespace+".jobs"] {
-		if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" || row.text("subject_id") == "" {
-			return systemError("dependency")
-		}
 		delete(row, "queue_id")
+		if row.text("state") != "queued" {
+			if !slices.Contains([]string{"succeeded", "failed", "canceled"}, row.text("state")) || row.text("group_id") == "storage" || row.text("subject_id") == "" {
+				return systemError("dependency")
+			}
+			continue
+		}
+		actor := row.text("subject_id")
+		if row.text("group_id") != workflows.Group || users[actor] == nil || row.text("token") != "" {
+			return systemError("timer")
+		}
+		switch row.text("kind") {
+		case TaskJobKind:
+			var ticket taskTicket
+			if json.Unmarshal(row["payload"], &ticket) != nil || !records.ValidID(ticket.ID) || ticket.Revision < 1 || !slices.Contains([]string{"repeat", "reminder", "digest"}, ticket.Kind) {
+				return systemError("timer")
+			}
+			ticket.KeyID = ""
+			if timers[ticket] {
+				return systemError("timer")
+			}
+			timers[ticket] = true
+		case workflows.JobKind:
+			var ticket stepTicket
+			if json.Unmarshal(row["payload"], &ticket) != nil || !records.ValidID(ticket.ID) || steps[ticket] != "" {
+				return systemError("timer")
+			}
+			steps[ticket] = actor
+		default:
+			return systemError("timer")
+		}
+	}
+	for _, task := range s.Tables[taskState] {
+		var generation int64
+		if json.Unmarshal(task["generation"], &generation) != nil {
+			return systemError("timer")
+		}
+		for column, kind := range map[string]string{"next_at": "repeat", "reminder_at": "reminder"} {
+			if task.text(column) != "" && !timers[taskTicket{ID: task.text("id"), Revision: generation, Kind: kind}] {
+				return systemError("timer")
+			}
+		}
+	}
+	for _, run := range s.Tables[workflowRuns] {
+		if run.text("status") != "pending" {
+			continue
+		}
+		ticket := stepTicket{ID: run.text("id"), Node: run.text("node"), KeyID: run.text("credential")}
+		if json.Unmarshal(run["iteration"], &ticket.Iteration) != nil || steps[ticket] != run.text("actor") {
+			return systemError("timer")
+		}
 	}
 	return nil
 }

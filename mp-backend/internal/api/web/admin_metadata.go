@@ -185,7 +185,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			candidate, err = provider.PreviewObjects(r.Context(), change.revision, change.objects)
 		}
 		if err != nil {
-			metadataError(w, err, change.objects)
+			rt.metadataChangeError(w, r, session.Principal, err, change.objects)
 			return
 		}
 		if !admin {
@@ -235,7 +235,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		}
 		job, err := provider.QueueAs(r.Context(), session.Principal, change.revision, change.objects)
 		if err != nil {
-			metadataError(w, err, change.objects)
+			rt.metadataChangeError(w, r, session.Principal, err, change.objects)
 			return
 		}
 		rt.jobAccepted(w, r, session.Principal, job)
@@ -248,7 +248,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		revision, err = rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
 	}
 	if err != nil {
-		metadataError(w, err, change.objects)
+		rt.metadataChangeError(w, r, session.Principal, err, change.objects)
 		return
 	}
 	if !validMetadataRevision(revision) {
@@ -331,7 +331,7 @@ func (rt *Router) saveTranslations(w http.ResponseWriter, r *http.Request, princ
 		published, err = rt.metadataProvider.SubmitAs(r.Context(), principal, revision, objects)
 	}
 	if err != nil {
-		metadataError(w, err, objects)
+		rt.metadataChangeError(w, r, principal, err, objects)
 		return
 	}
 	if !validMetadataRevision(published) {
@@ -408,6 +408,17 @@ func settingsAction(method string) string {
 }
 
 func metadataError(w http.ResponseWriter, err error, submitted map[string]json.RawMessage) {
+	writeMetadataError(w, err, submitted, nil)
+}
+
+func (rt *Router) metadataChangeError(w http.ResponseWriter, r *http.Request, p iam.Principal, err error, submitted map[string]json.RawMessage) {
+	writeMetadataError(w, err, submitted, func() bool {
+		allowed, err := rt.canAccessResource(r.Context(), p, "admin", "automations", "read")
+		return err == nil && allowed
+	})
+}
+
+func writeMetadataError(w http.ResponseWriter, err error, submitted map[string]json.RawMessage, canReadWorkflows func() bool) {
 	switch {
 	case errors.Is(err, metadata.ErrInvalidChange):
 		const code = "invalid_metadata_change"
@@ -417,6 +428,11 @@ func metadataError(w http.ResponseWriter, err error, submitted map[string]json.R
 			issue, ok := metadata.ObjectChangeIssue(source)
 			if _, included := submitted[issue.Object]; !ok || !included {
 				continue
+			}
+			// Both the inline issue and the diagnostic must use the same
+			// authorized details. An inaccessible workflow can still block deletion.
+			if issue.Code == "archive_dependency" && issue.Params["kind"] == "workflow" && (canReadWorkflows == nil || !canReadWorkflows()) {
+				issue.Params = map[string]any{"kind": "workflow", "location": ""}
 			}
 			issues = append(issues, issue)
 			event.Reasons = append(event.Reasons, diagnostics.Reason{

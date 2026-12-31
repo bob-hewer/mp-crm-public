@@ -156,7 +156,7 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 				return err
 			}
 			var diffs []transfer.Difference
-			data.Custom, diffs, err = mergeSystemDocuments(active, local.Custom, data.Custom, in.Choices)
+			data.Custom, diffs, err = mergeSystemDocuments(active, raw, local.Custom, data.Custom, in.Choices)
 			if err != nil {
 				return err
 			}
@@ -236,6 +236,7 @@ func (r *RecordRepository) publishSystem(ctx context.Context, p access.Principal
 		}
 		return next, err
 	})
+
 	var conflict *pgconn.PgError
 	if errors.As(err, &conflict) {
 		switch conflict.Code[:2] {

@@ -546,3 +546,35 @@ func TestTransferRoleReferences(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTransferFactoryCatalogOverride(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	id := metadata.FieldCatalogID("Task", "priority")
+	source.web.call("PUT", "/api/web/admin/metadata/catalogs", obj{"revision": source.store.Snapshot().Digest(), "id": id, "key": "taskPriority", "name": "Task · priority", "options": []string{"normal", "later"}}, 200, nil)
+	var pack transfer.Package
+	source.web.call("POST", systemRoute+"export", obj{"mode": "selective", "objects": []string{"Task"}}, 200, &pack)
+	if pack.Catalogs[id] == nil {
+		t.Fatal("missing factory catalog override")
+	}
+	body := obj{"choices": obj{}, "package": pack}
+	var review transfer.NativeReview
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Catalogs) != 1 {
+		t.Fatal("catalog not offered", review)
+	}
+	body["digest"] = review.Digest
+	target.web.call("POST", systemRoute+"apply", body, 200, nil)
+	if !target.store.Snapshot().Definitions().OptionCatalogs[id].HasActiveOption("later") {
+		t.Fatal("priority not restored")
+	}
+}
+
+func TestTransferOnlyEmptyMessages(t *testing.T) {
+	srv := newRecordTestServer(t)
+	var failure struct{ Issues []records.FieldError }
+	srv.web.call("POST", systemRoute+"export", map[string]any{"mode": "selective", "includeMessages": true}, 400, &failure)
+	if len(failure.Issues) != 1 || failure.Issues[0].Code != "empty_messages" {
+		t.Fatal("missing explanation", failure)
+	}
+}

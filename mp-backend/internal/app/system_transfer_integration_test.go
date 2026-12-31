@@ -607,3 +607,75 @@ func TestSystemTransferSchemaHistory(t *testing.T) {
 	fields["previous"] = obj{"type": "integer"}
 	restored.call("POST", manager, obj{"revision": target.store.Snapshot().Digest(), "objects": obj{"Offer": obj{"fields": fields}}}, 400, nil)
 }
+
+func TestSystemTransferDifferentRoleIdentities(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	add := func(web recordHTTPFixture, key, title string) string {
+		var row records.Row
+		web.call("POST", web.recordsPath("Role"), obj{"values": obj{"name": title, "key": key}}, 201, &row)
+		web.grantRole(key, nil, map[string][]string{"Group": {"read"}})
+		return row.ID
+	}
+	seller := add(target.web, "seller", "Local")
+	add(source.web, "seller", "Remote")
+	first := add(source.web, "director", "Director")
+	second := add(source.web, "consultant", "Consultant")
+	password := rand.Text()
+	var pack json.RawMessage
+	source.web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	for _, id := range []string{seller, first, second} {
+		if !slices.ContainsFunc(review.Differences, func(d transfer.Difference) bool { return d.Path == "/roles/"+id }) {
+			t.Fatal("missing role identity", id, review.Differences)
+		}
+	}
+	body["choices"] = obj{"/roles/" + seller: "keep"}
+	target.web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	target.web.call("POST", systemRoute+"apply", body, 200, nil)
+	restored := loginAfterTransfer(t, target.web, source.credentials)
+	if restored.get("Role", seller).Values["name"] != "Local" {
+		t.Fatal("lost local role")
+	}
+}
+
+func TestSystemTransferTimers(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	web := source.web
+	var user struct{ SubjectID string }
+	web.call("GET", "/api/web/iam/session", nil, 200, &user)
+	start := time.Now().UTC().Add(48 * time.Hour).Format(time.RFC3339)
+	web.call("POST", web.recordsPath("Task"), obj{"values": obj{"name": "Reminder", "start": start, "assigneeId": user.SubjectID, "reminderMinutes": 5, "repeat": "day", "repeatZone": "UTC"}}, 201, nil)
+	const flow = "/api/web/admin/workflows/notice"
+	definition := obj{"object": "Group", "label": "Notice", "scope": "object", "placements": []string{"button"}, "start": "done", "nodes": obj{"done": obj{"kind": "end"}}}
+	web.call("PUT", flow, obj{"revision": 0, "definition": definition}, 200, nil)
+	web.call("POST", flow+"/publish", obj{"revision": 1, "active": true}, 200, nil)
+	launcher := web
+	launcher.idempotencyKey = "timer-1"
+	launcher.call("POST", "/api/web/actions/notice/run", obj{"values": obj{}}, 202, nil)
+	check := func(s recordTestServer) {
+		t.Helper()
+		var tasks, flows int
+		if err := s.pool.QueryRow(s.ctx, `SELECT count(*) FILTER(WHERE kind='task_timer'), count(*) FILTER(WHERE kind='workflow_step') FROM mpcrm_jobs.jobs WHERE state='queued' AND subject_id=$1`, user.SubjectID).Scan(&tasks, &flows); err != nil || tasks != 2 || flows != 1 {
+			t.Fatal("wrong timer count", tasks, flows, err)
+		}
+	}
+	check(source)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	client := target.web
+	for range 2 {
+		body := obj{"package": pack, "password": password}
+		var review transfer.NativeReview
+		client.call("POST", systemRoute+"preview", body, 200, &review)
+		body["digest"] = review.Digest
+		client.call("POST", systemRoute+"apply", body, 200, nil)
+		check(target)
+		client = loginAfterTransfer(t, client, source.credentials)
+	}
+}

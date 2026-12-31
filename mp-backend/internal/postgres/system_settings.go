@@ -110,7 +110,18 @@ func (owners systemOwners) setting(name string, row systemRow) systemSetting {
 		return systemSetting{key: "outgoing"}
 	case workflowDrafts, workflowVersions, workflowRuns, workflowActions, workflowHistory:
 		return systemSetting{key: "workflows"}
-	case jobNamespace + ".jobs", jobNamespace + ".results", jobNamespace + ".schedules":
+	case jobNamespace + ".jobs":
+		if row.text("state") == "queued" {
+			if row.text("kind") == TaskJobKind {
+				var ticket taskTicket
+				if json.Unmarshal(row["payload"], &ticket) == nil {
+					return systemSetting{"Task", ticket.ID, "schedule"}
+				}
+			}
+			return systemSetting{key: "workflows"}
+		}
+		return systemSetting{key: "jobs"}
+	case jobNamespace + ".results", jobNamespace + ".schedules":
 		return systemSetting{key: "jobs"}
 	case lifecycle, transferHistory:
 		// Lifecycle belongs to the primary row. The operation journal gets

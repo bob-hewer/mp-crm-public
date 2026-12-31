@@ -73,3 +73,41 @@ func TestHiddenFactoryCatalog(t *testing.T) {
 		t.Fatal("hidden list exposed through a new field", err)
 	}
 }
+
+func TestFactoryCatalogProtectionChanges(t *testing.T) {
+	factory := factorySnapshot(t)
+	base, err := Load(factory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := base.OptionSource("Task", "priority")
+	list := base.Definitions().OptionCatalogs[id]
+	list.Options = json.RawMessage(`["normal","local"]`)
+	raw, _ := json.Marshal(list)
+	files := fstest.MapFS{CatalogDirectory + "/" + id + ".json": {Data: raw}}
+	current, err := Load(factory, files)
+	if err != nil || !current.Definitions().OptionCatalogs[id].HasActiveOption("local") {
+		t.Fatal(err)
+	}
+	p := factory["protection/objects/Task.json"]
+	var policy map[string]any
+	if err := json.Unmarshal(p.Data, &policy); err != nil {
+		t.Fatal(err)
+	}
+	fields := policy["fields"].(map[string]any)
+	delete(fields["priority"].(map[string]any), "catalogEditable")
+	fields["status"].(map[string]any)["catalogEditable"] = true
+	p.Data, _ = json.Marshal(policy)
+	next, err := Load(factory, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.ManagerView().OptionCatalogs[id].ReadOnly || next.Definitions().OptionCatalogs[id].HasActiveOption("local") || !errors.Is(next.ValidateCatalogEdit(id, raw), ErrChangeForbidden) {
+		t.Fatal("ignored tightened policy")
+	}
+	status := base.OptionSource("Task", "status")
+	raw, _ = json.Marshal(base.Definitions().OptionCatalogs[status])
+	if next.ManagerView().OptionCatalogs[status].ReadOnly || next.ValidateCatalogEdit(status, raw) != nil {
+		t.Fatal("catalog remained protected after opening")
+	}
+}

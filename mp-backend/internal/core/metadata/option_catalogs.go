@@ -115,10 +115,10 @@ func (c *Catalog) ValidateCatalogEdit(id string, raw json.RawMessage) error {
 	if err != nil || list.Key == "" && (!exists || prior.Key != "") {
 		return ErrInvalidChange
 	}
+	if c.IsFactoryCatalog(id) && !prior.sameIdentity(list) {
+		return ErrChangeForbidden
+	}
 	if id == priorityCatalogID {
-		if !prior.sameIdentity(list) {
-			return ErrChangeForbidden
-		}
 		if !list.HasActiveOption("normal") {
 			return ErrInvalidChange
 		}
