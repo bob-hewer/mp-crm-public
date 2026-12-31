@@ -8,10 +8,46 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
+
+func TestWorkflowErrorOmitsBrowserCaptionsForIntegrations(t *testing.T) {
+	params := workflows.Parameters{
+		"email": {Kind: "text", Label: "Private email", Required: true},
+		"lines": {Kind: "json[]", Label: "Private lines", Columns: workflows.Parameters{
+			"qty": {Kind: "integer", Label: "Private quantity", Required: true},
+		}},
+	}
+	err := params.BindInput(workflows.Frame{}, workflows.Input{Values: map[string]any{
+		"lines": []any{map[string]any{"qty": "private value"}},
+	}})
+	w := httptest.NewRecorder()
+	id := records.NewID()
+	w.Header().Set(recordhttp.EventHeader, id)
+	writeRecordError(w, "start", err)
+	var result errorResponse
+	if w.Code != 400 || strings.Contains(strings.ToLower(w.Body.String()), "private") || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	event := result.Error.Diagnostic
+	if event == nil || event.EventID != id || len(event.Reasons) != 2 || result.Error.Workflow == nil || result.Error.Workflow.Input != "email" {
+		t.Fatal(w.Body.String())
+	}
+	first, cell := event.Reasons[0], event.Reasons[1]
+	if first.Code != "required" || cell.Code != "invalid_integer" || cell.Row != 1 || strings.Join(cell.Target.Path, "/") != "lines/0/qty" {
+		t.Fatal(w.Body.String())
+	}
+	web := recordhttp.Failure(err).Diagnostic(id, "start")
+	if web.Reasons[0].Label != "Private email" || web.Reasons[1].Label != "Private lines · Private quantity" {
+		t.Fatalf("browser lost captions: %+v", web.Reasons)
+	}
+}
 
 type lookupFunc func(context.Context, string) (iam.Principal, error)
 

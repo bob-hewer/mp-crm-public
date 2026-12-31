@@ -78,6 +78,34 @@ func TestWorkflowDiagnosticCountsOmittedRows(t *testing.T) {
 	}
 }
 
+func TestApprovalAnswerReportsCommentLimitAndIndependentInputs(t *testing.T) {
+	run := workflows.Run{Node: "review", Approval: true, Task: workflows.Task{Decision: "approve"}, Form: workflows.Parameters{
+		"approved": {Kind: "boolean", Required: true},
+		"comment":  {Kind: "text"},
+		"items":    {Kind: "integer[]", Required: true, Label: "Products"},
+	}}
+	frame := workflows.Frame{}
+	values := map[string]any{"approved": false, "comment": strings.Repeat("Я", 4001), "items": make([]any, workflows.MaxIterations+1)}
+	problem := Failure(run.BindAnswer(frame, run.Node, values))
+	event := problem.Diagnostic("", "answer")
+	if len(frame) != 0 || problem.Workflow == nil || problem.Workflow.Input != "comment" || event == nil || len(event.Reasons) != 3 {
+		t.Fatalf("frame=%v problem=%+v event=%+v", frame, problem, event)
+	}
+	for i, want := range []string{"comment:max_length", "approved:invalid_choice", "items:max_items"} {
+		reason := event.Reasons[i]
+		if reason.Target.ID != run.Node || strings.Join(reason.Target.Path, "/")+":"+reason.Message.Key != want {
+			t.Fatalf("reason=%+v want %s", reason, want)
+		}
+	}
+	if event.Reasons[0].Message.Params["maxLength"] != 4000 || event.Reasons[2].Message.Params["maxItems"] != workflows.MaxIterations || event.Reasons[2].Label != "Products" {
+		t.Fatal(event.Reasons)
+	}
+	values["approved"], values["comment"], values["items"] = true, strings.Repeat("Я", 4000), []any{}
+	if err := run.BindAnswer(frame, run.Node, values); err != nil || frame["review.comment"].Data != values["comment"] {
+		t.Fatal("exactly 4000 characters should fit", err)
+	}
+}
+
 type brokenLog struct{}
 
 func (brokenLog) Write([]byte) (int, error) { panic("unavailable") }
