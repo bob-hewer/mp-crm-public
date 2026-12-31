@@ -142,6 +142,7 @@ type FieldDescription struct {
 	Relation            string                       `json:"relation,omitempty"`
 	Targets             []string                     `json:"targets,omitempty"`
 	CreateTargets       []string                     `json:"createTargets,omitzero"`
+	PreviewRules        bool                         `json:"previewRules,omitempty"`
 	ConditionalCreation bool                         `json:"conditionalCreation,omitempty"`
 	EditCreation        bool                         `json:"allowCreateEditable,omitempty"`
 	InverseField        string                       `json:"inverseField,omitempty"`

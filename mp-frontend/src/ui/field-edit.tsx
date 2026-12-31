@@ -22,7 +22,7 @@ type RecordEditor = {
   paused?: boolean
   checkingAccess?: boolean
   preview: (change: RelationPreview) => () => void
-  previewValues?: (read: () => RecordValues | undefined) => () => void
+  previewValues?: (read: () => RecordValues | undefined, field: string) => () => void
   error: string
   conflict: string
   problem?: (reason: unknown) => string
@@ -279,7 +279,7 @@ export function useFieldDraft<T>(
         if (prepared && 'issue' in prepared) return
         const values = writer(prepared ? prepared.value : input)
         if (hashKey([values]) !== hashKey([writer(original)])) return values
-      })
+      }, options.field)
     }
     let draft = input
     const change: Change = {

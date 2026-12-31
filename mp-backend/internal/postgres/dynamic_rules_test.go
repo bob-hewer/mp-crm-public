@@ -315,11 +315,27 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 func TestRelationCreationCondition(t *testing.T) {
 	c := t.Context()
 	r, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Order.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"items":{"type":"relation_many","settings":{"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"review":{"type":"relation","settings":{"allowCreateRelation":false,"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"bill":{"type":"relation"}},"relations":{"items":{"targets":["Item"],"inverseOf":"order"},"review":{"targets":["Item"]},"bill":{"targets":["Bill"]}}}`)},
+		"definition/objects/Order.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"items":{"type":"relation_many","settings":{"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"review":{"type":"relation","settings":{"allowCreateRelation":false,"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"bill":{"type":"relation"},"approval":{"type":"relation","settings":{"toggleCreateWhen":[{"field":"review.name","op":"eq","value":"OK"}]}}},"relations":{"items":{"targets":["Item"],"inverseOf":"order"},"review":{"targets":["Item"]},"bill":{"targets":["Bill"]},"approval":{"targets":["Item"]}}}`)},
 		"definition/objects/Item.json":  {Data: []byte(`{"fields":{"order":{"type":"relation"}},"relations":{"order":{"targets":["Order"]}}}`)},
 		"definition/objects/Bill.json":  {Data: []byte(`{"settings":{"allowCreateRelation":false},"fields":{}}`)},
 	})
 	type v = map[string]any
+	view, err := r.RecordSchema(c, p, "Order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"items", "review"} {
+		field := view.Fields[name]
+		if !field.ConditionalCreation || len(field.Rules["allowCreateRelation"]) != 1 || len(field.CreateTargets) != 1 {
+			t.Fatalf("missing local creation rule or target for %s: %+v", name, field)
+		}
+	}
+	if len(view.Fields["bill"].CreateTargets) != 0 || len(view.Fields["approval"].Rules) != 0 || !view.Fields["approval"].ConditionalCreation {
+		t.Fatal("target prohibition or remote condition disclosed")
+	}
+	if !view.Fields["review"].PreviewRules || view.Fields["closed"].PreviewRules || view.Fields["name"].PreviewRules {
+		t.Fatal("only a change to the source relation needs server evaluation")
+	}
 	order := fCreate(t, r, p, "Order", v{"name": "order", "closed": false})
 	for _, closed := range []bool{false, true, false} {
 		states, err := r.DraftRuleStates(c, p, records.Node{Object: "Order", ID: records.NewID(), Values: v{"name": "draft", "closed": closed}}, nil)

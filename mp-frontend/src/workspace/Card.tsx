@@ -617,6 +617,7 @@ function CardSession(props: Props & {
     </>
   }
   function render(projected?: NonNullable<typeof row>) {
+    if (projected) projected = calculations.project(projected)
     if (!projected || object !== 'Task' && !props.tasksEnabled && !schema.schedule && !priorityKey(schema)) return contents(projected)
     return <WithTaskHeader schema={schema} live={editing ? undefined : live} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       crm={object !== 'Task' && props.tasksEnabled}

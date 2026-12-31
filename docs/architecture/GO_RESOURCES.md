@@ -101,7 +101,7 @@ Select 1 to 100 distinct resources for a query or booking. Each allocation creat
 
 ## Task consistency
 
-The [board editor](../../mp-frontend/src/workspace/TaskBoards.tsx) configures the set of resources allowed for tasks on that board in `TaskBoard.resources`. Without a board or with an empty set, a task cannot receive a new booking. The [card and booking dialog](../../mp-frontend/src/workspace/useBoardResources.ts) read the visible board and its accessible resource links. The task card hides the resources tab when there are no choices. Standalone bookings remain independent of boards.
+The [board editor](../../mp-frontend/src/workspace/TaskBoards.tsx) configures the set of resources allowed for tasks on that board in `TaskBoard.resources`. Without a board or with an empty set, a task cannot receive a new booking. The [card and booking dialog](../../mp-frontend/src/workspace/useBoardResources.ts) read the visible board and its accessible resource links. The task card hides the resources tab when there are no choices. Standalone bookings remain independent of boards. When a task is preselected, focus starts on the booking dialog. Escape closes it immediately. Tab moves focus into the booking name and reveals its privacy notice. While that notice is open, Escape dismisses the notice first.
 
 A task's `resources` widget groups requests with actual bookings. `requestedPerformers` accepts person resources. `requestedResources` accepts places and equipment. These are standard many-valued relations with their own field and record permissions. The same kind checks apply to imported links and later changes of resource kind. Saving requests alone leaves the assignee and calendar unchanged.
 

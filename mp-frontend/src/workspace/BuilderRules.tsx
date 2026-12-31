@@ -13,7 +13,7 @@ import { declaredMembers } from './BuilderParameters'
 import {
   objectValue, setting, withSetting, type FieldSummary, type Settings,
 } from './builder-model'
-import { label as fieldLabel, relationCreationAllowed } from './schema'
+import { conditions, label as fieldLabel, optionRules, relationCreationAllowed } from './schema'
 import { schemaQuery, useSubject } from './runtime'
 
 type Context = { dark: boolean; csrfToken: string; object: string }
@@ -21,11 +21,6 @@ type Props = Context & {
   field: FieldSummary; settings: Settings; update: (next: Settings) => void; targets?: string[]
   optionValues?: Settings[string][]
 }
-
-const conditions = z.record(z.string(), z.json()).array()
-const optionRules = z.object({
-  input: z.enum(['current', 'persisted']).optional(), conditions, optionKeys: z.string().array(),
-}).array()
 
 export function Predicate({ object, owner, dark, csrfToken, label, value, change, editability }: Context & {
   owner?: string; editability?: boolean
