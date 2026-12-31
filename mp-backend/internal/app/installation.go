@@ -127,8 +127,18 @@ func (i installation) migrate(ctx context.Context, output io.Writer) error {
 	}
 	// Do not acknowledge a partly installed schema, including an incomplete
 	// publication journal or missing schedules left by a previous interrupted run.
-	_, err = i.prepare(migration, db, false)
-	return err
+	ready, err := i.loadStores(migration, db, false, nil)
+	if err != nil {
+		return err
+	}
+	layers := ready.catalog.Snapshot().Layers()
+	if len(layers.Legacy) > 0 {
+		files := instance.NewFiles(i.legacyDirectory(), filepath.Join(i.dir, "metadata"))
+		if err := db.FinishCatalogMigration(migration, layers.Generation, files.Retire); err != nil {
+			return installError("retire verified legacy metadata", err)
+		}
+	}
+	return nil
 }
 
 // Diagnostics crossing the operator socket name the failed stage. Driver
@@ -144,13 +154,28 @@ func installError(stage string, err error) error {
 // apply is true only for the explicit migrate command. Ordinary startup and
 // migrate status both use the same set of read-only compatibility checks.
 func (i installation) prepare(ctx context.Context, db *postgres.Service, apply bool, cache ...*redis.Service) (*installed, error) {
-	db.ConfigureKanban(i.cfg.Kanban)
-	source := i.cfg.MetadataDir
-	metadataDir := filepath.Join(i.dir, "metadata")
-	if source == "" {
-		source = filepath.Join(i.dir, "custom", "metadata")
-
+	var client *redis.Service
+	if len(cache) > 0 {
+		client = cache[0]
 	}
+	ready, err := i.loadStores(ctx, db, apply, client)
+	if err == nil && !apply && len(ready.catalog.Snapshot().Layers().Legacy) > 0 {
+		return nil, fmt.Errorf("%w: finish metadata migration", publication.ErrMigrationRequired)
+	}
+	return ready, err
+}
+
+func (i installation) legacyDirectory() string {
+	if i.cfg.MetadataDir != "" {
+		return i.cfg.MetadataDir
+	}
+	return filepath.Join(i.dir, "custom", "metadata")
+}
+
+func (i installation) loadStores(ctx context.Context, db *postgres.Service, apply bool, cache *redis.Service) (*installed, error) {
+	db.ConfigureKanban(i.cfg.Kanban)
+	source := i.legacyDirectory()
+	metadataDir := filepath.Join(i.dir, "metadata")
 	hops, err := db.ExpressionMaxHops(ctx, i.cfg.ExpressionMaxHops)
 	if err != nil {
 		return nil, installError("read stored expression paths", err)
@@ -159,6 +184,11 @@ func (i installation) prepare(ctx context.Context, db *postgres.Service, apply b
 	catalog.ConfigureExpressionDepth(hops)
 	keyReader := storage.ReadCredentialKey
 	if !apply {
+		if cache != nil {
+			if id, err := i.identity(); err == nil {
+				_ = id
+			}
+		}
 		if err := catalog.LoadAccepted(ctx); err != nil {
 			return nil, installError("verify CRM metadata and record schema", err)
 		}

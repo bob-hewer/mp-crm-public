@@ -1,9 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"mpcrm/internal/config"
@@ -41,5 +44,76 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	obj := fresh.Snapshot().Definitions().Objects["Shipment"]
 	if string(obj.Settings["allowCreateManual"]) != "false" || string(obj.Settings["searchFields"]) != "[]" || string(obj.Fields["note"].Settings["descriptionEnabled"]) != "false" {
 		t.Fatalf("altered explicit values: %+v", obj)
+	}
+}
+
+func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
+	root, state := t.TempDir(), t.TempDir()
+	for k, v := range map[string]string{"DB_HOST": conn.Host, "DB_NAME": conn.Database, "DB_USER": conn.User, "DB_PORT": strconv.Itoa(int(conn.Port)), "DB_PASSWORD": conn.Password, "METADATA_DIR": root, "STORAGE_DIR": t.TempDir(), "XDG_STATE_HOME": state} {
+		t.Setenv(k, v)
+	}
+	i, err := loadInstallation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "definition", "objects", "Shipment.json")
+	if err = os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(source, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("{broken")
+	if err := i.migrate(ctx, io.Discard); err == nil {
+		t.Fatal("damaged source installed")
+	}
+	if b, err := os.ReadFile(source); err != nil || string(b) != "{broken" {
+		t.Fatal("failed migration changed input", err)
+	}
+	const valid = `{"fields":{"note":{"type":"short_text"}}}`
+	write(valid)
+	db, err := postgres.Open(ctx, i.cfg.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Simulate process exit after commit but before read-only verification.
+	loaded, err := i.prepare(ctx, db, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := loaded.catalog.Snapshot().Digest()
+	write("changed since verification")
+	if err := i.migrate(ctx, io.Discard); err == nil {
+		t.Fatal("unverified cleanup accepted a replaced source")
+	}
+	if b, err := os.ReadFile(source); err != nil || string(b) != "changed since verification" {
+		t.Fatal("changed source deleted", err)
+	}
+	write(valid)
+	sibling := filepath.Join(filepath.Dir(source), "user-file")
+	if err = os.WriteFile(sibling, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := i.migrate(ctx, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := i.prepare(ctx, db, false)
+		if err != nil || fresh.catalog.Snapshot().Digest() != digest || loaded.identity != fresh.identity || !bytes.Equal(loaded.hookKey, fresh.hookKey) {
+			t.Fatal("changed identity, key or revision on retry", err)
+		}
+		if _, err := os.Stat(source); !os.IsNotExist(err) {
+			t.Fatal("obsolete source retained", err)
+		}
+		if b, err := os.ReadFile(sibling); err != nil || string(b) != "keep" {
+			t.Fatal("unrelated data deleted", err)
+		}
 	}
 }

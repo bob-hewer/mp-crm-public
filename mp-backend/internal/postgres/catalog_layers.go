@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -56,7 +57,11 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	if err := rows.insert(ctx, tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" VALUES(true,$1,gen_random_uuid(),$2,$3)", c.Digest(), factory.Fingerprint(), custom.Fingerprint()); err != nil {
+	compiled, err := c.CompiledBytes()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" VALUES(true,$1,gen_random_uuid(),$2,$3,$4)", c.Digest(), factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))); err != nil {
 		return err
 	}
 	// Reconstruct and check both layers before SQL accepts the physical model.
@@ -67,7 +72,7 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 func readLayers(ctx context.Context, tx pgx.Tx, digest string) (metadata.Layers, error) {
 	l := metadata.Layers{Digest: digest, Factory: metadata.Documents{}, Custom: metadata.Documents{}, Legacy: map[string]string{}}
 	var fh, ch string
-	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash FROM "+revisionTable+" WHERE singleton AND digest=$1", digest).Scan(&l.Generation, &fh, &ch); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash,compiled_hash FROM "+revisionTable+" WHERE singleton AND digest=$1", digest).Scan(&l.Generation, &fh, &ch, &l.CompiledHash); err != nil {
 		return l, fmt.Errorf("metadata publication binding: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT d.factory,d.section,CASE WHEN e.kind='catalog' THEN e.id::text ELSE e.key END,d.format,d.revision,p.path,p.flag,p.label,p.structured
@@ -192,4 +197,25 @@ func (s *Service) CatalogLayers(ctx context.Context) (metadata.Layers, error) {
 		return nil
 	})
 	return l, err
+}
+
+// FinishCatalogMigration is called only after the application has reopened
+// the committed generation and verified every service store without DDL.
+// Missing files are expected after a crash between unlink and SQL commit.
+func (s *Service) FinishCatalogMigration(ctx context.Context, generation string, retire func(map[string]string) error) error {
+	return pgx.BeginFunc(ctx, s.sessionPool, func(tx pgx.Tx) error {
+		var digest string
+		if err := tx.QueryRow(ctx, "SELECT digest FROM "+revisionTable+" WHERE singleton AND generation=$1 FOR UPDATE", generation).Scan(&digest); err != nil {
+			return err
+		}
+		l, err := readLayers(ctx, tx, digest)
+		if err != nil {
+			return err
+		}
+		if err := retire(l.Legacy); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM mpcrm_metadata.legacy_sources")
+		return err
+	})
 }

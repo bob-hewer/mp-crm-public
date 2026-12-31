@@ -4,7 +4,8 @@ CREATE TABLE mpcrm_metadata.catalog_revision (
  digest text NOT NULL,
  generation uuid NOT NULL,
  factory_hash text NOT NULL,
- custom_hash text NOT NULL
+ custom_hash text NOT NULL,
+ compiled_hash text NOT NULL
 );
 CREATE TABLE mpcrm_metadata.legacy_sources (
  name text PRIMARY KEY, checksum text NOT NULL

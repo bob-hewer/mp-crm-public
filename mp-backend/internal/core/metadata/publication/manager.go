@@ -20,9 +20,11 @@ import (
 // Pin the role identities across candidate compilation, journal verification and
 // delta encoding. A live role created since the last publication is visible here.
 type sources struct {
-	database, legacy bool
-	generation       string
-	compiler         metadata.Compiler
+	retirement                    map[string]string
+	compiledHash                  string
+	database, legacy, sameRelease bool
+	generation                    string
+	compiler                      metadata.Compiler
 	sourceImages
 	factory  fs.FS
 	instance Instance
@@ -73,7 +75,7 @@ func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
 }
 
 func (s sources) normalizeSource() (Changes, error) {
-	if !s.instance.HasCustom() {
+	if !s.database && !s.instance.HasCustom() {
 		return Changes{}, nil
 	}
 	return readCandidate(s, func(custom fs.FS) (Changes, error) {
@@ -236,7 +238,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 			return sources{}, Changes{}, metadata.ErrInvalidChange
 		}
 	}
-	if !s.instance.HasCustom() {
+	if s.db.Layers == nil && !s.instance.HasCustom() {
 		return sources{}, Changes{}, errors.New("instance metadata directory is not configured")
 	}
 	src, err := s.sources(ctx)
@@ -415,7 +417,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 	if expected == "" || expected != c.Digest() {
 		return "", metadata.ErrRevisionConflict
 	}
-	if !s.instance.HasCustom() {
+	if s.db.Layers == nil && !s.instance.HasCustom() {
 		return "", errors.New("instance metadata directory is not configured")
 	}
 	next, err := src.changedCatalog(c, changes)

@@ -114,7 +114,7 @@ func TestMaintenanceDrainsAndResumesWithoutLosingControl(t *testing.T) {
 	if err := <-entered; err != nil || !closed.Load() {
 		t.Fatal("stopped", err)
 	}
-	for _, args := range [][]string{{"metadata", "apply"}, {"migrate", "--start"}} {
+	for _, args := range [][]string{{"metadata", "save"}, {"migrate", "--start"}} {
 		var e *cli.CommandError
 		if err := run(args...); !errors.As(err, &e) || e.Code != "APPLICATION_PAUSED" {
 			t.Fatal(args, err)

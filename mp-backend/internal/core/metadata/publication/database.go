@@ -59,6 +59,7 @@ func (s *Service) readDatabase(ctx context.Context, upgrade bool) (metadata.Laye
 func (s *Service) databaseSources(ctx context.Context, l metadata.Layers) (sources, error) {
 	src := sources{compiler: s.compiler, factory: s.factory, instance: s.instance, database: true}
 	src.prior, src.accepted, src.generation = l.Custom, l.Digest, l.Generation
+	src.compiledHash, src.retirement = l.CompiledHash, l.Legacy
 	src.overlay = map[string][]byte{}
 	var err error
 	if s.db.RoleKeys != nil {
@@ -67,6 +68,7 @@ func (s *Service) databaseSources(ctx context.Context, l metadata.Layers) (sourc
 		}
 	}
 	if l.Factory != nil {
+		src.sameRelease = l.Factory.Fingerprint() == s.factory.(metadata.Documents).Fingerprint()
 		src.observed = src.prior
 		return src, nil
 	}
@@ -87,7 +89,7 @@ func (src sources) acceptedCatalog(c *metadata.Catalog, files map[string][]byte)
 	if !src.database {
 		return c.WithSourceFiles(files)
 	}
-	layers := metadata.Layers{Digest: c.Digest(), Generation: src.generation, Factory: src.factory.(metadata.Documents), Custom: files}
+	layers := metadata.Layers{Digest: c.Digest(), Generation: src.generation, Legacy: src.retirement, CompiledHash: src.compiledHash, Factory: src.factory.(metadata.Documents), Custom: files}
 	if src.legacy {
 		layers.Legacy = map[string]string{}
 		for file, raw := range src.observed {
