@@ -308,7 +308,12 @@ operation. Its UUID `eventId` matches the server validation log's request ID
 and `X-CRM-Event-ID` when field validation was logged. Retain that ID when
 projecting the event into a report or retry history. A second delivery of the
 same ID must not generate another notification. The ID grants no access.
-Recheck permissions for the current reader before exposing stored details.
+Server reports check the current reader’s permissions. A recipient can
+reread an already delivered [personal explanation](CLIENT_RUNTIME.md) without
+another server request. The server assigns the event ID. Client identifiers
+cannot override it. The validation logger reports an occurrence once with
+the total and at most 16 reason addresses. A logging failure leaves the
+response unchanged.
 
 Keep the operation `action` and `code` separate from each entry in `reasons`.
 Each reason includes a stable code, target and [portable message](LOCALIZATION.md#portable-messages).
@@ -317,6 +322,13 @@ as the issue. Preserve existing code-specific formatting and fallback when a
 translation is missing. A record target uses the decoded JSON Pointer segments
 (including zero-based indices), falling back to the field key. An empty path
 addresses the record. A workflow target identifies a node and input.
+Collection input paths use `[input, "0", column]` for a first-row cell.
+The optional `label` is a literal authorized caption. Independent cells and
+parameters are checked against the same initial frame. Any failure leaves
+the frame unchanged. The first 100 workflow input reasons are returned with
+the exact count omitted. Legacy clients can read the first `issue`.
+Environment settings use the same event with scope `environment` and
+a declared setting name. Rejected batches never reveal submitted values.
 `attribute` preserves a separate storage key. `causedBy` links authorized
 targets and actions. `row` is one-based. A producer omitting reasons sets
 `truncated` and includes positive `additional` only when the exact omitted

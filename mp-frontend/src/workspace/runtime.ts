@@ -4,8 +4,9 @@ import { createContext, useContext, useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
-import { describeIssue, feedbackLabels, isColumnIssue } from '../ui/feedback/messages'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { defaultAppearance } from '../ui/control-appearance'
+import { snapshot, type Report } from './diagnostic-snapshot'
 import { catalog, recordSchema, translateCatalog, translateSchema, type Schema } from './schema'
 
 const authKey = ['web', 'iam', 'auth'] as const
@@ -77,14 +78,29 @@ export function useLabels(dark: boolean) {
   const input = { ...defaultAppearance, dark }
   const action = { ...input, size: 'sm', variant: 'ghost', tone: 'content' } as const
   const primary = { ...action, variant: 'solid', tone: 'accent' } as const
+  const client = useQueryClient()
+  const subject = useSubject()
   function problem(reason: unknown) {
+    const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+    const feedback = feedbackLabels(locale)
     if (reason instanceof RecordRequestError) {
       if (reason.code === 'http_record_too_large') return i18n._('workflows.httpRecordTooLarge')
       if (reason.status === 409) return t('conflict')
       if ([401, 403, 404].includes(reason.status)) return t('denied')
-      const column = reason.issues.find(isColumnIssue)
-      if (column) return describeIssue(column, feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en'))
+      if (reason.status >= 500) return feedback('serviceFailure')
+      if (reason.status === 400 || reason.status === 422) {
+        const event = reason.diagnostic
+        const report = event && (client.getQueryData<Report[]>(['crm', 'diagnostics', subject])?.find(item => item.eventId === event.eventId) ??
+          snapshot(event, client, subject))
+        const lines = report?.reasons.map(({ code, params, row, labels, environment }) => {
+          const message = [labels?.[locale], environment ? i18n._('environment.' + code) : describeIssue({ code, params }, feedback)].filter(Boolean).join(' · ')
+          return row ? feedback('rowMessage', { row, message }) : message
+        }) ?? reason.issues.map(item => describeIssue(item, feedback))
+        if (report?.truncated) lines.push(i18n._('operations.truncated') + (report.additional ? ' · +' + report.additional : ''))
+        return lines.length ? lines.join(' ') : feedback('missingReason')
+      }
     }
+    if (reason instanceof TypeError) return feedback('networkFailure')
     return t('error')
   }
   return { t, i18n, input, action, primary, problem }

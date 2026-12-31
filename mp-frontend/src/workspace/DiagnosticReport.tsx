@@ -1,41 +1,33 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { observeDiagnostics, type DiagnosticEvent } from '../diagnostics'
 import { ButtonControl } from '../ui/ActionControls'
-import { describeIssue, feedbackLabels, messages } from '../ui/feedback/messages'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { useOperations } from './Operations'
 import { useSubject } from './runtime'
-
-const outcomes = new Set([
-  'min_length', 'max_length', 'min_items', 'max_items', 'min', 'max', 'currency', 'precision',
-  'denied', 'conflict', 'unknown', 'failed', 'invalid', 'unavailable', 'httpBatchChanged', 'httpRecordTooLarge',
-  'httpRejected', 'httpUnknown', 'skipped', 'handler_failed', 'permanent_failure', 'retry_exhausted', 'repair_pending', 'lease_expired',
-])
-
-// History and clipboard have no ongoing record grant. Retain public codes,
-// positions and correlation IDs only, never a field path, authored text or input.
-function safeReport(event: DiagnosticEvent) {
-  return {
-    eventId: event.eventId, truncated: event.truncated, additional: event.additional,
-    reasons: event.reasons.map(({ code, row }) => ({
-      row, code: outcomes.has(code) || Object.hasOwn(messages.en, code) ? code : 'invalid_value',
-    })),
-  }
-}
-type Report = ReturnType<typeof safeReport>
+import { history, outcomes, snapshot, type Report } from './diagnostic-snapshot'
+import { workspaceStorage } from './workspace-state'
 
 export function useDiagnosticHistory(token: string) {
   const client = useQueryClient()
   // Keep the cache alive while the bell is mounted, even with the inbox closed.
   const subject = useSubject()
-  useQuery<Report[]>({ queryKey: ['crm', 'diagnostics', subject], queryFn: skipToken, notifyOnChangeProps: [] })
+  const storage = useMemo(() => workspaceStorage(subject), [subject])
+  useQuery<Report[]>({
+    queryKey: ['crm', 'diagnostics', subject], queryFn: skipToken, notifyOnChangeProps: [],
+    initialData: () => storage.read('diagnostics.v1', history) ?? [],
+  })
   useEffect(() => {
     if (!subject || !token) return
     return observeDiagnostics(token, event => {
-      client.setQueryData<Report[]>(['crm', 'diagnostics', subject], (previous = []) =>
-        previous.some(item => item.eventId === event.eventId) ? previous : [safeReport(event), ...previous.slice(0, 49)])
+      const key = ['crm', 'diagnostics', subject]
+      const previous = client.getQueryData<Report[]>(key) ?? []
+      if (previous.some(item => item.eventId === event.eventId)) return
+      const next = [snapshot(event, client, subject), ...previous.slice(0, 49)]
+      storage.write('diagnostics.v1', next)
+      client.setQueryData(key, next)
     })
-  }, [client, subject, token])
+  }, [client, storage, subject, token])
 }
 
 export function DiagnosticHistory({ dark }: { dark: boolean }) {
@@ -50,26 +42,36 @@ export function DiagnosticHistory({ dark }: { dark: boolean }) {
 }
 
 export function DiagnosticReport({ event, dark, explained }: { event?: DiagnosticEvent; dark: boolean; explained?: boolean }) {
-  return event && <Details key={event.eventId} dark={dark} report={safeReport(event)} explained={explained} />
+  const client = useQueryClient()
+  const subject = useSubject()
+  const report = useMemo(() => {
+    if (!event) return
+    return client.getQueryData<Report[]>(['crm', 'diagnostics', subject])?.find(item => item.eventId === event.eventId) ??
+      snapshot(event, client, subject)
+  }, [client, event, subject])
+  return report && <Details key={report.eventId} dark={dark} report={report} explained={explained} />
 }
 
 function Details({ report, dark, explained }: { report: Report; dark: boolean; explained?: boolean }) {
   const { op, action, i18n } = useOperations(dark)
-  const feedback = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const feedback = feedbackLabels(locale)
+  const reasons = report.reasons.map(({ row, code, params, labels, environment }) => {
+    const reason = environment ? i18n._('environment.' + code) : outcomes.has(code) && !params ? op('reason.' + code) : describeIssue({ code, params }, feedback)
+    const message = [row && op('failureRow') + ' ' + row, labels?.[locale], reason].filter(Boolean).join(' · ')
+    return { row, code, params, message }
+  })
   const [result, setResult] = useState('')
   async function copy() {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2))
+      await navigator.clipboard.writeText(JSON.stringify({ ...report, reasons }, null, 2))
       setResult('copiedReport')
     } catch {
       setResult('copyFailed')
     }
   }
   return <div className="grid min-w-0 gap-1 text-sm whitespace-normal wrap-anywhere">
-    {!explained && report.reasons.map(({ row, code }, index) => <p key={index}>
-      {row && <>{op('failureRow')} {row} · </>}
-      {outcomes.has(code) ? op('reason.' + code) : describeIssue({ code }, feedback)}
-    </p>)}
+    {!explained && reasons.map(({ message }, index) => <p key={index}>{message}</p>)}
     {report.truncated && <p>{op('truncated')}{report.additional ? ' · +' + report.additional : ''}</p>}
     <span className="text-muted">{op('eventId')} · {report.eventId}</span>
     <div><ButtonControl appearance={action} label={op('copyReport')} onClick={() => void copy()} /></div>

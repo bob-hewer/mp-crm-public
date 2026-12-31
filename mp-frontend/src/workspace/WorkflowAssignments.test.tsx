@@ -97,7 +97,7 @@ it('retains the complete assignment draft after a rejected answer and retries wi
   await click('Add · Notes')
   fill('Notes', 'Today')
   await click('Send answer')
-  await screen.findByText('Could not complete the request')
+  await screen.findByText('The server rejected the input without a reason. Check the form and report the problem.')
   expect(screen.getByText('Check this value.', { selector: '[role="alert"]' })).toBeInTheDocument()
   expect(screen.getByDisplayValue('9.40')).toBeVisible()
   expect(screen.getByDisplayValue('Deliver')).toBeVisible()

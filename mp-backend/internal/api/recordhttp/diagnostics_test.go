@@ -19,7 +19,7 @@ func TestDiagnosticSharesLogIDAndOnlyPublicReasons(t *testing.T) {
 	id := logValidation(log.New(&buf, "", 0), "PATCH", Route{Object: "Order"}, "rev", err)
 	event := Failure(err).Diagnostic(id, "update")
 	wire, e := json.Marshal(event)
-	if e != nil || id == "" || strings.Count(buf.String(), id) != 2 || event.EventID != id || strings.Contains(string(wire), "private") || len(event.Reasons) != 2 {
+	if e != nil || id == "" || strings.Count(buf.String(), id) != 1 || event.EventID != id || strings.Contains(string(wire), "private") || len(event.Reasons) != 2 {
 		t.Fatal(buf.String(), string(wire), e)
 	}
 	a, b := event.Reasons[0], event.Reasons[1]
@@ -37,5 +37,55 @@ func TestJoinedWorkflowInputsKeepLogIDAndLegacyFirstIssue(t *testing.T) {
 	event := problem.Diagnostic(id, "outgoing_update")
 	if id == "" || !strings.Contains(buf.String(), id) || strings.Contains(buf.String(), "private") || problem.Workflow != first || event == nil || event.EventID != id || len(event.Reasons) != 2 || event.Reasons[1].Target.Path[0] != "http.bodyFields" {
 		t.Fatalf("log=%q event=%+v", buf.String(), event)
+	}
+}
+
+func TestWorkflowDiagnosticAddressesEachRejectedCell(t *testing.T) {
+	params := workflows.Parameters{
+		"lines": {Kind: "json[]", Label: "Lines", Columns: workflows.Parameters{
+			"qty":   {Kind: "integer", Required: true, Label: "Quantity"},
+			"email": {Kind: "text", Component: "email", Required: true},
+		}},
+		"title": {Kind: "text", Required: true},
+	}
+	frame := workflows.Frame{}
+	err := params.BindInput(frame, workflows.Input{Values: map[string]any{"lines": []any{
+		map[string]any{"qty": "secret value", "email": "bad email"},
+		map[string]any{"secret key": false},
+	}}})
+	event := Failure(err).Diagnostic("", "start")
+	raw, _ := json.Marshal(event)
+	if len(frame) != 0 || event == nil || len(event.Reasons) != 6 || strings.Contains(string(raw), "secret") {
+		t.Fatalf("frame=%+v reasons=%s", frame, raw)
+	}
+	for index, want := range []string{"lines/0/email:invalid_email", "lines/0/qty:invalid_integer", "lines/1:unknown_property", "lines/1/email:required", "lines/1/qty:required", "title:required"} {
+		r := event.Reasons[index]
+		if got := strings.Join(r.Target.Path, "/") + ":" + r.Message.Key; got != want || r.Row != []int{1, 1, 2, 2, 2, 0}[index] {
+			t.Errorf("got %+v want %s", r, want)
+		}
+	}
+}
+
+func TestWorkflowDiagnosticCountsOmittedRows(t *testing.T) {
+	params := workflows.Parameters{"emails": {Kind: "text[]", Component: "multi_email"}}
+	items := make([]any, workflows.MaxIterations)
+	for i := range items {
+		items[i] = "invalid"
+	}
+	event := Failure(params.Bind(workflows.Frame{}, "input", map[string]any{"emails": items})).Diagnostic("", "start")
+	if event == nil || !event.Truncated || event.Additional != 100 || len(event.Reasons) != 100 || event.Reasons[99].Row != 100 {
+		t.Fatalf("incomplete truncation metadata: %+v", event)
+	}
+}
+
+type brokenLog struct{}
+
+func (brokenLog) Write([]byte) (int, error) { panic("unavailable") }
+func TestDiagnosticSurvivesLogFailure(t *testing.T) {
+	err := &records.FieldError{Field: "name", Code: "required"}
+	id := logValidation(log.New(brokenLog{}, "", 0), "PATCH", Route{Object: "Order"}, "revision", err)
+	event := Failure(err).Diagnostic(id, "update")
+	if id == "" || event.EventID != id || len(event.Reasons) != 1 || event.Reasons[0].Code != "required" {
+		t.Fatal(event)
 	}
 }

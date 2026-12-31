@@ -1,6 +1,7 @@
 package records
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,6 +113,7 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 	v := FieldValue{typeKey: f.Type}
 	write := constraints.fieldType != ""
 	required := constraints.required
+	var problems []error
 	if t.Relation != "" {
 		refs, e := decodeReferences(key, t, targets, raw, write)
 		if e != nil {
@@ -145,7 +147,8 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 			if compound && (!ok || len(roles) != len(t.Attributes)) {
 				e := issue(key, "invalid_item")
 				e.Path = path
-				return v, e
+				problems = append(problems, e)
+				continue
 			}
 			tuple := Item{}
 			for _, a := range t.Attributes {
@@ -158,16 +161,22 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 					e := issue(key, "missing_attribute")
 					e.Attribute = key + a.Suffix
 					e.Path = pos
-					return v, e
+					problems = append(problems, e)
+					continue
 				}
 				x, e := constraints.normalizeMember(key, a, val, pos)
 				if e != nil {
-					return v, e
+					problems = append(problems, e)
+					continue
 				}
 				tuple[a.Role] = x
 			}
+			if len(tuple) != len(t.Attributes) {
+				continue
+			}
 			if e := constraints.contact(key, tuple, path); e != nil {
-				return v, e
+				problems = append(problems, e)
+				continue
 			}
 			if seen != nil {
 				if s, ok := tuple["value"].(string); ok {
@@ -177,12 +186,16 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 						}
 						e := issue(key, "duplicate_attachment")
 						e.Path = path
-						return v, e
+						problems = append(problems, e)
+						continue
 					}
 					seen[s] = true
 				}
 			}
 			v.items = append(v.items, tuple)
+		}
+		if len(problems) > 0 {
+			return v, errors.Join(problems...)
 		}
 		if write {
 			if e := constraints.countLimit(key, len(v.items)); e != nil {
@@ -199,14 +212,16 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 		if !present {
 			e := issue(key, "missing_attribute")
 			e.Attribute = attr
-			return v, e
+			problems = append(problems, e)
+			continue
 		}
 		if required && emptyAtom(rawValue) {
 			e := issue(key, "required")
 			if attr != key {
 				e.Attribute = attr
 			}
-			return v, e
+			problems = append(problems, e)
+			continue
 		}
 		if write && f.Type == "long_text" && rawValue == "" && string(f.Settings["preserveEmpty"]) == "false" {
 			rawValue = nil
@@ -220,7 +235,8 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 		}
 		x, e := constraints.normalizeMember(key, a, rawValue, "")
 		if e != nil {
-			return v, e
+			problems = append(problems, e)
+			continue
 		}
 		if f.Type == "rich_text" {
 			doc, err := document.Parse(x)
@@ -232,6 +248,9 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 			}
 		}
 		tuple[a.Role] = x
+	}
+	if len(problems) > 0 {
+		return v, errors.Join(problems...)
 	}
 	if nulls > 0 && len(tuple) > 0 {
 		return v, issue(key, "incomplete_value")

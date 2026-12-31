@@ -1,7 +1,8 @@
-import { RecordRequestError } from '../records'
+import { RecordRequestError, issue } from '../records'
+import { describeIssue, type FeedbackLabels } from '../ui/feedback/messages'
 import type { ExpressionItem } from '../ui/expression'
 import { label, type Schema } from './schema'
-import { stepTitle, type Definition, type Graph, type Location, type Step } from './workflow-model'
+import { stepTitle, type Definition, type Parameters, type Graph, type Location, type Step } from './workflow-model'
 
 type Translate = (key: string) => string
 
@@ -19,6 +20,28 @@ export function workflowInputs(error: unknown) {
   const inputs = error.diagnostic?.reasons.flatMap(({ target }) =>
     target.scope === 'workflow' && target.path[0] ? [{ input: target.path[0], node: target.id }] : [])
   return inputs?.length ? inputs : error.workflowIssue ? [error.workflowIssue] : []
+}
+
+export function workflowFeedback(error: unknown, fields: Parameters, feedback: FeedbackLabels, w: Translate,
+  bindCell?: (name: string, index: number, key: string, line: string) => boolean) {
+  const result: Record<string, string> = Object.create(null)
+  if (!(error instanceof RecordRequestError) || ![400, 422].includes(error.status)) return result
+  const reasons = error.diagnostic?.reasons ?? []
+  for (const { target, row, code, message } of reasons) {
+    const [name, , key] = target.path
+    if (target.scope !== 'workflow' || !Object.hasOwn(fields, name)) continue
+    const columns = fields[name].columns
+    const column = key && columns && Object.hasOwn(columns, key) ? columns[key] : undefined
+    const params = issue.shape.params.safeParse(message.params).data
+    const reason = describeIssue({ code, params }, feedback)
+    const text = column ? parameterTitle(key, column, w) + ' · ' + reason : reason
+    const line = row ? feedback('rowMessage', { row, message: text }) : text
+    if (column && row && bindCell?.(name, row - 1, key, line)) continue
+    result[name] = result[name] ? result[name] + '\n' + line : line
+  }
+  const legacy = error.workflowIssue?.input
+  if (!reasons.length && legacy && Object.hasOwn(fields, legacy)) result[legacy] ??= feedback('invalid_value')
+  return result
 }
 
 export function workflowIssueLabel(input: string, w: Translate) {

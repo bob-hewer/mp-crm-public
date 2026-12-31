@@ -76,8 +76,10 @@ an em dash unless the resolver supplies a generic translation. In
 the current field only for the same record through the visible schema.
 The [editor](../../mp-frontend/src/ui/field-edit.tsx) retains rejected
 issues for each record session and resolves the current caption on render.
-Do not persist the resolved caption or send historical arguments without
-rechecking access. The import worker's internal row error retains the
+The [personal diagnostic snapshot](CLIENT_RUNTIME.md) preserves
+the explanation already given to its recipient. Only the authorized captions
+and public arguments for that occurrence may survive reload. Apply the reader’s
+current grants when requesting any new server report. The import worker's internal row error retains the
 wrapped cause. Never expose that diagnostic directly.
 
 - `{name}` inserts a scalar, explicit message, label or flat list of those

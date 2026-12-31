@@ -12,7 +12,7 @@ import { useWorkflowLabels } from './WorkflowFields'
 import { PreferencesContext } from './preferences'
 import { useInputLabels } from './input-labels'
 import { readWorkflowValue, WorkflowInput, type WorkflowValue } from './WorkflowInput'
-import { parameterTitle, workflowIssueLabel } from './workflow-labels'
+import { parameterTitle, workflowFeedback, workflowIssueLabel } from './workflow-labels'
 import { outgoingSettings } from './workflow-model'
 
 const example = z.strictObject({
@@ -61,13 +61,14 @@ export function OutgoingExample({ dark, csrfToken, path, rule, id, revision, val
   const current = check.variables?.settings === rule
   const result = current ? check.data : undefined
   const error = current ? check.error : undefined
+  const rejected = workflowFeedback(error, rule.parameters ?? {}, feedback, w)
   const input = error instanceof RecordRequestError && error.workflowIssue?.input
   const disabled = !valid || fields.some(item => item.missing || item.issue) || needsRecord && !record || check.isPending
   return <section className="grid min-w-0 grid-cols-1 gap-2">
     <h3 className="font-semibold">{text('testRule')}</h3>
-    {fields.map(({ name, field, value, issue }) =>
+    {fields.map(({ name, field, value, issue, missing }) =>
       <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} value={value} required={field.required}
-        label={parameterTitle(name, field, w)} disabled={check.isPending} issue={issue}
+        label={parameterTitle(name, field, w)} rejected={{ error, name }} disabled={check.isPending} issue={issue ?? rejected[name] ?? (missing ? feedback('required') : undefined)}
         change={next => { check.reset(); setDraft({ ...draft, [name]: next }) }} />)}
     {needsRecord && <RecordPicker dark={dark} csrfToken={csrfToken} object={rule.object}
       label={text('sampleRecord')} value={record} change={next => { check.reset(); pick(next) }} />}

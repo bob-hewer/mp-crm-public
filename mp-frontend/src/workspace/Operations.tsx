@@ -32,7 +32,7 @@ export function useOperations(dark: boolean) {
   const date = (value: string) => new Date(value).toLocaleString(ui.i18n.locale, { timeZone })
   return {
     ...ui, op, date, timeZone, action: { ...ui.action, size: 'md' } as const, primary: { ...ui.primary, size: 'md' } as const,
-    problem: (error: unknown) => error instanceof RecordRequestError && error.status === 400 ? op('invalidInput') : ui.problem(error),
+    problem: (error: unknown) => error instanceof RecordRequestError && error.status === 400 && !error.diagnostic && !error.issues.length ? op('invalidInput') : ui.problem(error),
   }
 }
 
