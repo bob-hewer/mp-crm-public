@@ -422,7 +422,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const [accepted, accept] = useState<typeof snapshot>()
   const [published, remember] = useState<{ draft: Publication; body: Publication }>()
   const lastWrite = useRef<{ draft: Publication; body: Publication; snapshot: typeof snapshot }>(undefined)
-  const [reconciling, setReconciling] = useState(false)
+  const [rebase, setRebase] = useState<{ snapshot: typeof snapshot; base: Publication; proposal: Publication }>()
   const [review, setReview] = useState(false)
   const [queuedReview, setQueuedReview] = useState<{ snapshot: typeof snapshot; conflicts: SettingConflict[] }>()
   const [dialogs, setDialogs] = useState(0)
@@ -728,28 +728,30 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function compare() {
     const local = publication()
-    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
-      auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
+    const previous = rebase?.snapshot === snapshot ? rebase : undefined
+    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={previous?.base ?? baseline(local)} proposal={previous?.proposal ?? local}
+      onReview={setReview} reload={reload} retry={(body, base) => {
         attempted.current = snapshot
         lastWrite.current = { draft: local, body, snapshot }
-        setReconciling(true)
+        setRebase({ snapshot, base, proposal: body })
         publish.mutate(body)
       }} />
   }
-  function submit(inBackground = false, reviewed = false) {
+  function submit(inBackground = false, reviewed?: Publication) {
     check(true)
     if (busy || invalid) return
     attempted.current = snapshot
     if (!definitionDirty && placements.size) return tablesPublication.mutateAsync(revision.current)
     const local = publication()
-    const { value: body, conflicts } = pending(local)
+    const { value, conflicts } = pending(local)
+    const body = reviewed ?? value
     if (conflicts.length && !reviewed) {
       setQueuedReview({ snapshot, conflicts })
       return
     }
     setQueuedReview(undefined)
     lastWrite.current = { draft: local, body, snapshot }
-    setReconciling(false)
+    setRebase(undefined)
     if (inBackground) {
       setPlanFailure(undefined)
       setFailedPlanSnapshot(undefined)
@@ -836,8 +838,8 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     </>}
     {checked && (tab !== 'settings' && (!!keyIssue || !!titleIssue || !name.trim()) || problems.some(Boolean)) &&
       <Alert dark={dark} tone="error" title={b('checkFields')} />}
-    {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts}
-      reload={reload} retry={() => submit(prepare && !!background, true)?.catch(() => {})} /> :
+    {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts} value={pending(publication()).value}
+      reload={reload} retry={body => submit(prepare && !!background, body)?.catch(() => {})} /> :
       confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => dismiss(publish.error)}
