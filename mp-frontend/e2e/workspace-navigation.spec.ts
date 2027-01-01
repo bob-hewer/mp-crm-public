@@ -177,6 +177,8 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await reportActions.click()
   await hoverSubmenu('Add object')
   await expect(command('Customer')).toBeVisible()
+  // Finishing the separator's exit animation must not dismiss the new submenu.
+  await expect(page.locator('[data-slot=dropdown-menu-content][data-closed]')).toHaveCount(0)
   await expect(command('User')).toHaveCount(0)
   await command('Customer').click()
   await expect(reports.getByRole('button', { name: 'Customer', exact: true })).toBeVisible()

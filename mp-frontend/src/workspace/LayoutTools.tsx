@@ -257,7 +257,6 @@ export function LayoutFieldActions(props: FieldActionsProps) {
   const { t } = useLabels(dark)
   const portal = useContext(ControlPortalContext)
   const anchor = useRef<HTMLDivElement>(null)
-  const editor = useRef<HTMLInputElement>(null)
   const [target, rename] = useState<HTMLElement>()
   const table = relationBlock(widget)
   const neighbors = sectionGroups(layout[tab], widget.section ?? 0).filter(i => !pinned || i !== 0)
@@ -307,7 +306,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       <TableDialogHost><DropdownMenu modal={false}>
         <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
           compact />} />
-        <DropdownMenuContent container={portal} align="end" expandFrom="vertical" data-layout-tools="field" finalFocus={() => editor.current ?? true}>
+        <DropdownMenuContent container={portal} align="end" expandFrom="vertical" data-layout-tools="field">
           <DropdownMenuItem onClick={start}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
           </DropdownMenuItem>
@@ -329,7 +328,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       </DropdownMenu></TableDialogHost>
     </div>
     {target && createPortal(
-      <input ref={editor} autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
+      <input autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
         className={target.hasAttribute('data-field-caption')
           ? 'absolute inset-0 z-20 size-full min-w-0 bg-surface px-inset-md py-0 text-inherit outline-none selection:bg-accent/40'
           : 'absolute start-1 top-0 z-20 max-w-full bg-surface text-sm'}
