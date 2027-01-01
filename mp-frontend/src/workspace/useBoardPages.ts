@@ -1,5 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RecordRequestError } from '../records'
+import { withMoveTimeout } from './board-move'
 import { boardContinuations } from './board-continuation'
 import { readBoard, type BoardPage, type BoardRequest, type Lane } from './board-model'
 import { quiet, type Screen } from './runtime'
@@ -45,7 +46,13 @@ export function useBoardPages(screen: Screen, base: BoardRequest, groups: Lane[]
   const queryKey = ['crm', 'kanban', base.object, screen.schema.revision, base, groups.map(group => group.value)]
   const result = useQuery({
     ...quiet, queryKey,
-    queryFn: ({ signal }) => readWindow(screen, base, groups, signal, client.getQueryData<BoardPage>(queryKey)),
+    queryFn: ({ signal }) => {
+      const previous = client.getQueryData<BoardPage>(queryKey)
+      // Refresh is a separate read after a confirmed write. A stalled read
+      // must release the pending drag and allow a retry without another write.
+      return previous ? withMoveTimeout(child => readWindow(screen, base, groups, child, previous), signal)
+        : readWindow(screen, base, groups, signal)
+    },
   })
   const current = result.data
   const remaining = current?.columns.flatMap((column, index) =>

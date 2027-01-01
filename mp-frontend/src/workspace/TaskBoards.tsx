@@ -46,7 +46,7 @@ import { useTaskBoardPages } from './useTaskBoardPages'
 import { targetRow } from './pipeline'
 import { useTaskTransition } from './task-transition'
 import { useBoardRights } from './page-rights'
-import { boardMove, projectMove } from './board-move'
+import { boardMove, moveTimeoutMs, projectMove } from './board-move'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -403,7 +403,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     else if (Object.keys(values).length) ranked.push({ id: row.id, version: row.version, values })
     return ranked
   }
-  const transfer = useTaskTransition({ schema, dark, csrfToken, open,
+  const transfer = useTaskTransition({ schema, dark, csrfToken, open, fromBoard: true,
     allowed(change, source) {
       const row = records.get(change.id) ?? (source.sourceGrant && source.row.id === change.id ? source.row : undefined)
       if (!row || row.version !== change.version) return false
@@ -521,6 +521,15 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       else if (free.result.isPending) lane.footer = <ShellLoading>{t('loading')}</ShellLoading>
     }
   }
+  useEffect(() => {
+    if (!waiting) return
+    // A page or its grants may never arrive. A late read must not start a move.
+    const timer = setTimeout(() => {
+      wait(undefined)
+      transfer.reject({ row: waiting.row, changes: [] }, new DOMException('Board move timed out', 'TimeoutError'))
+    }, moveTimeoutMs)
+    return () => clearTimeout(timer)
+  }, [waiting])
   useEffect(() => {
     if (!waiting) return
     const { column, index, row, offset, revision, access } = waiting

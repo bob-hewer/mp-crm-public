@@ -45,10 +45,11 @@ function setup(language = 'en') {
   })
   const wrapper = ({ children }: PropsWithChildren) =>
     <I18nProvider i18n={i18n}><QueryClientProvider client={client}>{children}</QueryClientProvider></I18nProvider>
-  return { wrapper, fetch, calls }
+  return { wrapper, fetch, calls, client }
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   sessionStorage.clear()
 })
@@ -1500,6 +1501,124 @@ it('uses the shared task board filter on its first read and blocks an unavailabl
   await screen.findByText(/The view filter is unavailable/)
   expect(reads.filter(read => read.groupBy).map(read => read.filter)).toEqual([filter])
   expect(reads[0].filter).toBeUndefined()
+})
+
+const moveTarget = { row: task, status: 'completed',
+  changes: [{ id: task.id, version: task.version, values: { status: 'completed' } }] }
+const checkedMove = { ...task, version: task.version + 1, values: { ...task.values, status: 'completed' } }
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each(['tasks/apply', 'presentation/kanban/move'])('shares the board preview deadline with %s and reconciles a lost response once', async route => {
+  vi.useFakeTimers()
+  const { client, wrapper, fetch, calls } = setup()
+  const refresh = vi.spyOn(client, 'invalidateQueries')
+  const saved = vi.fn()
+  const checked = pendingResponse()
+  const write = pendingResponse()
+  fetch.mockReturnValueOnce(checked.promise).mockReturnValueOnce(write.promise)
+  const board = route === 'tasks/apply' ? undefined : { acl: 1, position: { boardVersion: 7, before: second } }
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, saved, fromBoard: true,
+    allowed: () => true }), { wrapper })
+  const target = { ...moveTarget, board }
+  await act(async () => result.current.submit(target))
+  await act(async () => vi.advanceTimersByTimeAsync(4000))
+  await act(async () => checked.resolve(Response.json({ items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(5999))
+  expect(calls().map(item => item.url)).toEqual(['/api/web/tasks/preview', '/api/web/' + route])
+  const signal = fetch.mock.calls[1][1].signal
+  expect(signal).toBe(fetch.mock.calls[0][1].signal)
+  expect(signal?.aborted).toBe(false)
+  expect(result.current.proposed).toBe(target)
+  expect(result.current.pending.has(task.id)).toBe(true)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(signal?.aborted).toBe(true)
+  expect(result.current.proposed).toBeUndefined()
+  await act(async () => write.resolve(Response.json(board ? checkedMove : { items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(20000))
+  expect(result.current.busy).toBe(false)
+  expect(result.current.pending.size).toBe(0)
+  expect(result.current.confirmed).toBeUndefined()
+  expect(saved).not.toHaveBeenCalled()
+  expect(refresh.mock.calls.filter(([filter]) => filter?.queryKey?.[1] === 'task-workspace')).toHaveLength(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('ignores a late board preview without timing out ordinary stage edits (board: %s)', async fromBoard => {
+  vi.useFakeTimers()
+  const { wrapper, fetch } = setup()
+  const checked = pendingResponse()
+  fetch.mockReturnValueOnce(checked.promise).mockResolvedValueOnce(Response.json({ items: [checkedMove] }))
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, fromBoard, allowed: () => true }), { wrapper })
+  await act(async () => result.current.submit(moveTarget))
+  await act(async () => vi.advanceTimersByTimeAsync(10001))
+  expect(result.current.busy).toBe(!fromBoard)
+  expect(result.current.proposed).toBe(fromBoard ? undefined : moveTarget)
+  expect(fetch.mock.calls[0][1].signal?.aborted ?? false).toBe(fromBoard)
+  await act(async () => checked.resolve(Response.json({ items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(fetch).toHaveBeenCalledTimes(fromBoard ? 1 : 2)
+  expect(result.current.confirmed).toBe(fromBoard ? undefined : moveTarget)
+})
+
+it('releases a confirmed task board move even if the read after the write stalls', async () => {
+  vi.useFakeTimers()
+  const { wrapper, fetch, client } = setup()
+  vi.spyOn(client, 'invalidateQueries').mockReturnValueOnce(new Promise(() => {}))
+  fetch.mockResolvedValueOnce(Response.json({ items: [checkedMove] })).mockResolvedValueOnce(Response.json({ items: [checkedMove] }))
+  const saved = vi.fn()
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, saved, fromBoard: true, allowed: () => true }), { wrapper })
+  await act(async () => result.current.submit(moveTarget))
+  expect(saved).toHaveBeenCalledExactlyOnceWith(checkedMove)
+  await act(async () => vi.advanceTimersByTimeAsync(10001))
+  expect(result.current.busy).toBe(false)
+  expect(result.current.pending.size).toBe(0)
+  expect(result.current.proposed).toBeUndefined()
+  expect(result.current.confirmed).toBe(moveTarget)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each(['resources', 'confirmation'])('bounds board rebooking %s but leaves time to choose a role', async stall => {
+  vi.useFakeTimers()
+  const { wrapper, fetch } = setup()
+  const change = { id: task.id, version: task.version, values: { assigneeId: member } }
+  const board = { id: list, version: 1, values: { resources: [{ id: second, name: 'Mixing', canOpen: true }] } }
+  const role = { id: second, version: 2, values: { name: 'Mixing', kind: 'person', contactId: member },
+    relationAccess: { contact: { canOpen: true } } }
+  const held = pendingResponse()
+  fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [{ object: 'Task', id: task.id,
+    code: 'task_rebook', params: { boardId: list, bookingId: first, bookingVersion: 1 } }] }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ items: [board] }))
+    .mockReturnValueOnce(stall === 'resources' ? held.promise : Promise.resolve(Response.json(role)))
+    .mockReturnValueOnce(held.promise)
+  function Board() {
+    const move = useTaskTransition({ ...props, schema: descriptor, fromBoard: true, allowed: () => true })
+    return <><button disabled={move.busy} onClick={() => move.submit({ row: task, changes: [change] })}>Drop</button>{move.feedback}</>
+  }
+  render(<Board />, { wrapper })
+  const drop = screen.getByRole('button', { name: 'Drop' })
+  fireEvent.click(drop)
+  for (let i = 0; i < 4; i++) await act(async () => vi.advanceTimersByTimeAsync(1))
+  const confirm = screen.getByRole('button', { name: 'Check and rebook' })
+  if (stall === 'confirmation') {
+    await act(async () => vi.advanceTimersByTimeAsync(30000))
+    expect(confirm).toBeEnabled()
+    expect(drop).toBeDisabled()
+    fireEvent.click(confirm)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(fetch.mock.calls[3][0]).toBe('/api/web/tasks/preview')
+    expect(fetch.mock.calls[3][1].signal?.aborted).toBe(false)
+  } else expect(confirm).toBeDisabled()
+  await act(async () => vi.advanceTimersByTimeAsync(10010))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(drop).toBeEnabled()
+  expect(fetch.mock.calls.at(-1)?.[1].signal?.aborted).toBe(true)
+  await act(async () => held.resolve(Response.json(stall === 'resources' ? role : { items: [checkedMove] })))
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('tasks/apply'))).toBe(false)
 })
 
 it('keeps a confirmed backlog choice with the manual task position and dates', async () => {

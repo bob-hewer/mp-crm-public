@@ -1937,6 +1937,77 @@ test('a board drop stays in its destination while the result and status are save
   expect(commands).toEqual(['preview', 'apply'])
 })
 
+test('a slow task board drop rolls back after ten seconds and waits for a manual retry', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.clock.install()
+  const row = { id: task, version: 3, values: { name: 'Print', status: 'open' } }
+  const versions: number[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => {
+    if (route.request().postDataJSON().groupBy === 'status') versions.push(row.version)
+    return route.fulfill({ json: { items: [row] } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: row.id, version: row.version, actions }],
+  } }))
+  const commands: string[] = []
+  const failures: string[] = []
+  page.on('requestfailed', request => {
+    if (request.url().endsWith('/tasks/apply')) failures.push(request.failure()!.errorText)
+  })
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    const op = route.request().url().endsWith('/preview') ? 'preview' : 'apply'
+    commands.push(op)
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 3, values: { status: 'completed' } }] })
+    const next = { ...row, version: 4, values: { ...row.values, status: 'completed' } }
+    if (op === 'apply') {
+      if (commands.length === 2) return // Leave the first write pending until the client aborts it.
+      Object.assign(row, next)
+    }
+    return route.fulfill({ json: { items: [next] } })
+  })
+  await page.goto('/crm/tasks/mine')
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  const source = page.locator('[data-column="open"]')
+  const target = page.locator('[data-column="completed"]')
+  const card = source.getByRole('group', { name: /Move.*Print/ })
+  async function drag() {
+    await card.press('Space')
+    await expect(card).toHaveAttribute('aria-grabbed', 'true')
+    await page.keyboard.press('ArrowRight')
+    await expect(target.getByText('Print')).toBeVisible()
+  }
+  await drag()
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+  await page.keyboard.press('Space')
+  await expect.poll(() => commands).toEqual(['preview', 'apply'])
+  await expect(target.getByText('Print')).toBeVisible()
+  await expect(source.locator('[data-record]')).toHaveCount(0)
+  await page.clock.fastForward(9999)
+  await expect(target.getByText('Print')).toBeVisible()
+  expect(failures).toEqual([])
+  const reads = versions.length
+  await page.clock.fastForward(1)
+  await expect.poll(() => failures).toEqual(['net::ERR_ABORTED'])
+  await expect.poll(() => versions.length).toBeGreaterThan(reads)
+  await expect(card).toBeVisible()
+  await expect(target.locator('[data-record]')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('Save outcome unknown')
+  await page.clock.fastForward(10000)
+  await page.clock.resume()
+  expect(commands).toEqual(['preview', 'apply'])
+  await drag()
+  await page.keyboard.press('Space')
+  await expect.poll(() => versions.at(-1)).toBe(4)
+  expect(commands).toEqual(['preview', 'apply', 'preview', 'apply'])
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(target.getByText('Print')).toBeVisible()
+  await expect(source.locator('[data-record]')).toHaveCount(0)
+})
+
 test('a keyboard drop at a loading boundary saves the position between both neighbours with the result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [

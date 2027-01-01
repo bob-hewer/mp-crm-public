@@ -24,7 +24,7 @@ type Props = Screen & {
 export function TaskStatusBoard({ board, grants, groups, acl, boardVersion, saved, open, ...screen }: Props) {
   const { schema } = screen
   const records = new Map(board.columns.flatMap(column => column.records.map(row => [row.id, row] as const)))
-  const transition = useTaskTransition({ ...screen, open, saved, conflict: saved,
+  const transition = useTaskTransition({ ...screen, fromBoard: true, open, saved, conflict: saved,
     allowed(change, target) {
       const current = records.get(change.id)
       return target.board?.acl === acl && target.board.position?.boardVersion === boardVersion &&

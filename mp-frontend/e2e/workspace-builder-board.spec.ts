@@ -2195,6 +2195,81 @@ for (const pipeline of [false, true]) test(`an automatic board places a drop by 
   await expect(targetTotal).toContainText(sum)
 })
 
+for (const stalled of ['write', 'acknowledgement', 'refresh', 'offline']) test(
+  `a stalled Kanban move reconciles the lane without replaying the write (${stalled})`, async ({ page }) => {
+  await page.clock.install()
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase' } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+  } }))
+  const card = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  let writes = 0
+  let reads = 0
+  let stallRefresh = stalled === 'refresh'
+  const aborted: string[] = []
+  page.on('requestfailed', request => {
+    if (request.url().endsWith('/kanban/move')) aborted.push(request.failure()!.errorText)
+  })
+  await page.route('**/api/web/presentation/kanban', route => {
+    reads++
+    if (card.version === 2 && stallRefresh) return
+    if (stalled === 'offline' && writes === 1) return route.abort('internetdisconnected')
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+      value === card.values.phase ? { items: [card], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    writes++
+    if (writes === 1 && (stalled === 'write' || stalled === 'offline')) return
+    card.version++
+    card.values.phase = 'won'
+    if (writes === 1 && stalled === 'acknowledgement') return
+    return route.fulfill({ json: card })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const source = page.getByRole('region', { name: 'New', exact: true })
+  const target = page.getByRole('region', { name: 'Won', exact: true })
+  const move = () => source.getByRole('button', { name: 'Acme' }).dragTo(target, { steps: 12 })
+  await move()
+  await expect.poll(() => writes).toBe(1)
+  await expect(target).toContainText('Acme')
+  if (stalled === 'refresh') {
+    // A confirmed write followed by a stalled snapshot needs only a read retry.
+    await expect.poll(() => reads).toBeGreaterThan(1)
+    await page.clock.fastForward(10001)
+    const failure = page.locator('[data-view-error="failed"]')
+    await expect(failure).toBeVisible()
+    stallRefresh = false
+    await failure.getByRole('button', { name: 'Refresh' }).click()
+    await expect(target).toContainText('Acme')
+    expect(writes).toBe(1)
+    return
+  }
+  const initial = reads
+  await page.clock.fastForward(10001)
+  await expect.poll(() => aborted).toEqual(['net::ERR_ABORTED'])
+  await expect(page.getByRole('alert').filter({ hasText: 'Save outcome unknown' })).toBeVisible()
+  await expect.poll(() => reads).toBeGreaterThan(initial)
+  expect(writes).toBe(1)
+  if (stalled === 'acknowledgement') {
+    await expect(target.getByRole('button', { name: 'Acme' })).toBeEnabled()
+    await expect(source).not.toContainText('Acme')
+    return
+  }
+  if (stalled === 'offline') await expect(page.getByRole('alert').filter({ hasText: 'Refresh' })).toBeVisible()
+  await expect(source).toContainText('Acme')
+  await expect(target).not.toContainText('Acme')
+  if (stalled === 'offline') return
+  await move()
+  await expect.poll(() => writes).toBe(2)
+  await expect(target).toContainText('Acme')
+})
+
 test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {
   await readOnlyPipeline(page)
   const first = { id, version: 1, values: { name: 'Acme', phase: 'new' } }

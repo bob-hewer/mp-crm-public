@@ -58,18 +58,18 @@ type TransitionRequest = {
   modelRevision: string; version: number; to: string; values: RecordValues
 }
 
-export async function previewTransition(path: string, csrfToken: string, body: TransitionRequest) {
+export async function previewTransition(path: string, csrfToken: string, body: TransitionRequest, signal?: AbortSignal) {
   const command = { method: 'POST', csrfToken, body } as const
-  const row = recordRow.parse(await request(path + '/transition-preview', command))
+  const row = recordRow.parse(await request(path + '/transition-preview', command, signal))
   return { command, row }
 }
 
 export async function transitionRecord(target: { object: string; id: string; field: string },
-  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: (row: RecordRow) => void) {
+  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: (row: RecordRow) => void, signal?: AbortSignal) {
   const path = 'records/' + target.object + '/' + target.id
-  const { command, row } = await previewTransition(path, csrfToken, body)
+  const { command, row } = await previewTransition(path, csrfToken, body, signal)
   if (row.id !== target.id) throw new RecordRequestError(409)
   onValidated?.(row)
   return trackWrite({ ...target, version: body.version }, [target.field, ...Object.keys(body.values)], async () =>
-    recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey })))
+    recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey }, signal)))
 }

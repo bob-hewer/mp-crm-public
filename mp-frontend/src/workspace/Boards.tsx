@@ -4,12 +4,12 @@ import { IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, I
 import { lazy, Suspense, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
-import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
+import { RecordRequestError, UnconfirmedWrite, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
 import { colorAccent } from '../ui/catalog-colors'
-import { adjustMeasure, boardMove, projectMove, type BoardMove } from './board-move'
+import { adjustMeasure, boardMove, isMoveTimeout, projectMove, withMoveTimeout, type BoardMove } from './board-move'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
@@ -274,15 +274,28 @@ function Columns(props: Props & {
   const transitions = useQuery({
     ...quiet,
     queryKey: ['crm', 'board-transitions', schema.object, schema.revision, groupBy, checking?.acl, checking?.row.id, checking?.row.version],
-    queryFn: checking ? ({ signal }) => pipelineTargets(schema, checking.row, groupBy, signal) : skipToken,
+    queryFn: checking ? ({ signal }) => withMoveTimeout(child => pipelineTargets(schema, checking.row, groupBy, child), signal) : skipToken,
   })
   const move = useMutation({
     ...quiet,
-    mutationFn: (drop: Drop) => {
+    mutationFn: async (drop: Drop) => {
       const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
       if (drop.readError) throw drop.readError
-      return moveCard(props, row, groupBy, groups[index].value, position, values, setValidated, drop.targets)
+      let writing = false
+      try {
+        return await withMoveTimeout(signal =>
+          moveCard(props, row, groupBy, groups[index].value, position, values, preview => {
+            signal.throwIfAborted()
+            writing = true
+            setValidated(preview)
+          }, drop.targets, signal))
+      } catch (error) {
+        if (writing && (isMoveTimeout(error) || error instanceof TypeError)) {
+          throw new UnconfirmedWrite('Card move not confirmed', { cause: error })
+        }
+        throw error
+      }
     },
     onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
@@ -295,7 +308,9 @@ function Columns(props: Props & {
     },
     onError(reason) {
       project(undefined)
-      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
+      // A lost response can hide a committed move. Reconcile by reading only.
+      if (reason instanceof UnconfirmedWrite || reason instanceof RecordRequestError &&
+          (reason.status >= 500 || [403, 404, 408, 409].includes(reason.status)) && reason.code !== 'PIPELINE_CAPACITY') {
         ask(undefined)
         void result.refetch()
         refreshTotals()
@@ -319,7 +334,8 @@ function Columns(props: Props & {
     if (transitions.isError) move.mutate({ ...waiting, readError: transitions.error })
     else if (transitions.data.includes(waiting.target)) submit({ ...waiting, targets: transitions.data })
   }, [waiting, transitions.isPending, transitions.isFetching, transitions.data, transitions.error, current, canMove, schema.revision, groups])
-  if (result.isError) return <LoadError view
+  // Keep the original placement visible if reconciliation itself is offline.
+  if (result.isError && (!current || !(move.error instanceof UnconfirmedWrite))) return <LoadError view
     error={result.error} dark={dark} reload={reload} busy={result.isFetching}
     board={{ columnWidth: width, columns: groups.map((group, index) => ({
       id: 'column-' + index, label: group.label, color: laneAppearance(group).color,
@@ -437,13 +453,15 @@ function Columns(props: Props & {
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} required={prompt.required} title={groups[prompt.drop.index].label}
       denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset}
       close={() => { ask(undefined); project(undefined); move.reset() }} submit={values => submit({ ...prompt.drop, values })} />}
+    {result.isError && <LoadError error={result.error} dark={dark} reload={reload} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
     {rightsFailure && <LoadError error={rightsFailure.error} dark={dark} reload={() => {
       for (const result of rights) if (result.isError) void result.refetch()
     }} />}
     {move.isError && !prompt && <TransitionFailure dark={dark} error={move.error}
-      fallback={move.error instanceof RecordRequestError && move.error.status === 403 ? b('moveDenied') : b('moveFailed')}
+      fallback={move.error instanceof UnconfirmedWrite ? t('unconfirmed') : isMoveTimeout(move.error) ? t('error') :
+        move.error instanceof RecordRequestError && move.error.status === 403 ? b('moveDenied') : b('moveFailed')}
       onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
