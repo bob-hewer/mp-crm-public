@@ -178,7 +178,9 @@ class LiveStream {
       const retry = () => {
         if (this.visible.retry === retry && this.fallback) void this.snapshot()
       }
-      this.publish({ status: 'reconnecting', rows: [], cursor: this.visible.cursor, error, retry })
+      // Keep the virtual scroll height while the reconnect placeholder is visible.
+      const total = this.visible.status === 'reconnecting' ? this.visible.total : undefined
+      this.publish({ status: 'reconnecting', rows: [], total, cursor: this.visible.cursor, error, retry })
     }
     const delay = Math.min(30000, 1000 * 2 ** this.snapshotRetries++)
     this.snapshotTimer = setTimeout(() => void this.snapshot(), delay)

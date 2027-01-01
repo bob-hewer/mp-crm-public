@@ -446,6 +446,15 @@ it.each([
   expect(sockets).toHaveLength(1)
 })
 
+it('keeps the virtual scroll extent without stale rows when the reconnect snapshot fails', async () => {
+  const failure = new TypeError('Offline')
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(failure))
+  const { result } = watch()
+  sockets[0].ready({ total: 25000 })
+  await act(async () => sockets[0].interrupt())
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [], total: 25000, error: failure })
+})
+
 it('reports a network failure only after the snapshot fails and clears it on live recovery', async () => {
   const failure = new TypeError('Offline')
   const read = vi.fn().mockRejectedValueOnce(failure)

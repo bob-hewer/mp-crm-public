@@ -11,7 +11,7 @@ import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams,
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
-import { request, recordDraft, recordRow, type RecordValues } from '../records'
+import { request, recordDraft, recordRow, RecordRequestError, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardVisibility } from '../ui/card/CardFrame'
 import { CalendarLocaleContext } from '../ui/calendar-values'
@@ -260,15 +260,16 @@ function WorkspaceContent({ session, appearance }: Props) {
     scope: object === 'tasks' ? taskScope : undefined })
   const listsVisible = items.some(item => item.object === 'TaskList')
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
-  const smart = useTaskSmartMenu({ dark, csrfToken, admin, go, preferences, builtins: lists.filters,
-    enabled: inTasks && !!tasks, scope: object === 'tasks' ? taskScope : undefined })
-  const selectionScope = smart.selected?.scope ?? taskScope
-  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? selectionScope : undefined, dark, csrfToken)
   // A cached directory can predate list creation. Only a completed refresh
   // can confirm that an invitation or the list itself is gone.
   const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
   const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isFetching || lists.isError) ||
     lists.lists.some(list => list.id === taskScope)
+  const smart = useTaskSmartMenu({ dark, csrfToken, admin, go, preferences, builtins: lists.filters,
+    enabled: inTasks && !!tasks && (object !== 'tasks' || taskScopeAllowed),
+    scope: object === 'tasks' ? taskScope : undefined })
+  const selectionScope = smart.selected?.scope ?? taskScope
+  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? selectionScope : undefined, dark, csrfToken)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
   const showResources = bookingAccess(items) || items.some(item =>
@@ -888,7 +889,10 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
     ]).then(() => { refreshing.current = undefined })
     return refreshing.current
   }
+  // A missing schema means the object itself is no longer available, even
+  // when it still appears in a cached catalog or search result.
   if (data.isError) return <ViewError dark={dark} error={data.error} close={close}
+    denied={data.error instanceof RecordRequestError && data.error.status === 404}
     busy={data.isFetching} retryLabel={t('reload')} retry={refresh} />
   const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success

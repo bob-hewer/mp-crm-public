@@ -1256,10 +1256,10 @@ test('one schedule replaces saved date fields in the task list and summary board
   }
 })
 
-test('summary boards group tasks independently without loading or changing actual boards', async ({ page, iam }) => {
+const summaryScopes = { all: 'All tasks', inbox: 'Inbox', mine: 'My tasks', unassigned: 'Unassigned', today: 'Today', week: 'Week', overdue: 'Overdue' }
+for (const group of ['grouping', 'defaults']) test('summary boards group tasks independently without loading or changing actual boards · ' + group, async ({ page, iam }) => {
   iam.state = 'authenticated'
-  const filters = { all: 'All tasks', inbox: 'Inbox', mine: 'My tasks', unassigned: 'Unassigned', today: 'Today', week: 'Week', overdue: 'Overdue' }
-  const scopes = Object.keys(filters)
+  const scopes = Object.keys(summaryScopes)
   const taskViews = Object.fromEntries(scopes.map(scope => [scope, ['board']]))
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: { taskViews } }, canManage: false }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
@@ -1309,7 +1309,9 @@ test('summary boards group tasks independently without loading or changing actua
   const column = (name: string) => page.locator('[data-column][aria-label="' + name + '"]')
   await page.goto('/crm/tasks/all')
   const menu = page.locator('[data-shell=menu]')
-  for (const [scope, label] of Object.entries(filters)) {
+  for (const [scope, label] of Object.entries(summaryScopes)) {
+    const customize = ['all', 'inbox', 'overdue'].includes(scope)
+    if (customize !== (group === 'grouping')) continue
     if (scope !== 'all') {
       await menu.getByRole('button', { name: label, exact: true }).click()
       await expect(page).toHaveURL('/crm/tasks/' + scope)
@@ -1341,13 +1343,15 @@ test('summary boards group tasks independently without loading or changing actua
       await expect.poll(() => preferences.get(scope)).toBe('assignee')
     }
   }
-  await page.goto('/crm/tasks/all')
-  await board.click()
-  await configure()
-  await expect(grouping).toHaveText('Day of week')
-  await close()
-  await expect(column('Monday')).toContainText('Proofread')
-  expect(preferences.get('overdue')).toBe('assignee')
+  if (group === 'grouping') {
+    await page.goto('/crm/tasks/all')
+    await board.click()
+    await configure()
+    await expect(grouping).toHaveText('Day of week')
+    await close()
+    await expect(column('Monday')).toContainText('Proofread')
+    expect(preferences.get('overdue')).toBe('assignee')
+  }
   expect(violations).toEqual([])
 })
 
