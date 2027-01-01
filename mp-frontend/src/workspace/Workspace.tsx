@@ -58,6 +58,7 @@ import { TaskDragContext, useTaskDrag } from './task-drag'
 import { GlobalActions } from './Actions'
 import { AssignmentAnswers, useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
+import { useTaskSmartMenu } from './TaskSmartMenu'
 import { useTaskMenu } from './TaskListMenu'
 import { taskModuleObjects } from './task-model'
 import { Trash } from './Trash'
@@ -67,6 +68,7 @@ import { SettingsTabs } from './SettingsTabs'
 import { SettingLocation } from './setting-target'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
 import { LocalSearchProvider, SettingsSearch } from './local-search'
+import { RecordTagNavigation, type TagRequest } from './RecordTagFilters'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
 import { useWorkspaceUpdates } from './workspace-updates'
 import { useCatalogUpdates } from './catalog-updates'
@@ -254,11 +256,14 @@ function WorkspaceContent({ session, appearance }: Props) {
   const settings = isSetting(object ?? '')
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
-  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? taskScope : undefined, dark, csrfToken)
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go, inTasks: inTasks && !!tasks,
     scope: object === 'tasks' ? taskScope : undefined })
   const listsVisible = items.some(item => item.object === 'TaskList')
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
+  const smart = useTaskSmartMenu({ dark, csrfToken, admin, go, preferences, builtins: lists.filters,
+    enabled: inTasks && !!tasks, scope: object === 'tasks' ? taskScope : undefined })
+  const selectionScope = smart.selected?.scope ?? taskScope
+  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? selectionScope : undefined, dark, csrfToken)
   // A cached directory can predate list creation. Only a completed refresh
   // can confirm that an invitation or the list itself is gone.
   const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
@@ -449,7 +454,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       })
     }
   } else {
-    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list))
+    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list), ...smart.groups)
     else if (inTasks && (hasAssignments || tasksEnabled && inInbox)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
@@ -547,7 +552,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const sectionTabs = activeSetting && ['integrations', 'system', 'dataTransfer', 'access'].includes(activeSetting.id) ? activeSetting : undefined
   const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
-      ? taskScope === 'digest' ? personalLabels.t('task_digest') : lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks')
+      ? taskScope === 'digest' ? personalLabels.t('task_digest') : smart.selected?.label ?? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks')
       : labels(trash ? 'trash' : selected))
   const canCreate = !trash && canCreateManually(createItem)
   function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
@@ -576,6 +581,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   }
   const createAction = renderCreateAction()
   const screen = { dark, csrfToken }
+  const [tagRequest, requestTag] = useState<TagRequest>()
   const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard, aclRevision: preferences.read.data?.aclRevision,
     settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
       theme: appearance.snapshot && (appearance.snapshot.canManage ? 'shared' : 'personal'),
@@ -612,7 +618,17 @@ function WorkspaceContent({ session, appearance }: Props) {
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
     <LocalSearchProvider entry={location.key}>
-    <TagSearchContext value={global.searchTag}>
+    <RecordTagNavigation value={{ request: tagRequest, showAll: global.searchTag,
+      consume: request => requestTag(previous => previous === request ? undefined : previous) }}>
+    <TagSearchContext value={(id, label, owner) => {
+      if (!owner || object === 'search') return global.searchTag(id, label)
+      if (owner === 'Task' && tasks) return go('/tasks/tag-' + id)
+      if (!items.some(item => item.object === owner && !item.serviceOnly)) return global.searchTag(id, label)
+      leaveCard(() => {
+        requestTag({ object: owner, key: id })
+        if (pathname !== '/crm/' + owner) visit('/' + owner)
+      })
+    }}>
     <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail} tools={global.dialog}
       sidebar={{
@@ -632,6 +648,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&
         <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave} />}
       {inTasks && taskNavigation.content}
+      {inTasks && smart.dialog}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}
       {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
         <NewResourceCategory {...screen} close={() => setCreatingCategory(false)} done={id => {
@@ -721,10 +738,11 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
-              <Tasks key={taskScope} {...screen} assignments={assigned} renderCreateAction={renderCreateAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
+              {smart.blocked ?? <Tasks key={taskScope} {...screen} assignments={assigned} renderCreateAction={renderCreateAction}
+                scope={selectionScope} smart={smart.selected} open={(id, source) => open('Task', id, source)}
                 createAt={createItem?.actions.includes('create') && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
-                catalog={items} preferences={preferences} />
+                catalog={items} preferences={preferences} />}
             </TaskDragContext> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
@@ -793,6 +811,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     </ShellLayout>
     </TagCatalogAdmin>
     </TagSearchContext>
+    </RecordTagNavigation>
     </LocalSearchProvider>
     </SettingLocation>
     </CardSectionsProvider>

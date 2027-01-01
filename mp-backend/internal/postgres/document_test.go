@@ -74,3 +74,37 @@ func TestDocumentConditionalRequired(t *testing.T) {
 		fCreate(t, repo, p, "Article", map[string]any{"name": "Public", "published": true, "body": body(`,"content":[` + text + `]`)})
 	}
 }
+
+// P1: stale editors cannot overwrite structured history.
+func TestDocumentHistory(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Article.json": {Data: []byte(`{"fields":{"body":{"type":"rich_text"}}}`)}})
+	doc := func(text string) map[string]any {
+		d, e := jsonutil.ParseObject([]byte(`{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"columns","content":[{"type":"column","content":[{"type":"codeBlock","attrs":{"language":"go"},"content":[{"type":"text","text":"` + text + `"}]}]},{"type":"column","content":[{"type":"youtube","attrs":{"videoId":"abcdefghijk"}}]}]}]}}`))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return d
+	}
+	a := fCreate(t, repo, p, "Article", map[string]any{"name": "History", "body": doc("before")})
+	update := func(text string) error {
+		_, err := repo.Update(ctx, p, "Article", a.ID, records.Change{Version: a.Version, Values: map[string]any{"body": doc(text)}})
+		return err
+	}
+	if err := update("after"); err != nil {
+		t.Fatal(err)
+	}
+	if err := update("stale"); !errors.Is(err, records.ErrConflict) {
+		t.Fatal(err)
+	}
+	history, err := repo.History(ctx, p, records.Ref{Object: "Article", ID: a.ID}, records.HistoryQuery{})
+	if err != nil || len(history.Items) != 2 {
+		t.Fatal(history, err)
+	}
+	for text, value := range map[string]any{"before": history.Items[0].Before["body"], "after": history.Items[0].After["body"]} {
+		got, err := document.Parse(value)
+		if err != nil || got.Preview() != text || got.Doc.Content[0].Content[1].Content[0].Attrs["videoId"] != "abcdefghijk" {
+			t.Fatal(value, err)
+		}
+	}
+}

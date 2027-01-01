@@ -21,6 +21,7 @@ type Props = {
   label: string
   value: string
   singleLine?: boolean
+  code?: { language: string; dark: boolean }
   expressionItems?: readonly ExpressionItem[]
   disabled?: boolean
   onChange: (value: string) => void
@@ -41,7 +42,7 @@ function flatten(text: string) {
   return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
 }
 
-export default function MonacoEditor({ ref, inputId, draft, onReady, label, value, singleLine, expressionItems, disabled, onChange }: Props) {
+export default function MonacoEditor({ ref, inputId, draft, onReady, label, value, singleLine, code, expressionItems, disabled, onChange }: Props) {
   const text = singleLine ? flatten(value) : value
   const wordWrap = singleLine ? 'off' : 'on'
   const ruler = useRef<HTMLDivElement>(null)
@@ -60,11 +61,11 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
     // to its combobox. Ordinary inputs use Monaco's own model lifetime.
     const retained = draft && (draft.current ??= { model: editor.createModel(text, 'plaintext'), view: null })
     const control = editor.create(element, {
-      ...(retained ? { model: retained.model } : { value: text, language: 'plaintext' }),
+      ...(retained ? { model: retained.model } : { value: text, language: code?.language ?? 'plaintext' }),
       ariaLabel: label,
       readOnly: disabled, tabIndex: disabled ? -1 : 0, tabFocusMode: true, editContext: false,
-      minimap: { enabled: false }, lineNumbers: 'off', glyphMargin: false, folding: false,
-      lineDecorationsWidth: 0, lineNumbersMinChars: 0, overviewRulerLanes: 0,
+      minimap: { enabled: false }, lineNumbers: code ? 'on' : 'off', glyphMargin: false, folding: false,
+      lineDecorationsWidth: 0, lineNumbersMinChars: code ? 3 : 0, overviewRulerLanes: 0,
       overviewRulerBorder: false, hideCursorInOverviewRuler: true, renderLineHighlight: 'none', cursorWidth: 1,
       scrollbar: {
         vertical: 'hidden', horizontal: 'hidden', verticalScrollbarSize: 0, horizontalScrollbarSize: 0,
@@ -170,10 +171,19 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
     return () => onReady?.(null)
   }, [onReady])
 
+  const dark = code?.dark
+  useLayoutEffect(() => {
+    if (dark != null) editor.setTheme(dark ? 'vs-dark' : 'vs')
+  }, [dark])
+
   useLayoutEffect(() => {
     change.current = onChange
     const control = instance.current!
     control.updateOptions({ ...metrics(ruler.current!), wordWrap, ariaLabel: label, readOnly: !!disabled, tabIndex: disabled ? -1 : 0 })
+    if (code) {
+      const model = control.getModel()
+      if (model && model.getLanguageId() !== code.language) editor.setModelLanguage(model, code.language)
+    }
     if (control.getValue() !== text) {
       syncing.current = true
       try { control.setValue(text) } finally { syncing.current = false }

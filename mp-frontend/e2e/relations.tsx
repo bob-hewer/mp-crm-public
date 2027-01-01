@@ -118,6 +118,8 @@ function LiveSamples({ table }: { table: boolean }) {
   </LiveRecordFields>
 }
 
+const dark = location.search === '?schema&dark'
+
 function SchemaFields() {
   const [values, setValues] = useState<RecordRow['values']>({ ownerId: null, ownerName: null, tags: [], due: null,
     emails: [], contacts: [], officeKind: null, officeValue: null, officeLabel: null, reviewerId: null, reviewerName: null })
@@ -139,13 +141,13 @@ function SchemaFields() {
   }
   return <div>
     {Object.entries(fields).map(([name, field]) => <RecordInput key={name} name={name} field={field} row={{ ...album, values }}
-      mode="create" csrfToken="fixture" revision={7} dark={false} onChange={patch => setValues(old => ({ ...old, ...patch }))} />)}
+      mode="create" csrfToken="fixture" revision={7} dark={dark} onChange={patch => setValues(old => ({ ...old, ...patch }))} />)}
     <output>{JSON.stringify(values)}</output>
   </div>
 }
 
 function Samples() {
-  if (location.search === '?schema') return <SchemaFields />
+  if (location.search === '?schema' || dark) return <SchemaFields />
   if (location.search === '?schema&linear') return <div className="w-full"><FieldSet layout="linear"><SchemaFields /></FieldSet></div>
   if (location.search.startsWith('?live')) return <LiveSamples table={location.search === '?live-table'} />
   if (location.search === '?members') return <Members />
@@ -189,7 +191,7 @@ function Fixture() {
   const portal = useRef<HTMLDivElement>(null)
   return (
     <ControlPortalContext.Provider value={portal}>
-      <div style={themeVariables(initialThemes.light, false)} className="font-sans text-content">
+      <div style={themeVariables(dark ? initialThemes.dark : initialThemes.light, dark)} className="font-sans text-content">
         <div className="flex flex-wrap items-start">
           <Samples />
         </div>

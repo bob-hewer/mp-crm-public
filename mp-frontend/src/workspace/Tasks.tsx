@@ -33,6 +33,7 @@ import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useViewSettin
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { useListActions } from './Actions'
+import type { TaskSmartSelection } from './TaskSmartMenu'
 import { useTaskFilters } from './useTaskFilters'
 import { useViewData } from './useViewData'
 import { ListViewport } from './ListViewport'
@@ -61,13 +62,14 @@ const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: mo
 
 type Props = {
   dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
+  smart?: TaskSmartSelection
   assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences
   renderCreateAction?: (preset?: RecordValues, source?: 'board') => ReactNode
   createAt?: (values: RecordValues) => void
 }
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
+export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -81,7 +83,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const source = catalog.find(entry => !entry.serviceOnly && entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
   const [deleting, remove] = useState<RecordRow>()
-  const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
+  const selectionKey = smart?.id ?? scope
+  const [view, switchView] = useWorkspaceState('tasks.view.' + selectionKey, taskView, 'list')
   const views = usePersonalDocument('taskViews', taskViews, preferences)
   const { timeZone } = useContext(PreferencesContext)
   const [listOpen, showListSettings] = useState(false)
@@ -162,10 +165,15 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const timeline = selected === 'gantt' || selected === 'planning'
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected === 'calendar' || timeline
-  const filterKey = selected === 'calendar' || selected === 'list' ? 'task:' + selected + ':' + scope : selected === 'board' || fixedGroup ? boardKey : undefined
+  // A named selection owns its list predicate, independent of the user's
+  // base filter on the built-in All tasks tab.
+  const filterKey = smart?.filter && selected === 'list' ? undefined :
+    selected === 'calendar' || selected === 'list' ? 'task:' + selected + ':' + scope :
+    selected === 'board' || fixedGroup ? boardKey : undefined
   const filterView = selected === 'board' ? definition : filterKey ? catalogViews.data?.items.find(item => item.builtin === filterKey) : undefined
   const unavailable = !!filterKey && catalogViews.data?.unavailable?.includes(filterKey)
-  const filters = useTaskFilters({ baseFilter: filterView?.filter, dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
+  const filters = useTaskFilters({ baseFilter: filterView?.filter, smart, dark, csrfToken, schema: scoped, catalog: catalogViews,
+    view: selectionKey + '.' + selected,
     calendarRef: calendarBar ? setToolbar : undefined,
     delegate: preferences?.read.data?.adminActions?.sharedFilters?.includes('update') === true })
   const workflows = useListActions({ dark, csrfToken, schema: scoped, ready: !!scoped })

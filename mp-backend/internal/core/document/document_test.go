@@ -118,3 +118,47 @@ func TestDocumentMentionAndPreview(t *testing.T) {
 		t.Fatal(converted, err)
 	}
 }
+
+// P1: old and new blocks use the same record, search and conversion contract.
+func TestDocumentBlocks(t *testing.T) {
+	const blocks = `{"schemaVersion":1,"doc":{"type":"doc","content":[
+ {"type":"columns","content":[
+   {"type":"column","content":[{"type":"paragraph","content":[{"type":"text","text":"Left"}]}]},
+   {"type":"column","content":[{"type":"table","content":[
+      {"type":"tableRow","content":[{"type":"tableHeader","content":[{"type":"paragraph","content":[{"type":"text","text":"Right"}]}]}]},
+      {"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"Cell"}]}]}]}]}]}]},
+ {"type":"codeBlock","attrs":{"language":"go"},"content":[{"type":"text","text":"    code"}]},
+ {"type":"media","attrs":{"kind":"image","src":"https://example.org/image.jpg"}},
+ {"type":"media","attrs":{"kind":"audio","fileId":"ffffffff-ffff-4fff-8fff-ffffffffffff"}},
+ {"type":"media","attrs":{"kind":"video","fileId":"ffffffff-ffff-4fff-8fff-ffffffffffff"}},
+ {"type":"youtube","attrs":{"videoId":"abcdefghijk"}}
+]}}`
+	value, err := jsonutil.ParseObject([]byte(blocks))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := FromDocument(value)
+	if err != nil || got.Preview != "Left Right Cell code" || len(got.Issues) == 0 || !strings.Contains(got.Markdown, "    code") {
+		t.Fatal(got, err)
+	}
+	for _, pair := range [][2]string{
+		{"abcdefghijk", "https://evil.test/"},
+		{"image.jpg", "bad\\\\url"},
+		{"https://example.org/image.jpg", "data:image/png;base64,abc"},
+		{"https://example.org/image.jpg", "javascript:alert(1)"},
+		{"https://example.org/image.jpg", "/records/Task/ffffffff-ffff-4fff-8fff-ffffffffffff"},
+		{"ffffffff-ffff-4fff-8fff-ffffffffffff", "file"},
+		{`"kind":"audio"`, `"kind":"audio","src":"https://example.org/song"`},
+		{`"tableCell"`, `"tableCell","attrs":{"colspan":2}`},
+		{`"column"`, `"paragraph"`},
+		{`"type":"tableCell"`, `"type":"tableCell","content":[{"type":"paragraph"}]},{"type":"tableCell"`},
+	} {
+		v, e := jsonutil.ParseObject([]byte(strings.Replace(blocks, pair[0], pair[1], 1)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = Parse(v); e == nil {
+			t.Error(pair)
+		}
+	}
+}

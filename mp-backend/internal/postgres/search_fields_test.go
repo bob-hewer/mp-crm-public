@@ -175,6 +175,15 @@ func TestSearchDocumentsUpgradeAndRestore(t *testing.T) {
 		}
 	}
 	search("Published text", 20)
+	// A table cell in a column contributes its visible text. Neither node
+	// names nor the destination of an embedded link are indexed.
+	block := func(kind string, children ...any) values { return values{"type": kind, "content": children} }
+	cell := block("tableCell", block("paragraph", values{"type": "text", "text": "Nested phrase"}))
+	columns := block("columns", block("column", block("table", block("tableRow", cell))), block("column", values{"type": "media", "attrs": values{"kind": "audio", "src": "https://hidden.example.test/secret.wav"}}))
+	fCreate(t, repo, admin, "Article", values{"name": "Another article", "body": values{"schemaVersion": 1, "doc": block("doc", columns)}})
+	search("Nested phrase", 1)
+	search("hidden.example.test", 0)
+	search("tableCell", 0)
 	if err := repo.Archive(ctx, admin, "Article", row.ID, row.Version); err != nil {
 		t.Fatal(err)
 	}

@@ -61,7 +61,7 @@ func Describe() *Schema {
 	return &Schema{Version, slices.Sorted(maps.Keys(children)), slices.Clone(markTypes), MaxBytes, MaxDepth, MaxNodes}
 }
 
-var blocks = []string{"paragraph", "heading", "blockquote", "codeBlock", "horizontalRule", "bulletList", "orderedList", "taskList"}
+var blocks = []string{"paragraph", "heading", "blockquote", "codeBlock", "horizontalRule", "bulletList", "orderedList", "taskList", "columns", "table", "media", "youtube"}
 var inline = []string{"text", "hardBreak", "mention"}
 var markTypes = []string{"bold", "code", "italic", "link", "strike", "underline"}
 
@@ -69,6 +69,9 @@ var children = map[string][]string{
 	"doc": blocks, "blockquote": blocks, "paragraph": inline, "heading": inline,
 	"codeBlock": {"text"}, "bulletList": {"listItem"}, "orderedList": {"listItem"},
 	"taskList": {"taskItem"}, "taskItem": blocks, "listItem": blocks,
+	"columns": {"column"}, "column": blocks, "table": {"tableRow"},
+	"tableRow": {"tableCell", "tableHeader"}, "tableCell": blocks, "tableHeader": blocks,
+	"media": nil, "youtube": nil,
 	"text": nil, "mention": nil, "horizontalRule": nil, "hardBreak": nil,
 }
 
@@ -152,7 +155,20 @@ func parseNode(value any, depth int, count *int) (Node, error) {
 		}
 	}
 	switch kind {
-	case "doc", "blockquote", "orderedList", "bulletList", "taskList":
+	case "columns":
+		if len(node.Content) < 2 || len(node.Content) > 4 {
+			return Node{}, ErrInvalid
+		}
+	case "table":
+		if len(node.Content) == 0 {
+			return Node{}, ErrInvalid
+		}
+		for _, row := range node.Content {
+			if len(row.Content) != len(node.Content[0].Content) {
+				return Node{}, ErrInvalid
+			}
+		}
+	case "doc", "blockquote", "orderedList", "bulletList", "taskList", "column", "tableRow", "tableCell", "tableHeader":
 		if len(node.Content) == 0 {
 			return Node{}, ErrInvalid
 		}
@@ -213,6 +229,7 @@ func optionalText(value any, limit int) bool {
 	return ok && validText(s) && utf8.RuneCountInString(s) <= limit
 }
 
+var videoID = regexp.MustCompile(`^[a-zA-Z0-9_-]{11}$`)
 var language = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,64}$`)
 var recordLink = regexp.MustCompile(`^/records/[A-Z][A-Za-z0-9]{0,62}/([0-9a-f-]{36})$`)
 
@@ -234,6 +251,22 @@ func attributes(kind string, obj map[string]any) (map[string]any, bool) {
 		return nil, false
 	}
 	switch kind {
+	case "media":
+		media, _ := attrs["kind"].(string)
+		src, _ := attrs["src"].(string)
+		file, _ := attrs["fileId"].(string)
+		ok = keys(attrs, "kind", "src", "fileId") && (media == "image" || media == "audio" || media == "video") &&
+			((attrs["src"] == nil && identity.Valid(file)) || (attrs["fileId"] == nil && strings.HasPrefix(src, "https://") && safeLink(src)))
+	case "youtube":
+		id, _ := attrs["videoId"].(string)
+		ok = keys(attrs, "videoId") && videoID.MatchString(id)
+	case "tableCell", "tableHeader":
+		ok = keys(attrs, "colspan", "rowspan", "colwidth", "align") && attrs["colwidth"] == nil && attrs["align"] == nil
+		for _, key := range []string{"colspan", "rowspan"} {
+			if v, present := attrs[key]; present && !integer(v, 1, 1) {
+				return nil, false
+			}
+		}
 	case "heading":
 		ok = keys(attrs, "level") && integer(attrs["level"], 1, 6)
 	case "taskItem":
@@ -257,4 +290,23 @@ func attributes(kind string, obj map[string]any) (map[string]any, bool) {
 		ok = len(attrs) == 0
 	}
 	return maps.Clone(attrs), ok
+}
+
+// FileIDs returns claims in document order. Copies within one field share
+// the receipt until its last occurrence disappears.
+func (d Document) FileIDs() []string {
+	var ids []string
+	seen := map[string]bool{}
+	var visit func(Node)
+	visit = func(n Node) {
+		if id, ok := n.Attrs["fileId"].(string); n.Type == "media" && ok && !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+		for _, child := range n.Content {
+			visit(child)
+		}
+	}
+	visit(d.Doc)
+	return ids
 }

@@ -1258,7 +1258,7 @@ test('one schedule replaces saved date fields in the task list and summary board
 
 test('summary boards group tasks independently without loading or changing actual boards', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  const filters = { all: 'All tasks', inbox: 'Inbox', mine: 'My tasks', today: 'Today', week: 'Week', overdue: 'Overdue' }
+  const filters = { all: 'All tasks', inbox: 'Inbox', mine: 'My tasks', unassigned: 'Unassigned', today: 'Today', week: 'Week', overdue: 'Overdue' }
   const scopes = Object.keys(filters)
   const taskViews = Object.fromEntries(scopes.map(scope => [scope, ['board']]))
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: { taskViews } }, canManage: false }
@@ -1289,11 +1289,12 @@ test('summary boards group tasks independently without loading or changing actua
     expect(scopes).toContain(scope)
     expect(boardId).toBeUndefined()
     const own = scope === 'mine'
+    const unassigned = scope === 'unassigned'
     const dates = fields.includes('start') && fields.includes('deadline')
     return route.fulfill({ json: { items: [
       { id: task, version: 1, values: { name: 'Proofread', status: 'open',
         ...dates && { start: '2026-04-06', deadline: '2026-04-09' },
-        ...fields.includes('assignee') && { assigneeId: member, assigneeName: 'Alex' } } },
+        ...fields.includes('assignee') && (unassigned ? { assigneeId: null } : { assigneeId: member, assigneeName: 'Alex' }) } },
       { id: previous, version: 1, values: { name: 'Format', status: 'open',
         ...fields.includes('assignee') && (own ? { assigneeId: member, assigneeName: 'Alex' } : { assigneeId: null }) } },
     ] } })
@@ -6930,4 +6931,118 @@ for (const ru of [true, false]) test('quick entry asks before writing a known st
     ? { schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Notes' }] }] } }
     : 'Notes' },
     { outcome: 'Approved' }])
+})
+
+test('task tag links share an exact cross-list selection and fail closed on reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  const model = { ...schema, tagField: 'tags', fields: { ...schema.fields, tags: { ...field('tags', 'multi_enum'), multiple: true } } }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: model }))
+  const rows = [task, previous].map((id, i) => ({ id, version: 1, values: {
+    name: ['Send designs', 'Review designs'][i], status: 'open', tags: ['orange'], listId: [list, folder][i],
+  } }))
+  let available = true
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: available ? [{ key: 'orange', label: 'Design', color: 'orange', active: true }] : [],
+  } }))
+  const queries: object[] = []
+  await page.route('**/api/web/tasks/query', route => {
+    const query = route.request().postDataJSON()
+    queries.push(query)
+    return route.fulfill({ json: { items: query.scope === 'all' ? rows : rows.slice(0, 1) } })
+  })
+  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Tags', exact: true })
+  const check = async () => {
+    await expect(page).toHaveURL('/crm/tasks/tag-orange')
+    await expect(page.getByText('Review designs', { exact: true })).toBeVisible()
+    expect(queries.at(-1)).toMatchObject({ scope: 'all', filter: { field: 'tags', op: 'contains', value: 'orange' } })
+    expect(queries.at(-1)).not.toHaveProperty('id')
+  }
+  await page.goto('/crm/tasks/' + list)
+  await page.locator('[data-list-tags]').getByRole('button', { name: 'Design', exact: true }).click()
+  await check()
+  await page.reload()
+  await check()
+  await page.goBack()
+  await menu.getByRole('button', { name: 'Design', exact: true }).click()
+  await check()
+  await expect(menu.getByRole('button', { name: 'Add tag' })).toHaveCount(0)
+  available = false
+  queries.length = 0
+  await page.reload()
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect(queries).toEqual([])
+})
+
+test('task sidebar keeps independent smart filters and versioned tags without a helper task', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, tagField: 'tags', fields: { ...schema.fields, tags: { ...field('tags', 'multi_enum'), multiple: true },
+      name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq', 'contains'] }] } },
+  } }))
+  const writes: object[] = []
+  const queries: object[] = []
+  await page.route('**/api/web/tasks/query', route => {
+    queries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { items: [] } })
+  })
+  const items: object[] = [{ id: previous, name: 'Team scope', version: 2, scope: 'shared', smartFilter: true,
+    editable: false, filter: { field: 'name', op: 'contains', value: 'team' } }]
+  await page.route('**/api/web/records/Task/views', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      items, preferences: { favorites: [], version: 0 }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    const created = { ...route.request().postDataJSON(), id: member, version: 1, editable: true }
+    items.push(created)
+    return route.fulfill({ status: 201, json: created })
+  })
+  let catalog = { version: 1, items: [] as object[] }
+  await page.route('**/api/web/tags', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON()
+      writes.push(body)
+      catalog = { version: catalog.version + 1, items: [{ ...body.items[0], key: 'stable' }] }
+    }
+    return route.fulfill({ json: catalog })
+  })
+  await page.goto('/crm/tasks/all')
+  const menu = page.locator('[data-shell=menu]')
+  const filters = menu.getByRole('group', { name: 'Smart filters', exact: true })
+  const tags = menu.getByRole('group', { name: 'Tags', exact: true })
+  const open = (name: string) => menu.getByRole('button', { name, exact: true }).click()
+  await open('Team scope')
+  await expect(page).toHaveURL('/crm/tasks/filter-' + previous)
+  await expect.poll(() => queries.at(-1)).toMatchObject({ scope: 'all', filter: { field: 'name', op: 'contains', value: 'team' } })
+  await open('Smart filters')
+  await expect(filters.getByText('Team scope')).toHaveCount(0)
+  await tags.getByRole('button', { name: 'Add tag' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Tag name' }).fill('Music')
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect(tags.getByText('Music')).toBeVisible()
+  expect(writes).toMatchObject([{ version: 1, items: [{ key: '', label: 'Music', active: true }] }])
+  await tags.getByRole('button', { name: 'More · Music' }).click()
+  await page.getByRole('menuitem', { name: 'Edit' }).click()
+  await dialog.getByRole('textbox', { name: 'Tag name' }).fill('Recording')
+  await dialog.getByRole('button', { name: 'Choose color', exact: true }).click()
+  await page.getByRole('button', { name: 'blue', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await open('Recording')
+  await expect(page).toHaveURL('/crm/tasks/tag-stable')
+  expect(writes[1]).toMatchObject({ version: 2, items: [{ key: 'stable', label: 'Recording', color: 'blue' }] })
+  await open('Tags')
+  await open('Smart filters')
+  await expect(tags.getByText('Recording')).toHaveCount(0)
+  await filters.getByRole('button', { name: 'New smart filter' }).click()
+  await dialog.getByRole('textbox', { name: 'Filter name' }).fill('Mine')
+  await dialog.getByRole('combobox', { name: 'Value', exact: true }).fill('Studio')
+  await dialog.getByRole('button', { name: 'Save filter', exact: true }).click()
+  await expect(filters.getByText('Mine', { exact: true })).toBeVisible()
+  expect(items[1]).toMatchObject({ name: 'Mine', smartFilter: true, scope: 'personal' })
 })
