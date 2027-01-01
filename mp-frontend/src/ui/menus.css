@@ -141,7 +141,7 @@
   14% { clip-path: var(--strip); }
   23%, 47% { clip-path: var(--circle); scale: 1; animation-timing-function: cubic-bezier(.3333,0,.6667,.3333); }
   66% { clip-path: var(--rest); scale: .87; animation-timing-function: cubic-bezier(.3333,.6667,.6667,1); }
-  85% { clip-path: var(--rest); scale: 1.14; animation-timing-function: cubic-bezier(.3333,0,.6667,.3333); }
+  85% { clip-path: var(--rest); scale: 1.08; animation-timing-function: cubic-bezier(.3333,0,.6667,.3333); }
   100% { clip-path: var(--rest); scale: 1; }
 }
 

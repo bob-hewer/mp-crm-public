@@ -1107,6 +1107,52 @@ test('table and gallery render one schedule per object and request only the unde
   }
 })
 
+test('a related fields submenu follows focus and closes when its parent scrolls', async ({ page }) => {
+  await columnWorkspace(page)
+  const extra = Object.fromEntries(Array.from({ length: 18 }, (_, index) => {
+    const key = 'note' + index
+    return [key, { ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }] }]
+  }))
+  const buyer = { ...fields.name, type: 'relation', settings: { label: 'Buyer' }, relation: 'one', targets: ['Person'],
+    attributes: [{ key: 'buyerId', role: 'id', kind: 'uuid', sortable: false }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra, buyer },
+  } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { ...fields, ...extra },
+  } }))
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const picker = page.locator('[data-visible-fields]')
+  const trigger = picker.getByRole('menuitem', { name: 'Buyer' })
+  const submenu = page.getByRole('menu', { name: 'Buyer', exact: true })
+  const search = picker.getByRole('textbox')
+  await trigger.hover()
+  await expect(submenu.getByRole('textbox')).toBeVisible()
+  await search.focus()
+  await expect(submenu).toBeHidden()
+  await expect(search).toBeFocused()
+
+  await search.hover()
+  await trigger.hover()
+  await expect(submenu).toBeVisible()
+  await picker.locator('[data-field-key]').last().hover()
+  await expect(submenu).toBeHidden()
+
+  await trigger.hover()
+  await expect(submenu).toBeVisible()
+  await page.mouse.wheel(0, -450)
+  await expect(trigger).not.toBeInViewport()
+  await expect(submenu).toBeHidden()
+  await expect(picker).toBeVisible()
+  await trigger.hover()
+  const last = submenu.locator('[data-field-key]').last()
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport()
+  await expect(submenu).toBeVisible()
+})
+
 test('table and gallery pick related fields from the same menu and preserve independent selections', async ({ page }) => {
   await page.setViewportSize({ width: 2090, height: 900 })
   const snapshot = await savedRowViews(page)
@@ -2199,7 +2245,7 @@ test('table actions prefetch each displayed version once and target one record i
   await expect(surface).toHaveCount(0)
   const scales = await spring.jsonValue()
   expect(scales.at(-3)).toBeLessThan(1)
-  expect(scales.at(-2)).toBeGreaterThan(1)
+  expect(scales.at(-2)).toBeCloseTo(1.08)
   expect(scales.at(-1)).toBe(1)
   await page.setViewportSize({ width: 1280, height: 190 })
   await firstMenu.click()

@@ -3,7 +3,7 @@ import {
 } from '../components/ui/dropdown-menu'
 import { Toggle } from '@base-ui/react/toggle'
 import { IconChevronRight, IconEye, IconEyeOff, IconSearch } from '@tabler/icons-react'
-import { useContext, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { InputControl } from './ActionControls'
 import { defaultAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -45,6 +45,7 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, items, rel
   }) {
   const portal = useContext(ControlPortalContext)
   const search = useRef<HTMLInputElement>(null)
+  const hover = useRef<{ key: string; scrollTop: number } | null>(null)
   const [query, filter] = useState('')
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' } as const
   const last = keepOne && count === 1
@@ -76,11 +77,25 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, items, rel
     else buttons[next]?.focus()
   }
 
+  function followRow(event: SyntheticEvent<HTMLDivElement>) {
+    const target = event.target
+    // Events from the portalled child bubble through this list too.
+    if (!relations || !(target instanceof Element) || !event.currentTarget.contains(target)) return
+    const row = target.closest<HTMLElement>('[data-field-group], [data-field-key], input')
+    const key = row?.dataset.fieldGroup
+    if (event.type === 'pointermove') {
+      hover.current = key && row?.parentElement ? { key, scrollTop: row.parentElement.scrollTop } : null
+    }
+    if (relations.active && row && key !== relations.active) relations.expand()
+  }
+
   const divider = ' mt-1 border-t border-divider'
-  return <div onKeyDown={navigate} className="flex min-h-0 flex-col gap-1">
+  return <div onKeyDown={navigate} onFocusCapture={followRow} onPointerMove={followRow} className="flex min-h-0 flex-col gap-1">
     <InputControl ref={search} autoFocus appearance={appearance} label={searchLabel} placeholder={searchLabel}
       leading={<IconSearch />} value={query} onValueChange={filter} />
-    <div className="min-h-0 overflow-y-auto overscroll-contain">
+    <div className="min-h-0 overflow-y-auto overscroll-contain" onScroll={() => {
+      if (relations?.active) relations.expand()
+    }}>
       {!fields.length && !groups.length && <p role="status" className="p-2 text-sm text-muted">{status ?? emptyLabel}</p>}
       {fields.map(({ key, label: caption, visible }, index) => {
         const Eye = visible ? IconEye : IconEyeOff
@@ -94,10 +109,12 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, items, rel
       {retry && <button type="button" className={row} data-retry="" onClick={retry.run}>{retry.label}</button>}
       {relations && groups.map(({ key, label }, index) => {
         const open = relations.active === key
-        const menu = { open, onOpenChange(next: boolean) {
+        return <DropdownMenuSub key={key} open={open} onOpenChange={(next, details) => {
+          // A queued hover must still match the row and scroll position when it fires.
+          if (next && details.reason === 'trigger-hover' && (hover.current?.key !== key ||
+            hover.current.scrollTop !== details.trigger?.parentElement?.scrollTop)) return details.cancel()
           if (next || open) relations.expand(next ? key : undefined)
-        } }
-        return <DropdownMenuSub key={key} {...menu}>
+        }}>
           <DropdownMenuSubTrigger data-field-group={key} delay={100} closeDelay={120} className={!index && fields.length ? divider : ''}>
             <span className="flex-1 truncate text-start">{label}</span>
           </DropdownMenuSubTrigger>
