@@ -1,4 +1,5 @@
-import { Button } from '@base-ui/react/button'
+import { Table, TableBody, TableCell, TableFooter as TableFoot, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { Button } from '../../components/ui/button'
 import { DragDropProvider, DragOverlay, PointerSensor } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
 import { componentI18n, useTranslationRevision } from '../../i18n'
@@ -9,7 +10,6 @@ import {
 } from '@tanstack/react-table'
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { useFieldPresentation } from '../field-presentation'
-import { colorTransition } from '../button-preview'
 import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
 import { useRowClick } from './record-row'
@@ -61,13 +61,13 @@ const columnSensors = [PointerSensor.configure({
 })]
 
 // The same header owns the sensor and its independent resize separator.
-function ColumnHeader({ id, index, children, ...header }: ComponentProps<'th'> & {
+function ColumnHeader({ id, index, children, ...header }: ComponentProps<typeof TableHead> & {
   id: string; index: number
 }) {
   const column = useSortable({ id, index, transition: null })
-  return <th {...header} ref={column.ref} role="columnheader" tabIndex={header.tabIndex ?? -1}>
+  return <TableHead {...header} ref={column.ref} role="columnheader" tabIndex={header.tabIndex ?? -1}>
     {children}
-  </th>
+  </TableHead>
 }
 
 type ColumnDrag = {
@@ -99,6 +99,7 @@ type TableProps<T extends object> = {
   /** Host ordering applies to the whole selection, never just the mounted page. */
   onSortChange?: (sort: { field: string; desc: boolean }[]) => void
   onRowOpen?: (row: T) => void
+  isSelected?: (row: T) => boolean
   selectRow?: (row: T) => ReactNode
   selectAll?: (rows: T[], total: number) => ReactNode
   cellRef?: (row: T, column: string) => (node: HTMLTableCellElement | null) => void
@@ -116,7 +117,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, busy, foreground, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, busy, foreground, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, isSelected, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
@@ -156,7 +157,7 @@ export function RecordTable<T extends object>({
   const pickClass = paired ? 'flex justify-center ps-2' : 'flex justify-center'
   const pickWidth = paired ? 28 : selectRow ? 32 : 0
   const actionsWidth = paired ? 16 : rowActions ? 28 : 0
-  const cellPadding = (index: number) => paired && index === 0 ? 'ps-0.5 pe-3' : 'px-3'
+  const firstPadding = (index: number) => paired && index === 0 ? 'ps-0.5' : ''
   const menuVisibility = paired ? `[@media(hover:hover)]:*:opacity-0 group-hover/record:*:opacity-100
     group-focus-visible/record:*:opacity-100 group-has-focus-visible/record:*:opacity-100 *:data-popup-open:opacity-100` : ''
   const inset = pickWidth + actionsWidth
@@ -227,8 +228,8 @@ export function RecordTable<T extends object>({
   const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
   const framed = !!pagination || virtual?.pageOnly
-  // Collapsed row borders can disappear under sticky selection cells.
-  const separator = framed ? '[&>td]:border-t [&>td]:border-record-divider' : 'border-t border-record-divider'
+  // Separate borders stay visible under sticky cells. Paint each rule once.
+  const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-0' : 'border-record-divider'
   const navigation = pagination && <TablePagination {...pagination} labels={labels} page={page} count={rows.length} busy={busy}
     size={local ? size : pagination.size} onSizeChange={local ? next => { setSize(next); go(0) } : pagination.onSizeChange} />
 
@@ -240,44 +241,45 @@ export function RecordTable<T extends object>({
         if (current) track(current, current.x, current.y)
       } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
-      <table aria-label={label} aria-busy={busy} data-workspace-progress={foreground || undefined} aria-rowcount={virtual ? rowCount : undefined}
+      <Table aria-label={label} aria-busy={busy} data-workspace-progress={foreground || undefined} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length + leading : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
-        className={`w-full min-w-full whitespace-nowrap bg-surface ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>
-        <thead ref={virtual ? view.header : undefined}
-          className={`text-record-header-ink ${virtual || local ? 'sticky top-0 z-10 bg-record-header' : 'bg-record-header/60'}`}>
+        className={`min-w-full whitespace-nowrap bg-record-row text-record-ink ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${view.width ? 'table-fixed' : ''}`}>
+        <TableHeader ref={virtual ? view.header : undefined}
+          className={`bg-[var(--table-header,var(--color-record-row))] ${virtual || local ? 'sticky top-0 z-10' : ''}`}>
           {groups.map((group, depth) => (
-            <tr key={group.id}>
-              {!depth && selectRow && <th scope="col" rowSpan={groups.length} aria-colindex={1}
-                className="sticky left-0 z-3 bg-record-header" style={{ width: pickWidth, minWidth: pickWidth }}>
+            <TableRow key={group.id} className={`border-record-divider bg-inherit hover:bg-inherit [&>th]:text-[color:var(--table-header-ink,var(--foreground))]
+              ${framed ? '[&>th]:border-b [&>th]:border-record-divider' : ''}`}>
+              {!depth && selectRow && <TableHead scope="col" rowSpan={groups.length} aria-colindex={1}
+                className="sticky left-0 z-3 bg-inherit p-0" style={{ width: pickWidth, minWidth: pickWidth }}>
                 <div className={pickClass}>{selectAll?.(data, virtual?.total ?? view.total)}</div>
-              </th>}
-              {!depth && rowActions && <th scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
-                className="sticky z-3 bg-record-header" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }}>
+              </TableHead>}
+              {!depth && rowActions && <TableHead scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
+                className="sticky z-3 bg-inherit p-0" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }}>
                 {rowActions.header}
-              </th>}
+              </TableHead>}
               {(view.columns ?? group.headers.map((_, i) => i)).map((slot, position) => {
-                if (typeof slot !== 'number') return <th key={'gap-' + position} aria-hidden style={{ width: slot.gap }} />
+                if (typeof slot !== 'number') return <TableHead key={'gap-' + position} className="p-0" aria-hidden style={{ width: slot.gap }} />
                 const header = group.headers[slot]
                 const { column } = header
                 const sorted = column.getIsSorted()
                 const Arrow = sorted === 'asc' ? IconArrowUp : sorted === 'desc' ? IconArrowDown : IconArrowsSort
                 const content = <table.FlexRender header={header} />
-                const props: ComponentProps<'th'> = {
+                const props: ComponentProps<typeof TableHead> = {
                   scope: 'col', colSpan: header.colSpan, style: cellStyle(slot),
                   onFocus: view.width ? () => view.setFocus({ column: column.id }) : undefined,
                   'aria-colindex': view.width ? slot + 1 + leading : undefined,
                   'aria-sort': sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined,
-                  className: `group/column relative ${cellPadding(slot)} py-1 font-semibold ${alignment(column.id)} ${view.width ? 'truncate' : ''} ${view.styles?.[slot]?.position || preview?.from === slot ? 'bg-record-header' : ''}`,
+                  className: `group/column relative bg-inherit px-2 ${firstPadding(slot)} ${alignment(column.id)} ${view.width ? 'truncate' : ''}`,
                 }
                 // Extend the button's hit area through the cell padding, below the resize grip.
                 const title = !header.isPlaceholder && (column.getCanSort() ?
-                  <Button type="button" data-sort-column="" onClick={column.getToggleSortingHandler()}
-                    className={`inline-flex h-control-sm cursor-pointer items-center gap-gutter-sm after:absolute after:inset-0 hover:text-record-ink ${colorTransition}`}>
-                    {content}
+                  <Button type="button" variant="ghost" size="sm" data-sort-column="" onClick={column.getToggleSortingHandler()}
+                    className="-mx-1 max-w-full cursor-pointer border-0 px-1 after:absolute after:inset-0">
+                    <span className="truncate">{content}</span>
                     <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
                   </Button> : content)
-                if (!editable || !view.width) return <th key={header.id} {...props}>{title}</th>
+                if (!editable || !view.width) return <TableHead key={header.id} {...props}>{title}</TableHead>
                 const size = view.styles?.[slot].width ?? view.width
                 return <ColumnHeader key={header.id} {...props} id={column.id} index={slot}
                   tabIndex={column.getCanSort() ? -1 : 0} aria-roledescription={labels._('columnHeading')} aria-describedby={hint}
@@ -298,12 +300,12 @@ export function RecordTable<T extends object>({
                     {...resize.separator(column.id, size, view.viewport, slot === leaves.length - 1 ? view.overflow : undefined)} />}
                 </ColumnHeader>
               })}
-            </tr>
+            </TableRow>
           ))}
-        </thead>
-        <tbody>
+        </TableHeader>
+        <TableBody>
           {rowTracks.map((slot, position) => {
-            if (typeof slot !== 'number') return <tr key={'gap-' + position} aria-hidden style={{ height: slot.gap }} />
+            if (typeof slot !== 'number') return <TableRow key={'gap-' + position} className="border-0" aria-hidden style={{ height: slot.gap }} />
             const row = rows[slot - view.offset]
             const cells = view.width ? undefined : row.getAllCells()
             const color = rowColor?.(row.original)
@@ -311,7 +313,8 @@ export function RecordTable<T extends object>({
             // Keep the normal hover and focus styles in control of the fill.
             const tint = color && { '--color-record-row': 'color-mix(in srgb, ' + color + ' 12%, var(--color-surface))' }
             return (
-              <tr key={row.id} ref={virtual ? view.measure : undefined} data-index={virtual ? slot : undefined}
+              <TableRow key={row.id} ref={virtual ? view.measure : undefined} data-index={virtual ? slot : undefined}
+                data-state={isSelected?.(row.original) ? 'selected' : undefined}
                 aria-rowindex={virtual ? pageStart + slot + groups.length + 1 : undefined}
                 tabIndex={onRowOpen ? 0 : undefined} aria-keyshortcuts={onRowOpen ? 'Enter' : undefined}
                 onKeyDown={onRowOpen && (event => {
@@ -319,25 +322,28 @@ export function RecordTable<T extends object>({
                 })}
                 {...rowClick(onRowOpen && (() => onRowOpen(row.original)))}
                 style={{ height: virtual ? view.height : undefined, ...tint }}
-                className={`group/record ${separator} bg-record-row text-record-ink hover:bg-record-hover focus-within:bg-record-hover [&>td]:bg-inherit ${colorTransition} ${onRowOpen ? 'cursor-pointer' : ''}`}>
-                {selectRow && <td aria-colindex={1} className="sticky left-0 z-3 cursor-default"
+                className={`group/record ${separator} bg-record-row [&>td]:bg-inherit
+                  [--row-hover:var(--table-hover,color-mix(in_oklab,var(--muted)_50%,var(--color-record-row)))]
+                  hover:bg-(--row-hover) focus-within:bg-(--row-hover) has-aria-expanded:bg-(--row-hover)
+                  data-[state=selected]:bg-[var(--table-selected,var(--muted))] ${onRowOpen ? 'cursor-pointer' : ''}`}>
+                {selectRow && <TableCell aria-colindex={1} className="sticky left-0 z-3 cursor-default p-0"
                   onClick={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
                   <div className={pickClass}><StableRowControl row={row.original} page={data} render={selectRow} /></div>
-                </td>}
-                {rowActions && <td aria-colindex={leading} className="sticky z-3 cursor-default text-center" style={{ left: pickWidth }}
+                </TableCell>}
+                {rowActions && <TableCell aria-colindex={leading} className="sticky z-3 cursor-default p-0 text-center" style={{ left: pickWidth }}
                   onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
                   <div className={`flex justify-center ${menuVisibility}`}><StableRowControl row={row.original} page={data} render={rowActions.render} /></div>
-                </td>}
+                </TableCell>}
                 {columnTracks.map((col, index) => {
-                  if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
+                  if (typeof col !== 'number') return <TableCell key={'gap-' + index} className="p-0" aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)
                   const value = <table.FlexRender cell={cell} />
                   const content = renderCell ? renderCell(row.original, cell.column.id, value) : value
                   const edit = !busy && editCell?.(row.original, cell.column.id)
                   return (
-                    <td key={cell.id} ref={cellRef?.(row.original, cell.column.id)} aria-colindex={view.width ? col + 1 + leading : undefined}
+                    <TableCell key={cell.id} ref={cellRef?.(row.original, cell.column.id)} aria-colindex={view.width ? col + 1 + leading : undefined}
                       style={cellStyle(col)}
                       tabIndex={edit ? 0 : undefined} aria-keyshortcuts={edit ? 'F2 Enter' : undefined}
                       onDoubleClick={edit || undefined}
@@ -347,40 +353,39 @@ export function RecordTable<T extends object>({
                         edit()
                       } : undefined}
                       onFocus={virtual ? () => view.setFocus({ row: row.id, column: cell.column.id }) : undefined}
-                      className={`${cellPadding(col)} py-2 ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
+                      className={`${firstPadding(col)} ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
                       {wrap ? <div className={wrap + ' min-w-0 whitespace-normal wrap-anywhere'}>{content}</div> : content}
-                    </td>
+                    </TableCell>
                   )
                 })}
-              </tr>
+              </TableRow>
             )
           })}
           {!view.total && !!emptyLabel && (
-            <tr className={framed ? separator : undefined}><td className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</td></tr>
+            <TableRow className="hover:bg-transparent"><TableCell className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</TableCell></TableRow>
           )}
-        </tbody>
-        {footer && <tfoot aria-label={footer.label} className="sticky bottom-0 z-10 bg-record-header text-record-header-ink">
-          <tr aria-rowindex={virtual ? rowCount : undefined} className={separator}>
-            {leading > 0 && <td aria-colindex={1} colSpan={leading} className="sticky left-0 z-3 bg-record-header" />}
+        </TableBody>
+        {footer && <TableFoot aria-label={footer.label} className="sticky bottom-0 z-10 border-record-divider bg-[color-mix(in_oklab,var(--muted)_50%,var(--color-record-row))]">
+          <TableRow aria-rowindex={virtual ? rowCount : undefined} className={`bg-inherit hover:bg-inherit [&>td]:bg-inherit ${framed ? '[&>td]:border-t [&>td]:border-record-divider' : ''}`}>
+            {leading > 0 && <TableCell aria-colindex={1} colSpan={leading} className="sticky left-0 z-3 bg-inherit p-0" />}
             {columnTracks.map((col, index) => {
-              if (typeof col !== 'number') return <td key={'gap-' + index} aria-hidden />
+              if (typeof col !== 'number') return <TableCell key={'gap-' + index} className="p-0" aria-hidden />
               const id = leaves[col].id
               const text = footer.cells.get(id)
-              return <td key={id} aria-colindex={view.width ? col + 1 + leading : undefined} title={text} style={cellStyle(col)}
-                className={`truncate bg-record-header ${cellPadding(col)} py-2 font-semibold tabular-nums`}>{text}</td>
+              return <TableCell key={id} aria-colindex={view.width ? col + 1 + leading : undefined} title={text} style={cellStyle(col)}
+                className={`truncate ${firstPadding(col)} tabular-nums`}>{text}</TableCell>
             })}
-          </tr>
-        </tfoot>}
-      </table>
+          </TableRow>
+        </TableFoot>}
+      </Table>
       {editable && <span hidden id={hint}>{labels._('columnMoveHint')}</span>}
     </div>
   )
   // Keep the focused page button outside the scrolling rows so Tab cannot undo a scroll reset.
-  // Compact tables join the widget heading. Clip the standalone header to
-  // the same radius as the footer without adding a rule below the view tabs.
+  // Compact tables share their top edge with the widget heading.
   const body = framed ? <div data-table-frame="" style={{ maxHeight: virtual?.height }}
-    className={`relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden ${pagination?.compact ? 'rounded-b-lg' : 'rounded-lg'}
-      after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-x after:border-b after:border-record-divider`}>
+    className={`relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden ${pagination?.compact ? 'rounded-b-lg after:border-x after:border-b' : 'rounded-lg after:border'}
+      after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-record-divider`}>
     {content}
     {navigation}
   </div> : content

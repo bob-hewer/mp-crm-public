@@ -1,3 +1,4 @@
+import { Table, TableBody, TableRow, TableHead, TableCell, TableHeader } from '../components/ui/table'
 import { factorySettings, FactoryReset } from './FactoryReset'
 import { useState } from 'react'
 import { CardSection } from '../ui/card/CardSection'
@@ -243,27 +244,27 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
         </div>
       </CardSection>}
     {Object.keys(cardDefaults).some(can) && <div className="max-w-5xl overflow-x-auto">
-      <table className="w-full min-w-[56rem] table-fixed text-start text-sm">
+      <Table className="w-full min-w-[56rem] table-fixed text-start text-sm">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
-        <thead><tr className="text-muted">
-          <td className="w-1/6" />
+        <TableHeader><TableRow className="text-muted">
+          <TableCell className="w-1/6" />
           {Object.values(cardColumns).map(({ label }) =>
-            <th key={label} scope="col" className="px-1 pb-1 text-start font-medium">{b(label)}</th>)}
-        </tr></thead>
-        <tbody>{cardRows.map(operation => <tr key={operation}>
-          <th scope="row" className="pe-2 text-start font-medium">{b(operation)}</th>
+            <TableHead key={label} scope="col" className="px-1 pb-1 text-start font-medium">{b(label)}</TableHead>)}
+        </TableRow></TableHeader>
+        <TableBody>{cardRows.map(operation => <TableRow key={operation}>
+          <TableHead scope="row" className="pe-2 text-start font-medium">{b(operation)}</TableHead>
           {Object.values(cardColumns).map(column => {
             const key = column[operation]
             const label = b(operation) + ' · ' + b(column.label)
-            return <td key={key} className="p-1">
+            return <TableCell key={key} className="p-1">
               <SelectControl label={label} emptyLabel={label} appearance={input} width="full" disabled={!can(key)}
                 items={cardMode.options} itemLabels={{ panel: b('sideCard'), dialog: b('modalCard') }}
                 value={cardMode.safeParse(settings[key] ?? setting(item, key)?.value).data ?? cardDefaults[key]}
                 onValueChange={value => { if (value) set({ [key]: value }) }} />
-            </td>
+            </TableCell>
           })}
-        </tr>)}</tbody>
-      </table>
+        </TableRow>)}</TableBody>
+      </Table>
     </div>}
   </section>
 }

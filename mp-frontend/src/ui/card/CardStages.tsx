@@ -3,6 +3,7 @@ import { IconChevronDown, IconHistory, IconRoute } from '@tabler/icons-react'
 import { Fragment, useCallback, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ActionControls'
 import { ActionMenu } from '../ActionMenu'
+import { tagDefaults } from '../Tag'
 import { Hint } from '../Hint'
 import { Modal } from '../Modal'
 import { buttonTone } from '../button-preview'
@@ -32,7 +33,7 @@ type Props<T extends StageAction> = {
 
 export function CardStages<T extends StageAction>({ dark, t, locale, graph, choices, stage, kind, transitions, select, history }: Props<T>) {
   const action = { ...defaultAppearance, dark, size: 'sm', variant: 'ghost', tone: 'content' } as const
-  const small = { ...action, variant: 'soft', size: 'xs', fontSize: 'xs' } as const
+  const small = { ...action, radius: tagDefaults.radius, variant: 'soft', size: 'xs', fontSize: 'xs' } as const
   const [width, setWidth] = useState(640)
   const [open, setOpen] = useState(false)
   useLayoutEffect(() => setOpen(false), [history?.key])

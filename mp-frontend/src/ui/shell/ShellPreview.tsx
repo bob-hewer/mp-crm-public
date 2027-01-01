@@ -1,3 +1,4 @@
+import { Button } from '../../components/ui/button'
 import { useCallback, useState } from 'react'
 import { setPreviewColors, usePreviewColors } from '../preview-theme'
 import {
@@ -7,7 +8,7 @@ import { LocalSearch, ShellSearch } from './ShellSearch'
 import { InterfaceSettings, type InterfaceLocale } from '../InterfaceSettings'
 import { ShellActions, ExchangeActions } from './ShellActions'
 import { avatarInitials } from '../../record-images'
-import { AccountActions, profileAction, SectionRail, ShellAction, type ShellActionKey, type ShellContext } from './ShellChrome'
+import { AccountActions, SectionRail, ShellAction, type ShellActionKey, type ShellContext } from './ShellChrome'
 import { AboutAction } from './AboutAction'
 import { ShellContent } from './ShellContent'
 import { CreateRecord, PreviewUserChoice } from './ShellForms'
@@ -129,9 +130,9 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
           content: close => <>
             <span className="truncate font-semibold text-content">{name}</span>
             <AccountActions t={t} dark={dark} profile={<>
-              <button type="button" className={profileAction} aria-expanded={profile} onClick={() => showProfile(!profile)}>
+              <Button type="button" variant="ghost" className="justify-start" aria-expanded={profile} onClick={() => showProfile(!profile)}>
                 <IconUser className="size-icon-md" />{t('profile')}
-              </button>
+              </Button>
               {profile && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
             </>} preferences={<ActionContent context={context} action="settings" />}
               onSignOut={() => { close(); onCommand?.('signOut') }} />

@@ -1,7 +1,7 @@
 import { Menu } from '@base-ui/react/menu'
 import { IconChevronRight, IconListSearch } from '@tabler/icons-react'
 import { useContext, useRef } from 'react'
-import { ButtonControl } from './ActionControls'
+import { ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { menuItemClasses, popup } from './ChoiceControls'
 import { Hint } from './Hint'
 import { useControlDisabled } from './ControlGroup'
@@ -13,6 +13,10 @@ type MenuItems = {
   appearance: ControlAppearance
   items: readonly ExpressionItem[]
   onPick: (item: ExpressionLeaf) => void
+}
+
+export function expressionAction(appearance: ControlAppearance) {
+  return { ...segmentButtonAppearance(appearance), size: appearance.size, variant: 'ghost', tone: 'content' } as const
 }
 
 export function ExpressionPopup({ appearance, items, onPick, finalFocus, side, emptyLabel }: MenuItems & {
@@ -60,7 +64,7 @@ export function ExpressionMenu({ appearance, disabled, label, items, onPick }: M
       onOpenChange={open => { if (open) picked.current = null }}
       onOpenChangeComplete={open => { if (!open && picked.current) onPick(picked.current) }}>
       <Menu.Trigger render={
-        <ButtonControl label={label} appearance={{ ...appearance, variant: 'subtle', tone: 'content' }}
+        <ButtonControl label={label} appearance={expressionAction(appearance)}
           iconOnly leading={<IconListSearch />} />
       } />
       <ExpressionPopup appearance={appearance} items={items} finalFocus={() => !picked.current}

@@ -1,3 +1,4 @@
+import { ComboboxContent } from '../../components/ui/combobox'
 import { Combobox } from '@base-ui/react/combobox'
 import { IconArrowRight, IconSearch, IconX } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -5,7 +6,7 @@ import { ButtonControl, dialogSecondary, InputControl } from '../ActionControls'
 import { itemClasses } from '../ChoiceControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { defaultAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import { Modal } from '../Modal'
 import { filterRecords, searchTerm, useSearchLabels, type SearchRecord } from './search-data'
 
@@ -219,9 +220,9 @@ export function SearchCombobox<Row extends Match>({
       </Combobox.InputGroup>
       {popup ? <Combobox.Portal container={portal}>
         <Combobox.Positioner align="start" sideOffset={4} className="z-20">
-          <Combobox.Popup className={`flex max-h-[min(var(--available-height),var(--shell-search-max-height))] w-[min(var(--available-width),var(--shell-search-width))] flex-col rounded-md p-1 ${popupSurface}`}>
+          <ComboboxContent className={`flex max-h-[min(var(--available-height),var(--shell-search-max-height))] w-[min(var(--available-width),var(--shell-search-width))] flex-col p-1`}>
             {suggestions}
-          </Combobox.Popup>
+          </ComboboxContent>
         </Combobox.Positioner>
       </Combobox.Portal> : expanded && suggestions}
     </Combobox.Root>

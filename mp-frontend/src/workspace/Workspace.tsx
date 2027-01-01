@@ -1,11 +1,13 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { cn } from 'cn'
+import { buttonVariants } from '../components/ui/button'
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import {
   IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHome, IconInbox, IconListCheck,
   IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
-import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, type NavigateOptions } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
@@ -19,7 +21,7 @@ import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { avatarInitials } from '../record-images'
 import { AboutAction } from '../ui/shell/AboutAction'
 import { ShellActions } from '../ui/shell/ShellActions'
-import { AccountActions, profileAction, SectionRail, ShellAction } from '../ui/shell/ShellChrome'
+import { AccountActions, SectionRail, ShellAction } from '../ui/shell/ShellChrome'
 import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/ShellSidebar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
@@ -32,7 +34,7 @@ import { calendarTargets, discardAlternatives, type CalendarCreation, type Calen
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
-import { cardEntry, cardRoutes, recoveryRoute, PatchConfirmed, RetireCard, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
+import { cardEntry, cardRoutes, recoveryRoute, PatchConfirmed, RetireCard, linkedCard, workspaceCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import { canCreateManually, type CatalogItem } from './schema'
 import { RightsRevision, catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
@@ -108,7 +110,7 @@ function AccountMenu({ appearance, account, close, onSignOut }: Pick<Props, 'app
     </> : profile.data ? <span className="truncate font-semibold text-content">{profile.data.name || profile.data.login}</span>
       : <ShellLoading>{i18n._('auth.profileLoading')}</ShellLoading>}
     <AccountActions t={labels} dark={dark} profile={<>
-      <Link to="/crm/profile" className={profileAction} onClick={close}>
+      <Link to="/crm/profile" className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start')} onClick={close}>
         <IconUser className="size-icon-md" />{labels('profile')}
       </Link>
       <LayoutSettings close={close} />
@@ -359,13 +361,13 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (requestLeave.current) requestLeave.current(proceed)
     else proceed()
   }
-  function visit(path: string, entry?: ReturnType<typeof cardEntry>) {
+  function visit(path: string, options?: NavigateOptions) {
     closeOverlay()
-    switchPage(() => navigate('/crm' + path, { state: entry }))
+    switchPage(() => navigate('/crm' + path, options))
   }
-  function go(path: string, entry?: ReturnType<typeof cardEntry>) {
+  function go(path: string, options?: NavigateOptions) {
     if ('/crm' + path === pathname + search + hash) closeOverlay()
-    else leaveCard(() => visit(path, entry))
+    else leaveCard(() => visit(path, options))
   }
   const area: Area = settings ? 'settings' : trash ? 'trash' : selected
   function resolve(area: Area, target: z.infer<typeof destination>) {
@@ -405,7 +407,11 @@ function WorkspaceContent({ session, appearance }: Props) {
   }
   function open(name: string, id: string, source?: 'calendar' | 'board') {
     const origin = source ?? (calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other')
-    go('/' + name + '/record/' + id, linkedCard(origin, location))
+    // A direct service record has a synthetic task list and no history entry to pop.
+    const target = cards.length && !state?.cardTrail && route.section === 'record'
+      ? { replace: true, state: cardEntry(origin, false) }
+      : workspaceCard(origin, location)
+    go('/' + name + '/record/' + id, target)
   }
 
   const groups: ShellMenuGroup[] = []
@@ -522,7 +528,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       } else {
         const originEntry = category || object === 'tasks' || selection || cards.length ? linkedCard(origin, location) : cardEntry(origin)
         const entry = { ...originEntry, presetRevision }
-        visit(next, entry)
+        visit(next, { state: entry })
       }
     } catch {
       if (openingKey.current === attempt) setFailed(true)
@@ -773,7 +779,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
           const calendarForm = index === 0 && picker
-          return <ObjectPage key={calendarForm ? 'calendar-create' : index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
+          return <ObjectPage key={calendarForm ? 'calendar-create' : index} {...screen} item={item} catalogRevision={result.data.revision}
             tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
             address={address} calendarPicker={index === 0 ? picker : undefined} taskOwner={taskOwner}
             covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
@@ -838,7 +844,9 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
   const navigate = useNavigate()
   const client = useQueryClient()
   const { t, i18n, action, problem } = useLabels(dark)
-  const data = useQuery(schemaQuery(subjectId, object, i18n.locale))
+  const data = useQuery({ ...schemaQuery(subjectId, object, i18n.locale),
+    placeholderData: !showList && section === 'record' ? keepPreviousData : undefined,
+  })
   const [{ ids: order, versions }, setOrder] = useState<{ ids: string[]; versions?: number[] }>({ ids: [] })
   const visibleOrder = useCallback((ids: string[], versions?: number[]) => {
     setOrder(current => current.ids.length === ids.length && current.ids.every((id, index) =>
@@ -893,7 +901,7 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
     const policy = target?.opening ?? opening
     if (!id || !policy || !data.data) return null
     const index = draft ? -1 : order.indexOf(id)
-    return <Card calendarPicker={calendarPicker} taskOwner={taskOwner} tasksEnabled={tasksEnabled} covered={covered}
+    return <Card pendingSchema={data.isPlaceholderData} calendarPicker={calendarPicker} taskOwner={taskOwner} tasksEnabled={tasksEnabled} covered={covered}
       defaultSize={{
         expanded: cardExpanded === true,
         change: base && !save.isPending ? expanded => save.mutate({

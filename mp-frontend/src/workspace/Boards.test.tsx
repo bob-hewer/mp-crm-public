@@ -424,7 +424,7 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   expect(calls.mock.calls[0][0]).toBe('/api/web/presentation/kanban/move')
   expect(JSON.parse(String(calls.mock.calls[0][1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase', value: 'done' })
   const pipeline = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
-  await expect(moveCard(pipeline, row, 'phase', 'lost')).rejects.toMatchObject({ status: 403 })
+  await expect(moveCard(pipeline, row, 'phase', 'lost')).resolves.toBeUndefined()
   expect(calls).toHaveBeenCalledTimes(2)
   const validated = vi.fn()
   await moveCard(pipeline, row, 'phase', 'done', undefined, undefined, validated)

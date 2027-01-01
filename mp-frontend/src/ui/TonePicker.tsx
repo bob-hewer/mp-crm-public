@@ -30,15 +30,15 @@ export function TonePicker({ label, paletteLabel, tone, palettes, onChange }: Pr
 
 export function ToneRow({ label, tone, onChange, children, inherited }: RowProps & { children: ReactNode; inherited?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
-      <div className="me-auto w-32">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 py-2.5">
+      <div className="me-auto w-32 max-w-full wrap-anywhere text-sm">
         {inherited ?? <>
           <div className="font-medium">{label}</div>
           <div className="font-mono opacity-75">{colorName(tone)}</div>
         </>}
       </div>
       {children}
-      <div role="group" aria-label={label} className="flex min-w-[250px] flex-1 gap-0.5">
+      <div role="group" aria-label={label} className="grid min-w-[min(100%,250px)] flex-1 auto-cols-fr grid-flow-col gap-0.5">
         {shades.map(shade => {
           const candidate = { ...tone, shade }
           const selected = inherited === undefined && shade === tone.shade
@@ -48,7 +48,7 @@ export function ToneRow({ label, tone, onChange, children, inherited }: RowProps
               <button type="button" aria-pressed={selected}
                 aria-label={`${label} · ${colorName(candidate)}`}
                 style={{ backgroundColor: color(candidate) }}
-                className="grid h-8 flex-1 cursor-pointer place-items-center rounded-sm border border-black/10 hover:z-10 hover:ring-2 hover:ring-blue-400 aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-blue-500"
+                className="grid h-8 min-w-0 cursor-pointer place-items-center rounded-sm border border-black/10 hover:z-10 hover:ring-2 hover:ring-ring aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-content"
                 onClick={() => onChange(candidate)}>
                 {selected && <IconCheck size={14} stroke={3} className={light ? 'text-black' : 'text-white'} />}
               </button>

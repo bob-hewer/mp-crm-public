@@ -85,7 +85,7 @@ test('opening a protected dialog cancels Back while a menu resize is still savin
   await expect(page.getByText('Settings saved')).toBeVisible()
   await expect(name).toHaveValue(item.name)
   await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
+  await page.getByRole('alertdialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await expect(name).toHaveCount(0)
   await expect(page).toHaveURL('/crm/integrations')
   await page.goBack()

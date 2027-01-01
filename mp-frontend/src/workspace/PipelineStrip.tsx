@@ -110,6 +110,6 @@ export function PipelineStrip(props: Props) {
     {!edge && <TransitionFailure dark={dark} error={send.error} />}
     {edge?.required && (canSupplyFields(schema, proposed, edge.required) ? <TransitionDialog {...props} row={proposed} required={edge.required} title={name(edge.to)} pending={send.isPending} locked={locked}
       error={send.variables?.values && send.error} clear={send.reset} close={() => { choose(undefined); send.reset() }}
-      submit={values => send.mutate({ target: edge, values })} /> : <Alert dark={dark} tone="error" title={t('denied')} />)}
+      submit={values => send.mutate({ target: edge, values })} /> : <Alert dark={dark} tone="error" title={p('inputUnavailable')} />)}
   </section>
 }

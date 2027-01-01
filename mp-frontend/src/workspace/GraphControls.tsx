@@ -2,7 +2,7 @@ import { IconFocusCentered, IconMinus, IconPlus, IconTopologyStar } from '@table
 import { Panel, useReactFlow, type AriaLabelConfig } from '@xyflow/react'
 import { componentI18n } from '../i18n'
 import { ButtonControl } from '../ui/ActionControls'
-import { ControlGroup } from '../ui/ControlGroup'
+import { ButtonGroup } from '../components/ui/button-group'
 import { usePipelineLabels } from './pipeline-labels'
 
 export function graphAccessibility(locale: string, nodeHelp: string, moved: string): Partial<AriaLabelConfig> {
@@ -20,11 +20,11 @@ export function GraphControls({ dark, reset }: { dark: boolean; reset: () => voi
   const { t, input } = usePipelineLabels(dark)
   const api = useReactFlow()
   return <Panel position="top-left">
-    <ControlGroup appearance={input}>
+    <ButtonGroup>
       <ButtonControl label={t('zoomIn')} appearance={input} iconOnly leading={<IconPlus />} onClick={() => void api.zoomIn()} />
       <ButtonControl label={t('zoomOut')} appearance={input} iconOnly leading={<IconMinus />} onClick={() => void api.zoomOut()} />
       <ButtonControl label={t('fit')} appearance={input} iconOnly leading={<IconFocusCentered />} onClick={() => void api.fitView()} />
       <ButtonControl label={t('reset')} appearance={input} iconOnly leading={<IconTopologyStar />} onClick={reset} />
-    </ControlGroup>
+    </ButtonGroup>
   </Panel>
 }

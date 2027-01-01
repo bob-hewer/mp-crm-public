@@ -1,4 +1,5 @@
 import { IconFileExport, IconFileImport, IconPlus } from '@tabler/icons-react'
+import { ButtonGroup } from '../../components/ui/button-group'
 import { ButtonControl } from '../ActionControls'
 import { ActionMenu, type Command } from '../ActionMenu'
 import { ControlGroup } from '../ControlGroup'
@@ -68,7 +69,7 @@ export function ShellActions({ context, actions, onCreate, createLabel, creating
   if (!items.length) return null
   const more = context.t('moreActions')
   const button = (command: Command) => (
-    <ButtonControl key={command.id} appearance={appearance} label={command.label} leading={command.icon}
+    <ButtonControl key={command.id} appearance={command.tone ? { ...appearance, tone: command.tone } : appearance} label={command.label} leading={command.icon}
       onClick={command.onClick} disabled={command.disabled} />
   )
 
@@ -81,10 +82,10 @@ export function ShellActions({ context, actions, onCreate, createLabel, creating
           return <ActionMenu key={action.id} label={action.label} items={action.more} appearance={appearance} />
         }
         return (
-          <ControlGroup key={action.id} label={action.label} appearance={appearance}>
+          <ButtonGroup key={action.id} aria-label={action.label}>
             {action.buttons.map(button)}
             {!!action.more?.length && <ActionMenu label={more} items={action.more} appearance={appearance} />}
-          </ControlGroup>
+          </ButtonGroup>
         )
       })}
     </div>

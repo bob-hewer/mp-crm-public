@@ -33,6 +33,8 @@ type BoardProps<T> = {
   columnWidth?: number
   readOnly?: boolean
   canMove?: (record: T) => boolean
+  canDrop?: (record: T, column: BoardColumn<T>) => boolean | 'pending'
+  onDropCheck?: (record?: T) => void
   onMoveColumn?: (from: number, to: number) => void
   automaticIndex?: (record: T, column: BoardColumn<T>) => number | undefined
   pending?: boolean
@@ -173,7 +175,7 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
 }
 
 export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, emptyLabel, children, columnWidth, readOnly,
-  canMove, onMoveColumn, pending, automaticIndex }: BoardProps<T>) {
+  canMove, canDrop, onDropCheck, onMoveColumn, pending, automaticIndex }: BoardProps<T>) {
   const [slots] = useState<BoardSlots>(() => new Map())
   const move = !pending && onMoveColumn && columns.filter(column => !column.fixed).length > 1
     ? (from: number, to: number) => {
@@ -181,7 +183,7 @@ export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, empty
       } : undefined
   return (
     <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} boardSlots={slots} onMove={onMove}
-      onMoveColumn={move} rowId={rowId} automaticIndex={automaticIndex}
+      canDrop={canDrop} onDropCheck={onDropCheck} onMoveColumn={move} rowId={rowId} automaticIndex={automaticIndex}
       className="record-board flex h-full min-h-0 w-full min-w-0 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain"
       preview={(record, keyboard) => keyboard ? null : <div data-board-preview="" className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active, step, dragged) => (

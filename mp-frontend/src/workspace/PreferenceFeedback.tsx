@@ -58,7 +58,7 @@ function usePreferenceLabels(dark: boolean, locale: InterfaceLocale) {
   const fields: Record<string, string> = {
     'light.roles.primary': label('accentColor') + ' · ' + text('light'),
     'dark.roles.primary': label('accentColor') + ' · ' + text('dark'),
-    enhancedFocus: label('enhancedFocus'), mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
+    mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
     timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
     firstDayOfWeek: label('firstDayOfWeek'), calendarTiming: label('calendarTiming'),
     availableCurrencies: label('availableCurrencies'), defaultCurrency: label('defaultCurrency'),

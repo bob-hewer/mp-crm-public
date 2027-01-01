@@ -547,7 +547,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         // An embedded form (for example a related table cell) owns its keyboard.
         if (target.closest('[data-field-usage="admin"]')) return
         const enter = event.key === 'Enter'
-        if (!field.contains(target) && target.closest('[role="dialog"]')) return
+        if (!field.contains(target) && target.closest('[role="dialog"], [role="alertdialog"]')) return
         // Some option lists continue the same edit by focusing another segment.
         if (enter && target.closest('[data-field-enter]')) return
         // The first Escape dismisses the inline command menu in a rich text editor.

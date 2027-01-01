@@ -49,7 +49,7 @@ Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independent
 | Required, visible and editable | Follow the [evaluated rules](FIELD_VALUES_GO.md#field-state-on-the-form). A setting that hides a placement can leave an authorized value available to a rule. A [hidden field](GO_METADATA.md#hidden-record-fields) or denied value must stay out of the projection. |
 | Label | Give every control an accessible name. A floating caption stays associated with its input. It rises on focus and stays raised for values, autofill and visible prefixes or masks. Keep linear captions beside the value. Use the [shared field hint](CLIENT_RUNTIME.md#field-actions) at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
 | Incomplete or invalid | Preserve the text, incomplete row or time segment. Mark invalid input with `aria-invalid` and link the reason to the affected control. Keep the error understandable without color. |
-| Keyboard focus | The field stroke indicates focus on an ordinary input or choice. For independent controls keep the standard indicator or 3 px [personal enhanced ring](PREFERENCES.md#browser-theme-in-go) inside the focused segment. Text inputs and Monaco delegate the outline to their nearest control frame. Adjacent actions retain independent indicators. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
+| Keyboard focus | A single underline indicates focus on tiled inputs, choices and Monaco fields. A linear field uses its focus frame. Independent editors delegate focus to the nearest control frame. Adjacent actions retain independent indicators. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
 
 For a create-only value, allow changes while editing a creation draft. After the first successful save, use the returned permissions. A [protected field](ACL.md#protected-field-values) that the user can read uses its ordinary editor and receives only the operations allowed by the schema.
 
@@ -185,7 +185,7 @@ Mount the dialog for one draft. The caller owns validation, explicit submission 
 
 For a form with an ordinary Save or Apply action, pass that command as `onSave` and its validation state as `saveDisabled`. On explicit close, `ChangesDialog` asks “Save changes?” Yes runs the same command and leaves the form open on failure. No closes it without saving. Escape returns to editing. Leave out `onSave` for a revision conflict or an operation that needs its own explicit command, such as issuing a key. In that case “Discard changes?” asks for confirmation before dropping the draft. A form's `onSubmit` alone never authorizes a save on close.
 
-[MessageDialog](../../mp-frontend/src/ui/feedback/Feedback.tsx) focuses the confirmation panel on open so Enter cannot run an action by accident. An asynchronous confirmation can use `busy` and `error` to keep the selected target available for a retry.
+[MessageDialog](../../mp-frontend/src/ui/feedback/Feedback.tsx) uses the [Maia alert dialog](../../mp-frontend/src/components/ui/alert-dialog.tsx) for confirmations, including its destructive action for deletion. It focuses the confirmation panel on open so Enter cannot run an action by accident. An asynchronous confirmation can use `busy` and `error` to keep the selected target available for a retry.
 
 The [catalog dialog](../../mp-frontend/src/ui/CatalogDialog.tsx) uses the regular panel. Two equal columns collapse on narrow screens. The [Storybook example](../../mp-frontend/src/ui/CatalogDialog.stories.tsx) mounts a portal inside the preview theme before opening the dialog so the panel and popovers inherit the current palette.
 
@@ -200,6 +200,8 @@ The [record list](../../mp-frontend/src/ui/records/RecordList.tsx) allows draggi
 The [catalog model](../../mp-frontend/src/ui/catalog-model.ts) keeps the base label and edits the translation for the interface locale. New entries use the supplied text for both. When English is missing for a Russian entry, the UI splits the key at case boundaries, underscores and hyphens and capitalizes the first word. The generated caption stays local until explicitly edited. Appearance uses plain text or the shared Tag component with badge and pill shapes in soft and subtle variants. The menu samples use four distinct hues for the lifetime of the dialog. Row previews use each option's actual color and optional icon and drop out when space is limited. Preview settings are never published.
 
 ## Pointer drag
+
+For draggable sidebar entries in Tasks and the CRM layout editor, use `pointer` on hover. The [shared pointer sensor](../../mp-frontend/src/ui/GrabbingPointer.ts) applies `grabbing` to the document from press through drag. Release, cancellation and window blur restore the ordinary cursor.
 
 Use dnd-kit for sortable lists and draggable entries. Require an intentional drag before moving an item. Keep clicks and ordinary scrolling available. A click on a record title opens the card. Dragging the same title moves the row or card. Keep checkbox and editor interactions independent of dragging. Allow text selection inside editors. Show the prospective destination and keep the original position on cancellation. Provide a keyboard alternative and visible focus.
 

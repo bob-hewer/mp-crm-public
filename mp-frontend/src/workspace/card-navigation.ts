@@ -44,6 +44,21 @@ export function useLinkedCard(source: Parameters<typeof cardEntry>[0]) {
   return linkedCard(source, useLocation())
 }
 
+// Selecting a sibling in the workspace reuses the current history entry.
+// Only explicit relation links and drafts introduce another editor level.
+export function workspaceCard(source: Exclude<Parameters<typeof cardEntry>[0], 'relation'>, location: Parameters<typeof linkedCard>[1]) {
+  const state = linkedCard(source, location)
+  const previous = 'cardTrail' in state ? state.cardTrail : undefined
+  if (previous && previous.length > 1 && previous.at(-1)?.section === 'record') {
+    return { replace: true, state: { ...state, cardTrail: previous.slice(0, -1) } }
+  }
+  return { replace: false, state }
+}
+
+export function useWorkspaceCard(source: Parameters<typeof workspaceCard>[0]) {
+  return workspaceCard(source, useLocation())
+}
+
 export function cardRoutes(route: Partial<WorkspaceAddress>, state: unknown, service: (object: string) => boolean, tasks: boolean) {
   const page = { ...route }
   if (!route.object || !['record', 'draft'].includes(route.section ?? '') || !z.guid().safeParse(route.key).success) {

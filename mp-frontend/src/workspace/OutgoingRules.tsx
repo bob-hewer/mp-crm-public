@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
@@ -117,7 +118,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
                 onClick={() => select({ search, offset: offset + keyPageSize })} />
             </footer>}
           </>}
-        {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
+        {children && <Disclosure title={text('signedSubscriptions')}>{children}</Disclosure>}
       </div>
       {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} canEditAction={canEditAction} canAddAction={canAddAction} id={edit === 'new' ? undefined : edit.id}
         withdrawn={() => { refreshCommands(); void result.refetch() }}
@@ -174,14 +175,13 @@ function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule;
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
-                {!!row.attempts?.length && <details className="text-sm">
-                  <summary className="cursor-pointer">{text('attempts')} · {row.attempts.length}</summary>
+                {!!row.attempts?.length && <Disclosure className="text-sm" title={text('attempts') + ' · ' + row.attempts.length}>
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>
                     <span>{text('retryCount')} {attempt.retryCount} · {attempt.status ? 'HTTP ' + attempt.status : text('noResponse')}</span>
                     <DiagnosticReport dark={dark} event={attempt.diagnostic} />
                   </div>)}
-                </details>}
+                </Disclosure>}
               </div>}
             </RecordList>
           </div>

@@ -112,6 +112,7 @@
   "board.measure": "Measure",
   "board.sum": "Sum",
   "board.avg": "Average",
+  "board.moveDenied": "You do not have permission to move this record to that column.",
   "board.moveFailed": "Could not move this record. Check the current stage and required fields on the card.",
   "board.open": "Open card",
   "board.narrow": "Narrow the selection or group by another field.",

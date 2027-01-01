@@ -48,7 +48,7 @@ export function TableSurface({ children }: { children: ReactNode }) {
     }
   }, [dimensions])
   return <div ref={mount} className="group/surface relative isolate flex min-h-0 flex-1 flex-col">
-    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border-x border-b border-record-divider bg-surface
+    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border border-record-divider bg-record-row
       group-has-[[data-record-pages]]/surface:hidden" />
     {children}
   </div>
@@ -79,7 +79,7 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
     </Tabs.Root>}
     <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>
-        <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />
+        <div aria-hidden className="h-10 rounded-t-lg border border-record-divider bg-[var(--table-header,var(--color-record-row))]" />
         <ShellLoading foreground>{t('loading')}</ShellLoading>
       </TableSurface>
     </div>

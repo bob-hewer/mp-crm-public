@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, skipToken, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, IconSettings } from '@tabler/icons-react'
-import { lazy, Suspense, useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
@@ -25,7 +25,7 @@ import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
   automaticSlot, boardCardFields, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, dataset, details, dimensions, dropPosition, formatMeasure,
-  insertedLane, measuresFor, moveCard, scopedGroups, titleKey, type BoardRequest, type ColumnSide, type Criteria, type Group, type Lane, type Position,
+  insertedLane, measuresFor, moveCard, pipelineTargets, scopedGroups, titleKey, type BoardRequest, type ColumnSide, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { PreferencesContext } from './preferences'
 import { useBoardPages } from './useBoardPages'
@@ -176,7 +176,7 @@ export function LoadError({ error, dark, reload, inline }: { error: unknown; dar
   return <Alert inline={inline} dark={dark} tone="error" title={title + ' · ' + t('reload')} onClick={reload} />
 }
 
-type Drop = { row: RecordRow; index: number; placement?: BoardMove; acl: number; position?: Position; values?: RecordValues }
+type Drop = { row: RecordRow; targets?: string[]; readError?: Error; index: number; placement?: BoardMove; acl: number; position?: Position; values?: RecordValues }
 
 export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal'], dark: boolean) {
   const { t, i18n } = useLabels(dark)
@@ -255,15 +255,25 @@ function Columns(props: Props & {
   const [prompt, ask] = useState<{ required: string[]; detail: RecordProjection; drop: Drop }>()
   const [drop, project] = useState<Drop>()
   const [validated, setValidated] = useState<RecordRow>()
+  const [held, hold] = useState<{ row: RecordRow; acl: number }>()
+  const [waiting, wait] = useState<Drop & { target: string; revision: string }>()
+  const checking = waiting ?? held
+  const transitions = useQuery({
+    ...quiet,
+    queryKey: ['crm', 'board-transitions', schema.object, schema.revision, groupBy, checking?.acl, checking?.row.id, checking?.row.version],
+    queryFn: checking ? ({ signal }) => pipelineTargets(schema, checking.row, groupBy, signal) : skipToken,
+  })
   const move = useMutation({
     ...quiet,
     mutationFn: (drop: Drop) => {
       const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values, setValidated)
+      if (drop.readError) throw drop.readError
+      return moveCard(props, row, groupBy, groups[index].value, position, values, setValidated, drop.targets)
     },
     onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
+      if (!resultRow) { project(undefined); return }
       if ('required' in resultRow) { ask({ ...resultRow, drop }); return }
       ask(undefined)
       refreshTotals()
@@ -285,6 +295,17 @@ function Columns(props: Props & {
       }
     },
   })
+  // A quick release may precede the response. Do not move even a preview
+  // until permission is known, and never replay a drop against a newer board.
+  useEffect(() => {
+    if (!waiting || transitions.isPending || transitions.isFetching) return
+    wait(undefined)
+    if (!current || !canMove || schema.revision !== waiting.revision || groups[waiting.index]?.value !== waiting.target ||
+        current.scope.acl !== waiting.acl || current.boardVersion !== waiting.position?.boardVersion ||
+        !current.columns.some(lane => lane.items.some(row => row.id === waiting.row.id && row.version === waiting.row.version))) return
+    if (transitions.isError) move.mutate({ ...waiting, readError: transitions.error })
+    else if (transitions.data.includes(waiting.target)) submit({ ...waiting, targets: transitions.data })
+  }, [waiting, transitions.isPending, transitions.isFetching, transitions.data, transitions.error, current, canMove, schema.revision, groups])
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
   if (!current) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const totalError = total && (totals.isError || totals.data && (totals.data.scope.acl !== current.scope.acl ||
@@ -360,7 +381,22 @@ function Columns(props: Props & {
   const board: ComponentProps<typeof RecordBoard<RecordRow>> = {
     columns: shown, label: b('board'), emptyLabel: t('empty'), columnWidth: width, readOnly: !canMove,
     onMoveColumn: props.moveColumn, moveLabel: row => t('move') + ' · ' + name(row), rowId: row => row.id,
-    pending: move.isPending || prompt?.drop.acl === current.scope.acl,
+    pending: !!waiting || move.isPending || prompt?.drop.acl === current.scope.acl,
+    onDropCheck: schema.fields[groupBy].update || taskStatus ? undefined :
+      row => hold(row && { row, acl: current.scope.acl }),
+    canDrop(row, column) {
+      if (column.records.includes(row)) return manual
+      const group = groups[columns.findIndex(item => item.id === column.id)]
+      const rules = row.ruleStates?.[groupBy]
+      if (!group?.active || rules?.visible === false) return false
+      if (schema.fields[groupBy].update) {
+        return rules?.editable !== false && (group.value === null ? !rules?.required : !rules?.optionKeys || rules.optionKeys.includes(group.value)) &&
+          routes.allowed(row.values[groupBy], group.value)
+      }
+      if (!group.value || held && (held.row.version !== row.version || held.acl !== current.scope.acl)) return false
+      if (transitions.isFetching || !transitions.data) return 'pending'
+      return transitions.data.includes(group.value)
+    },
     automaticIndex: manual ? undefined : (row, column) => {
       const group = groups[columns.findIndex(item => item.id === column.id)]
       return automaticSlot(terms, previewCard(row, group), column.records)
@@ -368,8 +404,12 @@ function Columns(props: Props & {
     onMove(row, column, slot) {
       if (move.isPending || prompt?.drop.acl === current.scope.acl || !manual && column.records.some(item => item.id === row.id)) return
       const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
-      submit({ row, index: columns.findIndex(item => item.id === column.id), position, acl: current.scope.acl,
-        placement: boardMove(columns, row, column.id, slot) })
+      const next = { row, index: columns.findIndex(item => item.id === column.id), position, acl: current.scope.acl,
+        placement: boardMove(columns, row, column.id, slot) }
+      if (!schema.fields[groupBy].update && !column.records.includes(row)) {
+        const target = groups[next.index]?.value
+        if (target) wait({ ...next, target, revision: schema.revision })
+      } else submit(next)
     },
     children: row => <BoardCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
       row={row} schema={props.displaySchema} fields={props.extra} image={props.image} dark={dark} csrfToken={csrfToken}
@@ -386,7 +426,7 @@ function Columns(props: Props & {
       for (const result of rights) if (result.isError) void result.refetch()
     }} />}
     {move.isError && !prompt && <TransitionFailure dark={dark} error={move.error}
-      fallback={move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')}
+      fallback={move.error instanceof RecordRequestError && move.error.status === 403 ? b('moveDenied') : b('moveFailed')}
       onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}

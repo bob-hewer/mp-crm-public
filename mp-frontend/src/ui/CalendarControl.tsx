@@ -1,3 +1,4 @@
+import { PopoverContent } from '../components/ui/popover'
 import { Field } from '@base-ui/react/field'
 import { Popover } from '@base-ui/react/popover'
 import { IconCalendar, IconChevronLeft, IconChevronRight, IconClock } from '@tabler/icons-react'
@@ -14,10 +15,11 @@ import { useCardField } from './field-edit'
 import { FieldHelp } from './FieldActions'
 import { SelectControl } from './ChoiceControls'
 import { defaultAppearance, smallerSize, type ControlAppearance } from './control-appearance'
-import { ControlPortalContext, popupSurface } from './control-portal'
+import { ControlPortalContext } from './control-portal'
 import { calendarDay, calendarFormats, dayString, rangeSeparator, temporalIssue, useCalendarLocale, type CalendarKind, type TemporalKind } from './calendar-values'
 
 type Labels = (key: 'calendarPick' | 'calendarPickTime' | 'calendarPrevious' | 'calendarNext' | 'calendarMonth'
+  | 'calendarDateMask' | 'calendarTimeMask' | 'calendarDurationMask' | 'calendarPreciseDurationMask'
   | 'calendarHours' | 'calendarMinutes' | 'calendarUnavailable' | 'calendarFrom' | 'calendarTo' | 'calendarRangeOrder' | 'time' | 'empty' | 'apply') => string
 type PickerProps = {
   singleDay?: boolean
@@ -31,6 +33,14 @@ type PickerProps = {
 
 const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'))
 const minutes = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
+
+function maskHint(t: Labels, kind: TemporalKind, seconds: boolean) {
+  if (kind === 'duration') return t(seconds ? 'calendarPreciseDurationMask' : 'calendarDurationMask')
+  if (kind === 'time') return t('calendarTimeMask')
+  const timed = kind === 'datetime' || kind === 'datetimeRange'
+  const date = t('calendarDateMask') + (timed ? ', ' + t('calendarTimeMask') : '')
+  return kind === 'dateRange' || kind === 'datetimeRange' ? date + rangeSeparator + date : date
+}
 
 function Clock({ label, value, change, dark, t }: Pick<PickerProps, 'dark' | 'value' | 't'> & {
   label: string
@@ -155,12 +165,12 @@ export function CalendarAction({ singleDay, kind, locale, t, value, label, appea
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner align="end" sideOffset={4} className="z-20">
-          <Popover.Popup aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
+          <PopoverContent aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto p-2`}>
             <FieldSet usage="admin">
               <Picker singleDay={singleDay} kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
                 apply={text => { onValueChange(text); setOpen(false) }} />
             </FieldSet>
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
@@ -187,7 +197,8 @@ export function CalendarControl({ singleDay, displayText, kind, locale, t, value
   const masks = calendar.masks
   const hasDate = kind !== 'duration' && kind !== 'time'
   const display = hasDate ? calendar.display(value) : value
-  const options = kind === 'duration' && durationPrecision === 'seconds' ? masks.preciseDuration : masks[kind]
+  const seconds = durationPrecision === 'seconds'
+  const options = kind === 'duration' && seconds ? masks.preciseDuration : masks[kind]
   const { ref, maskRef } = useIMask<HTMLInputElement, typeof masks[TemporalKind]>(options, {
     onAccept: (text, _, event) => { if (event) onValueChange(hasDate ? calendar.read(text) : text) },
   })
@@ -202,7 +213,7 @@ export function CalendarControl({ singleDay, displayText, kind, locale, t, value
   const entry = (
     <div className="relative min-w-0 w-full">
       <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
-        data-field-value={display ? '' : undefined}
+        data-field-value={display ? '' : undefined} maskHint={maskHint(t, kind, seconds)}
         inputMode="numeric" className={displayText ? 'tabular-nums text-transparent' : 'tabular-nums'} onKeyDown={event => {
           if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
             event.preventDefault()

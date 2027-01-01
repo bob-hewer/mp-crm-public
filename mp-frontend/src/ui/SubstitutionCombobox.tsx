@@ -4,7 +4,7 @@ import { IconChevronRight, IconListSearch } from '@tabler/icons-react'
 import { useMemo, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { ButtonControl } from './ActionControls'
 import { ComboboxEntry, ComboboxPopup, itemClasses } from './ChoiceControls'
-import { ExpressionPopup } from './ExpressionMenu'
+import { ExpressionPopup, expressionAction } from './ExpressionMenu'
 import type { FieldControl } from './CrmField'
 import { substitutionOptions, type ExpressionItem, type ExpressionLeaf, type SubstitutionOption } from './expression'
 
@@ -127,7 +127,7 @@ export function SubstitutionCombobox({
           {popup}
         </>,
         <Combobox.Trigger aria-labelledby={undefined} render={
-          <ButtonControl label={insertLabel} appearance={{ ...appearance, variant: 'subtle', tone: 'content' }}
+          <ButtonControl label={insertLabel} appearance={expressionAction(appearance)}
             iconOnly leading={<IconListSearch />} />
         } />,
       )}

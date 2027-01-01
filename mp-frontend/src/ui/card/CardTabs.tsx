@@ -85,7 +85,7 @@ export function CardTabs({ dark, locale, label, active, tabs, select, reveal, to
       }} />
   </div>
   const headers = <ViewTabList ref={keepScroll} label={label} variant="subtle-pill" tone={tone} dark={dark}
-    menu={items.length ? { label: t('tabOptions'), items, finalFocus: () => editor.current ?? true } : undefined}
+    menu={items.length ? { label: t('tabOptions'), items, finalFocus: editing ? editor : undefined } : undefined}
     reveal={active} overflow={overflow}>
     {visible.map((tab, index) => reorderTabs
       ? <SortableViewTab key={tab.value} {...tab} onClick={reveal} active={active === tab.value} actions={editing}

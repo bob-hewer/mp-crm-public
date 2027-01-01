@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { RecordValues } from '../records'
-import { changeDates, changeDuration, editSchedule, readSchedule } from '../ui/card/schedule'
+import { changeDates, changeDuration, editSchedule, readSchedule, taskReminder } from '../ui/card/schedule'
 import { cardSchedule, type ScheduleSource } from './card-schedule'
 
 function field(key: string, type: string) {
@@ -102,7 +102,7 @@ it('keeps UTC calendar days and CRM restrictions when editing the synchronized t
 function repeating(values: RecordValues = {}) {
   const source = task({ deadline: '2026-03-09T09:30:00Z', ...values })
   for (const [name, type] of Object.entries({ repeat: 'enum', repeatEvery: 'integer', repeatWeekdays: 'multi_enum',
-    repeatZone: 'short_text', repeatNth: 'integer', afterCompletion: 'boolean', repeatUntil: 'datetime', reminderMinutes: 'integer' })) {
+    repeatZone: 'short_text', repeatNth: 'integer', afterCompletion: 'boolean', repeatUntil: 'datetime', reminderMinutes: 'integer', reminderOffsets: 'string_array' })) {
     source.schema.fields[name] = { ...field(name, type), componentOnly: false }
     source.row.values[name] ??= null
   }
@@ -113,17 +113,20 @@ function repeating(values: RecordValues = {}) {
 
 it('round-trips a weekly series, an inclusive end date and a zero offset without overwriting them on date changes', () => {
   const dates = cardSchedule(repeating(), 'Europe/Berlin')!
-  const series = { ...dates.value, reminderMinutes: '0', recurrence: {
+  const series = { ...dates.value, taskReminders: [taskReminder(0, 0), taskReminder(60, 1)], recurrence: {
     unit: 'week', every: '2', weekdays: ['mon', 'wed'], nth: '', zone: 'Europe/Berlin', until: '2026-04-06', afterCompletion: true,
   } }
   const patch = dates.changes(series)
   expect(patch).toEqual({
     repeat: 'week', repeatEvery: 2, repeatWeekdays: ['mon', 'wed'], repeatZone: 'Europe/Berlin',
-    repeatUntil: '2026-04-06T21:59:59.999999Z', afterCompletion: true, reminderMinutes: 0,
+    repeatUntil: '2026-04-06T21:59:59.999999Z', afterCompletion: true, reminderMinutes: 0, reminderOffsets: ['60'],
   })
   const reopened = cardSchedule(repeating(patch), 'UTC')!
   expect(reopened.value.recurrence).toEqual(series.recurrence)
-  expect(reopened.value.reminderMinutes).toBe('0')
+  expect(reopened.value.taskReminders).toEqual(series.taskReminders)
+  expect(reopened.changes({ ...reopened.value, taskReminders: series.taskReminders.slice(1) }))
+    .toEqual({ reminderMinutes: 60, reminderOffsets: null })
+  expect(reopened.changes({ ...reopened.value, taskReminders: [] })).toEqual({ reminderMinutes: null, reminderOffsets: null })
   expect(reopened.changes({ ...reopened.value, deadline: '2026-03-11 09:00' })).toEqual({ deadline: '2026-03-11T09:00:00Z' })
   expect(reopened.changes({ ...reopened.value, recurrence: { ...series.recurrence, unit: '' } })).toEqual({
     repeat: null, repeatWeekdays: null, repeatEvery: null, repeatZone: null, repeatUntil: null, afterCompletion: null,
@@ -149,6 +152,16 @@ it('ignores dormant recurrence dates and keeps an invalid active zone available 
     const dates = cardSchedule(repeating({ repeat, repeatZone: 'Invalid/Zone', repeatUntil: '2026-03-10T12:00:00Z' }), 'UTC')!
     expect(dates.value.recurrence?.until).toBe('')
     expect(dates.value.recurrence?.zone).toBe(repeat ? 'Invalid/Zone' : 'UTC')
-    expect(dates.changes({ ...dates.value, reminderMinutes: '1' })).toEqual({ reminderMinutes: 1 })
+    expect(dates.changes({ ...dates.value, taskReminders: [taskReminder(1, 0)] })).toEqual({ reminderMinutes: 1 })
   }
+})
+
+it('preserves a single reminder when the additional collection is unavailable', () => {
+  const source = repeating({ reminderMinutes: 30, reminderOffsets: ['60'] })
+  source.schema.fields.reminderOffsets.update = false
+  const dates = cardSchedule(source, 'UTC')!
+  expect(dates.available.multipleReminders).toBe(false)
+  expect(dates.value.taskReminders).toEqual([taskReminder(30, 0)])
+  expect(dates.changes({ ...dates.value, taskReminders: [taskReminder(10, 0), taskReminder(90, 1)] }))
+    .toEqual({ reminderMinutes: 10 })
 })

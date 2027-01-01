@@ -72,12 +72,12 @@ for (const operation of ['password/change', 'sessions/revoke']) {
     } else {
       const button = { name: 'Завершить все сеансы', exact: true }
       await page.getByRole('button', button).click()
-      await expect(page.getByRole('dialog').getByRole('button', button)).toHaveCSS('height', '32px')
+      await expect(page.getByRole('alertdialog').getByRole('button', button)).toHaveCSS('height', '36px')
       await page.getByRole('button', { name: 'Отмена', exact: true }).click()
-      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(page.getByRole('alertdialog')).toHaveCount(0)
       expect(submitted).toBe(0)
       await page.getByRole('button', button).click()
-      await page.getByRole('dialog').getByRole('button', button).click()
+      await page.getByRole('alertdialog').getByRole('button', button).click()
     }
     await expect(page).toHaveURL('/login')
     await expect(page.getByTestId('work-area')).toHaveCount(0)
@@ -233,7 +233,7 @@ test('offers a client update without stealing focus and preserves unsaved input 
   const reload = { name: 'Перезагрузить страницу', exact: true }
   const offer = page.getByRole('status').getByRole('button', reload)
   await offer.click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText('Несохранённые изменения могут пропасть')
   await dialog.getByRole('button', { name: 'Позже' }).click()
   await expect(name).toHaveValue('Новое имя')
@@ -332,6 +332,7 @@ test('the inbox opens beside the rail bell, follows the dark shell and closes wi
   await expect(bell.getByText('1')).toBeVisible()
   await bell.click()
   await expect(popup).toBeVisible()
+  await expect(popup.getByRole('tablist').locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(popup).toHaveCSS('color-scheme', 'dark')
   await expect(popup).toHaveCSS('background-color', await page.locator('[data-shell=menu]').evaluate(menu => getComputedStyle(menu).backgroundColor))
   const button = (await bell.boundingBox())!
@@ -802,12 +803,46 @@ test('appearance previews the live shell, cancels and saves only personal change
   await page.getByRole('tab', { name: 'Меню', exact: true }).click()
   await button('Сбросить · Ширина меню').click()
   await expect.poll(menuWidth).toBe('260px')
+  await expect(customize).toHaveAttribute('aria-expanded', 'true')
+  await customize.click()
+  await expect(customize).toHaveAttribute('aria-expanded', 'false')
+  await expect.poll(menuWidth).toBe('340px')
+  await expect(button('Сохранить оформление')).toBeEnabled()
+  await customize.click()
+  await expect.poll(menuWidth).toBe('260px')
   await button('Отмена').click()
   await expect(shell).toHaveCSS('color-scheme', 'dark')
   await expect.poll(menuWidth).toBe('340px')
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
   await customize.click()
   await page.getByRole('tab', { name: 'Цвета' }).click()
+  const lists = page.getByRole('tab', { name: 'Списки', exact: true })
+  const panel = page.locator('[data-slot=collapsible-content]')
+  const tabs = panel.getByRole('tablist', { name: 'Цвета' })
+  await expect(tabs.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(lists).toBeInViewport({ ratio: 1 })
+  await lists.click()
+  const source = page.getByRole('combobox', { name: 'Фон строки · Источник цвета' })
+  await source.click()
+  await page.getByRole('option', { name: 'Primary', exact: true }).click()
+  await expect(source.locator('[data-slot=select-value]')).toHaveText('Primary')
+  const reset = button('Сбросить · Фон строки')
+  await reset.click()
+  await expect(source.locator('[data-slot=select-value]')).toHaveText('Neutral')
+  const desktop = page.viewportSize()!
+  for (const width of [desktop.width, 390, 320]) {
+    await page.setViewportSize({ ...desktop, width })
+    await expect.poll(() => panel.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+    for (const item of [lists, reset]) {
+      // The selected tab is revealed by ResizeObserver after the viewport reflows.
+      await expect.poll(async () => {
+        const { x, width } = (await item.boundingBox())!
+        const frame = (await panel.boundingBox())!
+        return x >= frame.x && x + width <= frame.x + frame.width
+      }).toBe(true)
+    }
+  }
+  await page.setViewportSize(desktop)
   const primary = page.getByRole('radiogroup', { name: 'Primary' })
   await primary.getByRole('radio', { name: 'emerald' }).click()
   await button('Сохранить оформление').click()
@@ -957,8 +992,8 @@ test('preserves personal input across workspace conflicts, discards on request a
   expect(writes).toBe(3)
   const reset = page.getByRole('button', { name: 'Сбросить интерфейс и регион' })
   await reset.click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('button', { name: 'Сбросить', exact: true })).toHaveCSS('height', '32px')
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog.getByRole('button', { name: 'Сбросить', exact: true })).toHaveCSS('height', '36px')
   await dialog.getByRole('button', { name: 'Отмена' }).click()
   expect(writes).toBe(3)
   expect(iam.preferences['sizes.menu']).toBe(340)
@@ -1383,40 +1418,14 @@ test('an incomplete task time stays editable on departure and can be discarded w
   await expect(page).toHaveURL('/crm/profile')
 })
 
-test('enhanced focus follows the account across reloads and can be switched off', async ({ page, iam }) => {
+test('a retired focus preference cannot override field styling', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  iam.preferences = { mode: 'dark' }
+  iam.preferences = { mode: 'dark', enhancedFocus: true }
   await page.goto('/crm/preferences')
-  const toggle = page.getByRole('switch', { name: 'Усиленный контур фокуса' })
-  await expect(toggle).not.toBeChecked()
-  const customize = page.getByRole('button', { name: 'Настроить оформление' })
-  await customize.focus()
-  await page.keyboard.press('Tab')
-  await expect(toggle).toBeFocused()
-  await expect(toggle).toHaveCSS('outline-width', '1px')
-  await page.keyboard.press('Space')
-  await expect(toggle).toHaveCSS('outline-width', '3px')
-  await page.keyboard.press('Shift+Tab')
-  await expect(customize).toBeFocused()
-  await expect(customize).toHaveCSS('outline-width', '3px')
-  await expect.poll(() => iam.preferences).toEqual({ mode: 'dark', enhancedFocus: true })
-  const first = { subjectId: iam.subjectId, preferences: iam.preferences }
-  iam.subjectId = 'other-user'
-  iam.preferences = {}
-  await page.reload()
-  await expect(toggle).not.toBeChecked()
-  await customize.focus()
-  await page.keyboard.press('Tab')
-  await expect(toggle).toHaveCSS('outline-width', '1px')
-  Object.assign(iam, first)
-  await page.reload()
-  await expect(toggle).toBeChecked()
-  await customize.focus()
-  await page.keyboard.press('Tab')
-  await expect(toggle).toHaveCSS('outline-width', '3px')
-  await page.keyboard.press('Space')
-  await expect(toggle).toHaveCSS('outline-width', '1px')
-  await expect.poll(() => iam.preferences).toEqual({ mode: 'dark' })
+  await expect(page.getByRole('button', { name: 'Настроить оформление' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Усиленный контур фокуса' })).toHaveCount(0)
+  await expect(page.locator('html')).not.toHaveAttribute('data-enhanced-focus')
+  await expect(page.getByRole('paragraph').filter({ hasText: 'Эти настройки действуют только для вас' })).toHaveCount(0)
 })
 
 test('keeping a concurrent time zone saves only the independent change and cancellation writes nothing', async ({ page, iam }) => {

@@ -1,9 +1,8 @@
-import { Button } from '@base-ui/react/button'
+import { Button } from '../components/ui/button'
 import { IconArrowBackUp, IconCheck, IconLayoutDashboard } from '@tabler/icons-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { popupSurface } from '../ui/control-portal'
-import { profileAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useLabels } from './runtime'
 import { useDraftGuard } from '../unsaved'
@@ -127,7 +126,7 @@ export function LayoutSettings({ close }: { close?: () => void }) {
   const commands = useContext(Current)
   const { t } = useLabels(false)
   if (!commands || commands.editing) return null
-  return <Button className={profileAction + ' data-disabled:opacity-50'} disabled={commands.disabled}
+  return <Button variant="ghost" className="justify-start" disabled={commands.disabled}
     onClick={() => { close?.(); commands.start() }}>
     <IconLayoutDashboard aria-hidden className="size-icon-md" />{t('layoutSettings')}
   </Button>

@@ -1,10 +1,11 @@
+import { ContextMenuContent, ContextMenuItem } from '../../components/ui/context-menu'
 import { Combobox } from '@base-ui/react/combobox'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { IconPencil, IconPlus } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { CatalogColorMenu } from '../CatalogColorMenu'
-import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses, popup } from '../ChoiceControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses } from '../ChoiceControls'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
@@ -65,13 +66,13 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     } /> : <ContextMenu.Trigger render={trigger} />}
     <ContextMenu.Portal container={portal}>
       <ContextMenu.Positioner className="z-30" collisionPadding={8}>
-        <ContextMenu.Popup data-field-view="" data-field-enter="" className={popup + ' outline-none'} finalFocus={() => input.current ?? true}>
-          <ContextMenu.Item className={row} onClick={() => rename({ original: label, value: label })}>
+        <ContextMenuContent data-field-view="" data-field-enter="" finalFocus={edit ? input : undefined}>
+          <ContextMenuItem className={row} onClick={() => rename({ original: label, value: label })}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
-          </ContextMenu.Item>
+          </ContextMenuItem>
           <CatalogColorMenu dark={dark} label={t('tagColor')} locale={locale} value={color}
             select={next => onTagEdit(id, { color: next })} />
-        </ContextMenu.Popup>
+        </ContextMenuContent>
       </ContextMenu.Positioner>
     </ContextMenu.Portal>
   </ContextMenu.Root>

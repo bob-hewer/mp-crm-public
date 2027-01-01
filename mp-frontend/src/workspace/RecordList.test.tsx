@@ -457,7 +457,7 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
     await userEvent.keyboard('{Escape}{Escape}')
     expect(input).toBeVisible()
     await userEvent.click(form.getByRole('button', { name: /^Close$/ }))
-    expect(await screen.findByRole('dialog', { name: 'Save changes?' })).toBeVisible()
+    expect(await screen.findByRole('alertdialog', { name: 'Save changes?' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
     expect(input).toHaveValue(filter.value)
   }
@@ -660,7 +660,7 @@ it('retains the manual draft while editing and deleting an active smart filter a
   await userEvent.click(editor.getByRole('button', { name: 'Delete filter · Team two' }))
   calls.mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json({ ...data, items: [personal], preferences: { ...data.preferences, version: 3, favorites: [] } }))
-  const confirmation = within(await screen.findByRole('dialog', { name: 'Delete filter' }))
+  const confirmation = within(await screen.findByRole('alertdialog', { name: 'Delete filter' }))
   await userEvent.click(confirmation.getByRole('button', { name: 'Delete filter' }))
   await waitFor(() => expect(panel.queryByRole('button', { name: 'Team two' })).toBeNull())
   expect(calls.mock.calls[3][0]).toBe('/api/web/records/Order/views/' + second + '?version=3')

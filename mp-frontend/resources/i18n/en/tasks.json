@@ -120,6 +120,7 @@
   "tasks.field.deadline": "Deadline",
   "tasks.field.milestone": "Milestone",
   "tasks.field.outcome": "Result",
+  "tasks.field.reminderOffsets": "Additional reminders",
   "tasks.field.reminderMinutes": "Remind before start, minutes",
   "tasks.field.repeat": "Repeat",
   "tasks.field.repeatEvery": "Interval",

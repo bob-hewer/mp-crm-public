@@ -187,13 +187,13 @@ export function useDirectAction(dark: boolean, csrfToken: string, allowExpressio
     feedback: updated && run.variables ? <WorkflowDialog allowExpressions={allowExpressions} dark={dark} csrfToken={csrfToken} ids={run.variables.ids.length ? run.variables.ids : undefined}
       picked={{ action: updated, title: updated.button?.label || updated.label }} updated initialError={run.error}
       close={() => { setUpdated(undefined); reset() }} /> : <>
-      {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
-        {run.isError && <span role="alert">{!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404 ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
-          ? i18n._('flow.changed') : problem(run.error)}</span>}
-        {multiple && <>
-          <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
-          <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')} onClick={() => showDetails(true)} />
-        </>}
+      {run.isError && <Alert inline tone="error" dark={dark} dismiss={{ label: t('close'), onClick: reset }}
+        title={!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404
+          ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
+            ? i18n._('flow.changed') : problem(run.error)} />}
+      {multiple && <div className="flex items-center gap-1 text-sm">
+        <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
+        <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')} onClick={() => showDetails(true)} />
         <ButtonControl label={t('close')} iconOnly leading={<IconX />} appearance={dialogSecondary(dark, 'sm')} onClick={reset} />
       </div>}
       {showReceipt || multiple && details ? <LaunchDialog dark={dark} csrfToken={csrfToken} launches={run.data}

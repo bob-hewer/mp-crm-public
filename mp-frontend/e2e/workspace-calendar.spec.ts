@@ -983,7 +983,7 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
       expect(await header.evaluate(node => node.isConnected)).toBe(true)
       await expect(task.getByRole('button', { name: 'Main block' })).toBeVisible()
       await task.getByRole('button', { name: 'Close', exact: true }).click()
-      await page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+      await page.getByRole('alertdialog', { name: 'Delete this draft and all of its changes?' })
         .getByRole('button', { name: 'Cancel' }).click()
       expect(discarded).toEqual([])
     }
@@ -994,7 +994,7 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
     await expect(modal.getByRole('button', { name: 'Discard draft' })).toHaveCount(0)
     const close = modal.getByRole('button', { name: 'Close', exact: true })
     await close.click()
-    await page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+    await page.getByRole('alertdialog', { name: 'Delete this draft and all of its changes?' })
       .getByRole('button', { name: 'Cancel' }).click()
     await expect(title).toHaveValue('Only a draft')
     expect(discarded).toEqual([])

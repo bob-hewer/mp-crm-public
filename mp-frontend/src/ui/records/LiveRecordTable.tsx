@@ -12,6 +12,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   emptyLabel: string
   initialSort?: LiveQuery['sort']
   onOrderChange?: (order: LiveQuery['sort']) => void
+  isSelected?: (row: RecordRow) => boolean
   selectRow?: (row: RecordRow, pending: boolean) => ReactNode
   selectAll?: (rows: RecordRow[], total: number, pending: boolean) => ReactNode
   renderCell?: (row: RecordRow, column: string, value: ReactNode) => ReactNode
@@ -47,7 +48,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query, initialPages, onPagesChange,
-  initialSort, onOrderChange, onStatusChange, onTotalChange, onVisibleOrder, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
+  initialSort, onOrderChange, onStatusChange, onTotalChange, onVisibleOrder, isSelected, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
   const pageLimit = pageSize === undefined ? undefined : Math.min(200, Math.max(1, Math.floor(pageSize)))
   const filters = hashKey([query?.search, query?.filter, query?.filterText])
   const criteria = hashKey([object, filters, pageLimit])
@@ -180,7 +181,7 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     hashKey([sort]) !== hashKey([live.query.sort]) || pageOnly && offset !== (live.query.offset ?? 0))
   return <RecordTable label={label} busy={busy} foreground={foreground} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
     columns={tableColumns} data={live.rows} rowId={row => row.id} lineCount={lineCount}
-    selectRow={selectRow && (row => selectRow(row, pending))}
+    isSelected={isSelected} selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
     cellRef={(row, field) => highlight(row, field, attributes.get(field))}

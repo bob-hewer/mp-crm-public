@@ -121,8 +121,8 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   const restore = restored.getByRole('button', { name: 'Restore' })
   await expectNonDestructive(restore)
   await restore.click()
-  await expectNonDestructive(page.getByRole('dialog').getByRole('button', { name: 'Confirm' }))
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
+  await expectNonDestructive(page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }))
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click()
   await expect(restored).toHaveCount(0)
   await area.getByRole('button', { name: 'Clear search' }).click()
   expect(iam.requests.some(request => new URL(request.url()).pathname === '/api/web/search')).toBe(false)
@@ -131,7 +131,7 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   const remove = row.getByRole('button', { name: 'Delete permanently' })
   await expectDanger(remove)
   await expectDanger(empty)
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('alertdialog')
   await remove.click()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(purges).toEqual([])
@@ -627,7 +627,7 @@ test('nested tasks ignore legacy list thumbnails while the board uses the author
   for (const [index, title] of ['Review', 'Ship'].entries()) {
     const row = rows.nth(index + 1)
     const button = row.getByRole('button', { name: title, exact: true })
-    expect((await button.boundingBox())!.x - (await row.boundingBox())!.x).toBe(15)
+    expect((await button.boundingBox())!.x - (await row.boundingBox())!.x).toBe(7)
   }
   await page.setViewportSize({ width: 375, height: 800 })
   await expect(rows.nth(1)).toBeInViewport({ ratio: 1 })
@@ -1878,7 +1878,7 @@ test(`a ${crm ? 'CRM' : 'list'} task board ${manual ? 'keeps' : 'hides'} full cr
     await expect(card.getByText('Session 5')).toBeVisible()
   }
   await card.getByRole('button', { name: 'Close', exact: true }).click()
-  if (crm) await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click()
+  if (crm) await page.getByRole('alertdialog').getByRole('button', { name: 'Discard draft', exact: true }).click()
   await expect(page).toHaveURL(path)
   await expect(boards).toHaveAttribute('aria-selected', 'true')
   await expect(add).toBeVisible()
@@ -2164,7 +2164,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   const remove = page.getByRole('menuitem', { name: 'Delete column' })
   await expectDanger(remove)
   await remove.click()
-  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Delete column' })
+  const confirm = page.getByRole('alertdialog').getByRole('button', { name: 'Delete column' })
   await expectDanger(confirm, 'background-color')
   await confirm.click()
   await expect(lanes).toHaveCount(1)
@@ -2378,8 +2378,9 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await expect(lane).toContainText(row.values.take)
   await button('Board settings · Proofreading').click()
   await remove.click()
-  await expect(dialog).toContainText('Without a board')
-  const confirmBoard = dialog.getByRole('button', { name: 'Delete board' })
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('Without a board')
+  const confirmBoard = warning.getByRole('button', { name: 'Delete board' })
   await expectDanger(confirmBoard, 'background-color')
   await confirmBoard.click()
   await expect(button(extra.values.name)).toHaveCount(0)
@@ -2537,7 +2538,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
   await expectDanger(remove)
   await remove.click()
-  const confirm = page.getByRole('dialog', { name: 'Move to trash' })
+  const confirm = page.getByRole('alertdialog', { name: 'Move to trash' })
   await expect(confirm).toContainText('TaskList × 1')
   await expectDanger(confirm.getByRole('button', { name: 'Confirm' }), 'background-color')
   await confirm.getByRole('button', { name: 'Cancel' }).click()
@@ -2742,7 +2743,20 @@ test('shared lists and folders move by keyboard, menu and drag with no access ch
   await expect(button('Design')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowLeft/)
   await button('Projects').click()
   await expect(button('Design')).toBeHidden()
-  await button('Research').dragTo(button('Projects'))
+  const research = button('Research')
+  await research.hover()
+  await expect(research).toHaveCSS('cursor', 'pointer')
+  await page.mouse.down()
+  await expect(research).toHaveCSS('cursor', 'grabbing')
+  const box = (await research.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 8, { steps: 4 })
+  await expect(page.locator('[data-menu-preview]')).toBeVisible()
+  await expect(page.locator('body')).toHaveCSS('cursor', 'grabbing')
+  await page.keyboard.press('Escape')
+  await expect(research).toHaveCSS('cursor', 'pointer')
+  await page.mouse.up()
+  expect(writes).toHaveLength(2)
+  await research.dragTo(button('Projects'))
   await expect(button('Design')).toBeVisible()
   await expect(button('Research')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowLeft/)
   await button('Research').press('Shift+ArrowLeft')
@@ -3057,7 +3071,7 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   await page.getByRole('menuitem', { name: 'Complete task' }).click()
   await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')
   await button('Cancel').click()
-  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toBeVisible()
+  await expect(page.getByRole('alertdialog', { name: 'Leave without saving changes?' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('textbox', { name: 'Result' })).toHaveValue('Delivered')
   expect(discarded).toBe(1)
@@ -3205,13 +3219,20 @@ test('task list drops save the server order and parent together and survive a re
   expect(commits).toBe(4)
 })
 
-async function liveTaskCard(page: Page, row: { id: string; version: number; values: { name: string } }, fields: typeof schema.fields) {
+type TaskCardRow = { id: string; version: number; values: { name: string } }
+async function liveTaskCard(page: Page, row: TaskCardRow, fields: typeof schema.fields, others: TaskCardRow[] = []) {
   const send = new Set<() => void>()
   await page.routeWebSocket('**/api/web/live', ws => {
     let count = 0
+    let active = row
     const emit = () => ws.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
-      page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
-    ws.onMessage(() => { if (!count) emit() })
+      page: { items: [active], order: [active.id], total: 1, nextCursor: '' } }))
+    ws.onMessage(message => {
+      if (count) return
+      const { id } = JSON.parse(String(message))
+      active = others.find(item => item.id === id) ?? row
+      emit()
+    })
     ws.onClose(() => send.delete(emit))
     send.add(emit)
   })
@@ -3230,6 +3251,42 @@ async function liveTaskCard(page: Page, row: { id: string; version: number; valu
   })
   return () => send.forEach(emit => emit())
 }
+
+test('choosing successive CRM tasks keeps one panel and closes straight to the original list', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const rows = [task, previous, member].map((id, index) => ({ id, version: 1, values: { name: 'Review ' + index, status: 'open' } }))
+  await liveTaskCard(page, rows[0], schema.fields, rows.slice(1))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', serviceOnly: true, navigation: false, actions },
+    { object: 'Order', navigation: true, actions, tasksEnabled: true },
+  ] } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: {
+    items: route.request().postDataJSON().scope === 'crm' ? rows : [],
+  } }))
+  await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  await page.goto('/crm/tasks/crm-Order')
+  const panel = page.locator('[data-record-panel]')
+  const open = async (row: typeof rows[number]) => {
+    await page.locator('li[data-record="' + row.id + '"]').getByRole('button', { name: row.values.name, exact: true }).click()
+    await expect(page).toHaveURL('/crm/Task/record/' + row.id)
+    await expect(panel.locator('[data-card-title] textarea').last()).toHaveValue(row.values.name)
+  }
+  await open(rows[0])
+  await expect(panel).toHaveCSS('transform', 'none')
+  const frame = await panel.elementHandle()
+  for (const row of rows.slice(1)) {
+    await open(row)
+    await expect(panel).toHaveCount(1)
+    expect(await frame!.evaluate(element => element.isConnected)).toBe(true)
+  }
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/tasks/crm-Order')
+  await expect(panel).toHaveCount(0)
+})
 
 test('a filtered task rolls back on a private refusal and opens an accessible blocker after a competing edit', async ({ page, iam }) => {
   iam.state = 'authenticated'
@@ -3456,7 +3513,7 @@ test('completed tasks show their state above the title and the list only deletes
   await expect(page.getByRole('checkbox', { name: 'Complete task · Delivered' })).not.toBeChecked()
   await button('Task actions · Delivered').click()
   await remove.click()
-  const confirmation = page.getByRole('dialog', { name: 'Move to trash' })
+  const confirmation = page.getByRole('alertdialog', { name: 'Move to trash' })
   await expect(confirmation).toContainText('Task × 1')
   expect(deleted).toBe(false)
   await confirmation.getByRole('button', { name: 'Confirm' }).click()
@@ -4350,7 +4407,7 @@ test('list settings save appearance, invitations and booking together without ch
   await expect(dialog.getByRole('combobox', { name: 'Who has access' })).toBeVisible()
   await booking.click()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  const prompt = page.getByRole('alertdialog', { name: 'Save changes?' })
   await prompt.getByRole('button', { name: 'Yes' }).click()
   await expect(dialog.getByRole('alert')).toBeVisible()
   await expect(booking).toBeChecked()
@@ -4762,7 +4819,7 @@ test('list access confirms affected assignments, supports cancellation and retri
   await page.keyboard.press('Escape')
   await expect(dialog.getByText('Tasks affected (2)')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  const prompt = page.getByRole('alertdialog', { name: 'Save changes?' })
   await expect(prompt.getByRole('button', { name: 'Yes' })).toBeDisabled()
   await prompt.getByRole('button', { name: 'No' }).click()
   expect(edits).toHaveLength(0)
@@ -5698,7 +5755,7 @@ test('type management in a shared list supports scoped creation, cancellation an
   await create.click()
   await name.fill('Discard')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('dialog', { name: 'Save changes?' }).getByRole('button', { name: 'No' }).click()
+  await page.getByRole('alertdialog', { name: 'Save changes?' }).getByRole('button', { name: 'No' }).click()
   await expect(name).toHaveCount(0)
   await create.click()
   await name.fill('Listen')
@@ -5736,7 +5793,7 @@ test('type management in a shared list supports scoped creation, cancellation an
   await expect(remove).toBeFocused()
   await expectDanger(remove)
   await page.keyboard.press('Enter')
-  const confirm = page.getByRole('dialog', { name: 'Move to trash' })
+  const confirm = page.getByRole('alertdialog', { name: 'Move to trash' })
   await expect(confirm).toBeFocused()
   await expectDanger(confirm.getByRole('button', { name: 'Confirm' }), 'background-color')
   await expectNonDestructive(confirm.getByRole('button', { name: 'Cancel' }))
@@ -6017,7 +6074,7 @@ test('an editable shared task board keeps the server filter after a concurrent e
   await expect(apply).toBeDisabled()
   await expect.poll(() => reads.at(-1)).toEqual(updated)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
+  await page.getByRole('alertdialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await settings.getByRole('button', { name: 'View filter' }).click()
   await expect(input).toHaveValue(updated.value)
   await input.fill('Final')
@@ -6207,13 +6264,14 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
   if (ru) iam.preferences = { locale: 'ru' }
   const fields = {
     ...schema.fields, deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
+    reminderOffsets: { ...field('reminderOffsets', 'string_array'), multiple: true },
     repeat: { ...field('repeat', 'enum'), settings: { options: ['day', 'week', 'month', 'year'] } },
     repeatWeekdays: { ...field('repeatWeekdays', 'multi_enum'), multiple: true, settings: { options: ['mon', 'wed'] } },
     repeatZone: field('repeatZone'), repeatEvery: field('repeatEvery', 'integer'),
     priority: { ...field('priority', 'enum'), settings: { options: ['normal', 'urgent'] } },
   }
   const row = { id: task, version: 1, values: { name: 'Recording', status: 'open', deadline: '2027-05-11T10:00:00Z',
-    priority: 'normal', reminderMinutes: null, repeat: null, repeatWeekdays: null, repeatZone: null, repeatEvery: null } }
+    priority: 'normal', reminderMinutes: null, reminderOffsets: null, repeat: null, repeatWeekdays: null, repeatZone: null, repeatEvery: null } }
   const restricted = { ...row, id: previous, values: { ...row.values, name: 'Read only' } }
   const refresh = await liveTaskCard(page, row, fields)
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields,
@@ -6247,11 +6305,15 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
   await page.getByRole('option', { name: ru ? 'Еженедельно' : 'Weekly' }).click()
   await popup.getByRole('button', { name: ru ? 'понедельник' : 'Monday' }).click()
   await popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday' }).click()
-  const minutes = popup.getByRole('textbox', { name: ru ? 'Напоминание в минутах' : 'Reminder in minutes' })
-  await minutes.fill('15')
+  const add = popup.getByRole('button', { name: ru ? 'Добавить напоминание' : 'Add reminder' })
+  await add.click()
+  await add.click()
+  const offsets = popup.getByRole('textbox', { name: ru ? 'За сколько напомнить' : 'Reminder offset' })
+  const minutes = offsets.first()
+  await offsets.last().fill('2')
   await minutes.press('Enter')
   await expect.poll(() => writes).toEqual([{ repeat: 'week', repeatEvery: 1, repeatWeekdays: ['mon', 'wed'],
-    repeatZone: expect.any(String), reminderMinutes: 15 }])
+    repeatZone: expect.any(String), reminderMinutes: 15, reminderOffsets: ['120'] }])
   await line.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' }).click()
   await page.getByRole('option', { name: ru ? 'Срочный' : 'Urgent' }).click()
   await expect.poll(() => writes.length).toBe(2)
@@ -6262,6 +6324,7 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
   await expect(timing.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' })).toContainText(ru ? 'Срочный' : 'Urgent')
   await dates(timing).click()
   await expect(minutes).toHaveValue('15')
+  await expect(offsets.last()).toHaveValue('2')
   await expect(popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday', pressed: true })).toBeVisible()
   await popup.getByRole('combobox', { name: ru ? 'Повтор' : 'Repeat' }).click()
   await page.getByRole('option', { name: ru ? 'Не повторяется' : 'Does not repeat' }).click()

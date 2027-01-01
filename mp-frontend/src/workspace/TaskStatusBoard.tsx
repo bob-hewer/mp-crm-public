@@ -40,6 +40,10 @@ export function TaskStatusBoard({ board, grants, groups, acl, boardVersion, save
     {transition.feedback}
     <RecordBoard {...board} columns={projectMove(board.columns, placement)} pending={board.pending || transition.busy}
       canMove={row => placement?.row.id !== row.id && !transition.pending.has(row.id) && canPlanTaskField(schema, row, grants.get(row.id), 'status')}
+      canDrop={(row, column) => {
+        const status = groups[board.columns.indexOf(column)]?.value
+        return !!status && allowsTaskStatus(schema, row, status) && (board.canDrop?.(row, column) ?? true)
+      }}
       onMove={(row, column, slot) => {
         if (transition.busy || board.pending || board.readOnly) return
         const status = groups[board.columns.indexOf(column)]?.value

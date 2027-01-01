@@ -29,12 +29,13 @@ type PanelProps = {
   layout: CardLayout
   size: ReturnType<typeof useCardSize>
   defaultSize?: CardDefault
+  pending?: boolean
   slideIn?: boolean
   beginClose?: Ref<() => void>
   children: ReactNode
 }
 
-function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose, hidden }: PanelProps & { hidden?: boolean }) {
+function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, pending, slideIn, beginClose, hidden }: PanelProps & { hidden?: boolean }) {
   const panelId = useId()
   const present = useIsPresent()
   const reduced = useReducedMotion()
@@ -124,7 +125,7 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   // Start the slide on the first frame the browser can paint. Starting its
   // clock at render time can spend the whole duration mounting the fields.
   useLayoutEffect(() => {
-    if (!entering) return
+    if (pending || !entering) return
     if (!compact || closing || !present) return setEntering(false)
     const slide = panel.current!.animate([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }], {
       duration: 180, easing: 'ease-out',
@@ -133,7 +134,7 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
     // its completion promise. Only a completed slide reserves the dock.
     void slide.finished.then(() => setEntering(false), () => {})
     return () => slide.cancel()
-  }, [entering, compact, closing, present])
+  }, [pending, entering, compact, closing, present])
   // Slide over the full list and reserve the dock width only at rest.
   // On exit the list fills the workspace before the panel starts moving.
   const overlay = compact && (entering || closing || !present)
@@ -162,8 +163,8 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
         tabIndex={maximum > 1 ? 0 : -1} onKeyDown={keyboard} onDoubleClick={() => size.select(1)}
         className={'absolute inset-y-0 z-10 w-2 touch-none focus-visible:outline-accent ' +
           (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
-      <motion.section ref={panel} id={panelId} hidden={hidden} aria-label={modal ? undefined : label}
-        data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={closing || !present}
+      <motion.section ref={panel} id={panelId} hidden={pending || hidden} aria-label={modal ? undefined : label}
+        data-record-panel={modal || pending ? undefined : ''} data-card-columns={columns} inert={closing || !present}
         initial={false}
         animate={closing ? offscreen : { x: 0 }} exit={compact ? offscreen : undefined}
         transition={{ duration: 0.18, ease: 'easeOut' }}

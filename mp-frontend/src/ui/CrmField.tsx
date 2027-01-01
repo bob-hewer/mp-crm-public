@@ -18,6 +18,7 @@ const entryTypes = new Set([
   'integer', 'decimal', 'currency', 'date', 'time', 'datetime', 'duration', 'dateRange', 'datetimeRange',
   'enum', 'multi_enum', 'boolean', 'relation', 'relation_many', 'parent', 'parent_many',
   'string_array', 'multi_email', 'multi_url', 'multi_phone', 'multi_contact',
+  'dynamicFilter', 'formulaEditor', 'wrappedExpression',
 ])
 
 function caption(linear: boolean, issue?: string) {

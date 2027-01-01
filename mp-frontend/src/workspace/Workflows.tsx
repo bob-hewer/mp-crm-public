@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { withdrawPublication } from './withdraw-publication'
 import { PublicationTabs } from './PublicationTabs'
 import { Tabs } from '@base-ui/react/tabs'
@@ -657,11 +658,10 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     </div>}
     {execute.data && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
-  const processKey = <details className="p-[5px]">
-    <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
+  const processKey = <Disclosure className="p-[5px]" title={w('technical')}>
     <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
-  </details>
+  </Disclosure>
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>

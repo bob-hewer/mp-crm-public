@@ -211,6 +211,18 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
     const navigation = /^(rail|menu|search|header|tab|logo|crumb|avatar|updateDot)/.test(key)
     tokens[tokenName(key, navigation ? 'shell' : 'color')] = color(tone)
   }
+  // Lists and boards share the record settings. Tables use Maia's own
+  // surfaces until a reader or an administrator changes a binding.
+  const table = { recordHeader: '--table-header', recordHeaderInk: '--table-header-ink',
+    recordHover: '--table-hover', recordSelection: '--table-selected' } as const
+  for (const key of Object.keys(table) as (keyof typeof table)[]) {
+    const base = initialShell.colors[colorScheme][key]
+    const tone = colors[key]
+    if ('role' in base && tone.role === base.role && tone.shade === base.shade) continue
+    tokens[table[key]] = key === 'recordSelection'
+      ? 'color-mix(in oklab, var(--color-record-selection) 15%, var(--color-record-row))'
+      : color(tone)
+  }
   for (const [key, value] of Object.entries(settings.sizes)) {
     tokens[tokenName(key === 'logo' ? 'logoSize' : key, 'shell')] = value + 'px'
   }

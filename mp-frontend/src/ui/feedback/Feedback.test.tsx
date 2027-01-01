@@ -1,7 +1,7 @@
 import { applyTranslations, createI18n } from '../../i18n'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Alert, NotificationProvider, SaveFeedback, useNotification } from './Feedback'
+import { Alert, MessageDialog, NotificationProvider, SaveFeedback, useNotification } from './Feedback'
 import { FeedbackLayer, SaveFeedbackLayer } from './FeedbackLayer'
 import { describeIssue, feedbackLabels, fieldFeedback } from './messages'
 
@@ -19,7 +19,11 @@ it('expires floating alerts by severity without invoking edit or navigation acti
     <Alert dark={false} tone="warning" title="Check" />
     <Alert dark={false} tone="error" title="Failed" onClick={action} dismiss={{ label: 'Cancel edit', onClick: action }} />
   </FeedbackLayer>)
-  expect(screen.getByRole('button', { name: 'Cancel edit' })).toHaveClass('crm-link!')
+  expect(screen.getByRole('button', { name: 'Cancel edit' })).toHaveClass('text-inherit')
+  const error = screen.getByRole('alert')
+  expect(error).toHaveAttribute('data-slot', 'alert')
+  expect(error).toHaveClass('bg-maia-card', 'text-destructive')
+  expect(screen.getByRole('button', { name: 'Failed' })).not.toHaveClass('crm-link')
   for (const title of ['Saved', 'Check', 'Failed']) {
     advance(999)
     expect(screen.getByText(title)).toBeVisible()
@@ -87,7 +91,7 @@ it('times out transient notifications and leaves persistent notifications dismis
   expect(screen.queryByText('Saved')).toBeNull()
   advance(5000)
   expect(screen.getByText('Review')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveClass('crm-link!')
+  expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveClass('text-inherit')
 })
 
 it('only formats the parameters declared for the error code', () => {
@@ -116,4 +120,25 @@ it('renders installation feedback with a projected label and never interprets a 
     applyTranslations(session, undefined)
   }
   expect(t('max_length', { maxLength: 8 })).toBe('Enter at most 8 characters.')
+})
+
+it('uses the Maia destructive action and keeps a busy confirmation open', async () => {
+  const click = vi.fn()
+  const close = vi.fn()
+  const dialog = (busy: boolean) => <MessageDialog open dark busy={busy} onClose={close} tone="error"
+    title="Remove item" description="Two records" cancelLabel="Cancel" confirm={{ label: 'Remove', onClick: click }} />
+  const { rerender } = render(dialog(true))
+  const panel = await screen.findByRole('alertdialog', { name: 'Remove item' })
+  expect(panel).toHaveAccessibleDescription('Two records')
+  const action = screen.getByRole('button', { name: 'Remove' })
+  expect(action).toHaveAttribute('data-slot', 'alert-dialog-action')
+  expect(action).toHaveClass('text-destructive')
+  expect(action).toBeDisabled()
+  fireEvent.keyDown(panel, { key: 'Escape' })
+  expect(close).not.toHaveBeenCalled()
+  rerender(dialog(false))
+  fireEvent.click(action)
+  expect(click).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(close).toHaveBeenCalledTimes(1)
 })

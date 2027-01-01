@@ -36,6 +36,15 @@ async function submit(page: Page, action: 'Sign in' | 'Register', locked?: 'emai
   await page.getByRole('button', { name: action, exact: true }).click()
 }
 
+async function expectFixedLabels(page: Page, count: number) {
+  const fields = page.getByRole('form').locator('.crm-entry[data-field-layout=tile]')
+  await expect(fields).toHaveCount(count)
+  for (const field of await fields.all()) {
+    await expect(field.locator('[data-field-caption] > label')).toHaveCSS('translate', 'none')
+    await expect(field.locator('[data-field-entry]')).toHaveCSS('box-shadow', /-1px/)
+  }
+}
+
 test('sign-in restores the full protected URL across a login page reload', async ({ page, iam }) => {
   await page.goto(deepLink)
   await expect(page).toHaveURL('/login')
@@ -66,6 +75,7 @@ test('one setup submission registers, signs in and restores the protected destin
   await expect(page.getByRole('heading', { name: 'Registration', exact: true })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Remember me' })).not.toBeChecked()
   await expect(page.getByRole('form').locator('[data-field-usage=admin][data-field-layout=tile]')).toHaveCount(4)
+  await expectFixedLabels(page, 4)
   await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('width', '320px')
   await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('height', '32px')
   await submit(page, 'Register')
@@ -272,6 +282,7 @@ test('keeps the tile positions stable and checks both empty inputs in the active
   const login = page.getByLabel('Login', { exact: true })
   const password = page.getByLabel('Password', { exact: true })
   const caption = form.getByText('Login', { exact: true })
+  await expectFixedLabels(page, 2)
   const normal = await caption.evaluate(node => getComputedStyle(node).color)
   const button = form.getByRole('button', { name: 'Sign in' })
   const before = await button.boundingBox()

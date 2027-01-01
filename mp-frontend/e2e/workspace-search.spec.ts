@@ -471,7 +471,7 @@ test('a draft stays editable after cancelling navigation from either a suggestio
   const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await title.fill('Unsaved subject')
   const start = page.getByRole('combobox', { name: 'Global search' })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   for (const all of [false, true]) {
     const search = page.getByRole('listbox', { name: 'Search' })
     if (all) await start.click()
@@ -486,6 +486,54 @@ test('a draft stays editable after cancelling navigation from either a suggestio
     await expect(title).toHaveValue('Unsaved subject')
     await expect(title).toBeEditable()
   }
+})
+
+test('switching search results between objects keeps the panel while the new schema loads', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  // IDs are scoped to the object. Even equal IDs require a fresh subscription.
+  const hits = ['Order', 'Person'].map(object => ({ object, row: {
+    id, version: 1, values: { name: 'Found ' + object },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: hits.map(({ object }) => ({ object, label: object, navigation: true, actions })),
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: hits } }))
+  let resume!: () => void
+  const loading = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/api/web/records/Person/schema', async route => {
+    await loading
+    return route.fulfill({ json: { revision: 'r', maxHops: 2, object: 'Person', titleField: 'name', fields } })
+  })
+  await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: { revision: 'r', items: [{ id, version: 1, actions }] } }))
+  await page.route('**/api/web/records/Person/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Person/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+    const body = JSON.parse(String(message))
+    const hit = hits.find(item => body.id === id && body.object === item.object)
+    if (hit) ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+      page: { items: [hit.row], order: [id], total: 1, nextCursor: '' } }))
+  }))
+  await page.goto('/crm/preferences')
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  const panel = page.locator('[data-record-panel]')
+  const title = panel.locator('[data-card-title] textarea')
+  await search.fill('Found')
+  await page.getByRole('option', { name: /Found Order/ }).click()
+  await expect(title).toHaveValue('Found Order')
+  await expect(panel).toHaveCSS('transform', 'none')
+  const frame = await panel.elementHandle()
+  const waiting = page.waitForRequest('**/api/web/records/Person/schema')
+  await search.click()
+  await page.getByRole('option', { name: /Found Person/ }).click()
+  await waiting
+  await expect(title).toHaveValue('Found Order')
+  resume()
+  await expect(title).toHaveValue('Found Person')
+  expect(await frame!.evaluate(element => element.isConnected)).toBe(true)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(panel).toHaveCount(0)
 })
 
 test('return from a global result restores the scrolled view, local query and saved filter', async ({ page, iam }) => {
@@ -803,7 +851,7 @@ test('opening a work preference or all results protects an unsaved draft', async
   const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await title.fill('Unsaved subject')
   const start = page.getByRole('combobox', { name: 'Global search' })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   for (const all of [false, true]) {
     const search = page.getByRole('listbox', { name: 'Search' })
     if (all) await start.click()
@@ -863,7 +911,7 @@ test('leaving a profile form from search requires a decision and cancelling keep
   const suggestions = page.getByRole('listbox', { name: 'Search' })
   await page.getByRole('combobox', { name: 'Global search' }).fill('Time zone')
   await suggestions.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   await expect(leave).toBeVisible()
   await leave.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL('/crm/profile')
@@ -913,7 +961,9 @@ test('search opens nested appearance tabs and scrolls to the chosen size without
   await result.click()
   await expect(page.getByRole('tab', { name: 'Sizes, px', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Menu', selected: true })).toBeVisible()
-  await expect(page.getByRole('slider', { name: 'Menu item spacing' })).toBeInViewport()
+  // Base UI's accessible range input is clipped inside the visible thumb.
+  const slider = page.getByRole('slider', { name: 'Menu item spacing' })
+  await expect(page.locator('[data-slot=slider-thumb]').filter({ has: slider })).toBeInViewport({ ratio: 1 })
   const highlighted = page.locator('[data-crm-highlight]')
   await expect(highlighted).toHaveCount(1)
   await expect(highlighted.getByRole('slider')).toHaveAccessibleName('Menu item spacing')

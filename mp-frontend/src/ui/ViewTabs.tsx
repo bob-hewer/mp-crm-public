@@ -1,6 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconChevronDown, IconDotsVertical, IconPlus, type Icon } from '@tabler/icons-react'
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
+import { TabsList, TabsTrigger } from '../components/ui/tabs'
 import { ButtonControl } from './ActionControls'
 import { ActionMenu, type ActionMenuEntry, type Command } from './ActionMenu'
 import { Hint } from './Hint'
@@ -54,7 +55,9 @@ export function useViewRename(key: string, t: (key: 'viewName' | 'requiredName' 
       // Move focus back to the same tab. Blur is the single commit path.
       event.currentTarget.closest('[role=presentation]')?.querySelector<HTMLElement>('[role=tab]')?.focus({ preventScroll: true })
     }} />
-  return { start: (initial: string, value = initial) => setDraft({ key, initial, value }), finalFocus: () => input.current ?? true, editor }
+  // Only a rename explicitly takes focus. Other commands can open a dialog
+  // before the closing animation of this menu finishes.
+  return { start: (initial: string, value = initial) => setDraft({ key, initial, value }), finalFocus: draft ? input : undefined, editor }
 }
 
 type Variant = 'pill' | 'subtle-pill'
@@ -106,16 +109,16 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
       className={`relative flex h-full shrink-0 items-center rounded-full font-medium ${moving}
         ${active ? selected : sorting ? '' : idle + ' ' + colorTransition}`}>
       <Hint onlyOverflow hoverable={false} placement={{ side: 'bottom' }} content={name} trigger={
-        <Tabs.Tab data-slot="tabs-trigger" value={value} onClick={onClick} aria-label={name} aria-description={description}
+        <TabsTrigger sliding value={value} onClick={onClick} aria-label={name} aria-description={description}
           aria-keyshortcuts={sortable ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
           onFocus={event => {
             // A pointer press may become a drag. Wait for the click to select.
             if (sortable && !event.currentTarget.matches(':focus-visible')) event.preventBaseUIHandler()
           }}
-          className={`${layout} ${editing ? 'pointer-events-none absolute inset-0 w-full opacity-0' : 'cursor-pointer'} rounded-full
+          className={`${layout} flex-none border-0 py-0 text-inherit dark:text-inherit ${editing ? 'pointer-events-none absolute inset-0 w-full opacity-0' : 'cursor-pointer'} motion-safe:transition-none
             focus-visible:inset-ring focus-visible:inset-ring-current`}>
           {!editing && <>{icon}<span className={`truncate ${width}`}>{name}</span>{badge}</>}
-        </Tabs.Tab>
+        </TabsTrigger>
       } />
       {/* Keep the input outside the tab button and its drag target. The
           button follows the editor's width for the selected indicator. */}
@@ -193,25 +196,25 @@ export function ViewTabList({
     onClick={'onClick' in add ? add.onClick : undefined} disabled={add.disabled} className={commandSize} />
   const capsule = 'rounded-full bg-(--pill-fill) p-[3px] [--pill-fill:color-mix(in_srgb,var(--shell-tab-bg),var(--color-content)_6%)]'
   const tabs = (
-    <Tabs.List ref={strip} activateOnFocus aria-label={label} data-slot="tabs-list"
-      className={`relative isolate flex h-full min-w-0 items-center gap-(--shell-tab-gap) overflow-x-auto
-        ${subtle ? 'rounded-full' : capsule + ' ' + narrowTabs}`}>
+    <TabsList ref={strip} activateOnFocus aria-label={label}
+      className={`relative isolate flex h-full min-w-0 max-w-full justify-start gap-(--shell-tab-gap) overflow-x-auto text-inherit group-data-horizontal/tabs:h-full
+        ${subtle ? 'w-auto bg-transparent p-0' : narrowTabs}`}>
       {/* During a drag dnd-kit positions the tab outside its layout slot. Let
           the tab carry its fill, then measure the indicator in its new slot. */}
       {!sorting && <Tabs.Indicator data-tab-pill="" className={`pointer-events-none absolute top-(--active-tab-top) left-0
         h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full ${fills[tone]}
         motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out`} />}
       <TabTone value={tone}>{children}</TabTone>
-    </Tabs.List>
+    </TabsList>
   )
   return (
-    <div ref={barRef} {...attributes} className={`flex shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
+    <div ref={barRef} {...attributes} className={`flex min-w-0 max-w-full shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
       @max-[36rem]:has-[[data-shell=search]]:flex-wrap @max-[36rem]:has-[[data-shell=search]]:h-auto
       @max-[36rem]:has-[[data-shell=search]]:gap-y-0 @max-[36rem]:has-[[data-shell=search]]:[&>:first-child]:h-(--shell-tab-height)
       ${endActions ? narrowBar : ''}
       ${calendarRef ? '@max-[62rem]:h-auto @max-[62rem]:flex-wrap @max-[62rem]:gap-y-0' : ''}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
-      ${variant === 'pill' ? 'h-control-lg bg-page' : 'h-(--shell-tab-height) bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
+      ${variant === 'pill' ? 'h-control-lg' : 'h-(--shell-tab-height) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
       {/* Commands are siblings of the capsule and stay visible when names scroll. */}
       {subtle ? (
         <div className={`flex h-full min-w-0 max-w-max items-center gap-1 ${narrowTabs}`}>

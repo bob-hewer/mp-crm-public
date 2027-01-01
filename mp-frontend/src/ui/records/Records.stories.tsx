@@ -244,6 +244,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: '
           return <CheckboxControl appearance={choice} checked={all} disabled={!rows.length} label={t('selectAll')}
             indeterminate={!all && rows.some(item => checked.has(item.id))} onCheckedChange={enabled => check(rows, enabled)}>{false}</CheckboxControl>
         }}
+        isSelected={row => checked.has(row.id)}
         selectRow={row => <CheckboxControl appearance={choice} label={t('select') + ' ' + row.title} checked={checked.has(row.id)}
           onCheckedChange={enabled => check([row], enabled)}>{false}</CheckboxControl>}
         rowActions={{ label: t('actions'), render: row => <ActionMenu label={t('actions') + ' · ' + row.title}

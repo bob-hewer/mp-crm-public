@@ -1,3 +1,4 @@
+import { PopoverContent } from '../../components/ui/popover'
 import { Field } from '@base-ui/react/field'
 import { Popover } from '@base-ui/react/popover'
 import { IconCalendarEvent, IconPlus, IconRepeat, IconX } from '@tabler/icons-react'
@@ -12,13 +13,13 @@ import type { InterfaceLocale } from '../InterfaceSettings'
 import { CheckboxControl } from '../ValueControls'
 import { calendarFormats, rangeSeparator } from '../calendar-values'
 import { defaultAppearance, type ControlAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import { FieldSet } from '../field-presentation'
 import { cardMetrics } from './card-layout'
 import { useScheduleLabels } from './card-schedule-messages'
 import {
   changeDates, changeDuration, editSchedule, readSchedule, reminderIssue, reminderPresets, repeats, scheduleIssues, units,
-  type Reminder, type ScheduleDraft, type ScheduleValue,
+  minutesBefore, offsetUnits, taskReminder, type TaskReminder, type Reminder, type ScheduleDraft, type ScheduleValue,
 } from './schedule'
 
 export { emptySchedule, type ScheduleValue } from './schedule'
@@ -35,6 +36,7 @@ export type ScheduleProps = {
   available?: {
     recurrence?: { units: string[]; weekdays: string[]; every: boolean; nth: boolean; until: boolean; afterCompletion: boolean }
     reminder?: boolean
+    multipleReminders?: boolean
     milestone?: boolean
     interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
 }
@@ -230,9 +232,41 @@ function TaskTimers({ draft, update, issues, locale, t, appearance, attempted, a
         </div>}
       </>}
     </>}
-    {available?.reminder && input('reminderMinutes', draft.reminderMinutes ?? '',
-      reminderMinutes => update({ ...draft, reminderMinutes }), issues.reminder ?? issues.timerDate, 'reminderHelp')}
   </>
+}
+
+function TaskReminders({ draft, update, issues, t, appearance, attempted, available }: EditorProps) {
+  const rows = draft.taskReminders ?? []
+  const setRows = (taskReminders: TaskReminder[]) => update({ ...draft, taskReminders })
+  function add() {
+    const used = new Set(rows.map(minutesBefore))
+    let offset = [15, 60, 1440, 10080, 0].find(value => !used.has(value)) ?? 5
+    while (used.has(offset)) offset += 5
+    const id = Math.max(0, ...rows.map(row => row.id)) + 1
+    setRows([...rows, taskReminder(offset, id)])
+  }
+  return <section className="col-span-4 grid min-w-0 gap-1" aria-label={t('reminders')}>
+    {rows.map((row, index) => {
+      const patch = (change: Partial<TaskReminder>) => setRows(rows.map(item => item === row ? { ...row, ...change } : item))
+      const error = issues.reminder?.id === row.id ? issues.reminder.issue : index === 0 && issues.timerDate
+      return <div key={row.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
+        <CrmField standalone dark={appearance.dark} widthUnits="full" fieldType="integer" label={t('offset')}
+          issue={attempted && error ? t(error) : undefined}>
+          {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={row.amount}
+            onValueChange={amount => patch({ amount })} />}
+        </CrmField>
+        <CrmField standalone dark={appearance.dark} widthUnits="full" fieldType="enum" label={t('offsetUnit')}>
+          {control => <Choice label="offsetUnit" options={offsetUnits} t={t} appearance={control.appearance}
+            value={row.unit} change={unit => patch({ unit })} />}
+        </CrmField>
+        <ButtonControl iconOnly label={t('removeReminder')} leading={<IconX />}
+          appearance={{ ...appearance, variant: 'ghost', tone: 'content', size: 'sm' }}
+          onClick={() => setRows(rows.filter(item => item !== row))} />
+      </div>
+    })}
+    {(available?.multipleReminders || !rows.length) && <ButtonControl label={t('addReminder')} leading={<IconPlus />}
+      className="justify-self-start" appearance={{ ...appearance, variant: 'ghost', tone: 'content', size: 'sm' }} onClick={add} />}
+  </section>
 }
 
 function RepeatOptions({ draft, update, issues, locale, t, appearance, attempted }: EditorProps) {
@@ -393,14 +427,14 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner align="start" sideOffset={4} collisionPadding={8} className="z-20">
-          <Popover.Popup aria-label={t('schedule')} style={{ width: columnWidth * 4 }} onBlur={() => setAttempted(true)}
+          <PopoverContent aria-label={t('schedule')} style={{ width: columnWidth * 4 }} onBlur={() => setAttempted(true)}
             onKeyDown={event => {
               if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement) || event.nativeEvent.isComposing) return
               event.preventDefault()
               if (readSchedule(current)) finish()
               else setAttempted(true)
             }}
-            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none ${popupSurface}`}>
+            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none`}>
             <FieldSet usage="admin" locale={locale} layout="tile">
               {(!available || available.interval) && <ScheduleDates {...props} />}
               {available && <TaskTimers {...props} />}
@@ -417,8 +451,9 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
                   </CrmField>
                 </div>
               </div>}
+              {available?.reminder && <TaskReminders {...props} />}
             </FieldSet>
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>

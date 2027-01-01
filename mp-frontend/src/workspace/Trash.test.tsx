@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Lifecycle, Trash } from './Trash'
@@ -90,7 +90,7 @@ it('searches only deleted titles in bounded batches and keeps purge scoped to th
   await screen.findByRole('button', { name: 'Restore' })
   expect(screen.queryByRole('button', { name: 'Search more records' })).toBeNull()
   await click('Empty trash')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*regardless of filters/)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Deal.*all pages.*regardless of filters/)
   await click('Cancel')
   fireEvent.change(input, { target: { value: 'old' } })
   await screen.findByText('Old 0')
@@ -124,7 +124,7 @@ it('confirms one irreversible purge, sends its trash version once and reloads th
     respond: () => { removed = true; return new Response(null, { status: 204 }) },
   })
   await click('Delete permanently')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Acme.*cannot be undone/i)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Acme.*cannot be undone/i)
   await click('Cancel')
   expect(removed).toBe(false)
   await click('Delete permanently')
@@ -202,7 +202,7 @@ it.each(['succeeded', 'failed'])('empties the whole object from the second page 
   await click('Next')
   await screen.findByText('Acme')
   await click('Empty trash')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*cannot be undone/i)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Deal.*all pages.*cannot be undone/i)
   expect(calls.mock.calls.some(([url]) => url.endsWith('/empty'))).toBe(false)
   await click('Confirm')
   expect(await screen.findByText(/50 \/ 51/)).toBeVisible()
@@ -235,9 +235,10 @@ it('keeps entered values through more validation errors, previews the correction
   fireEvent.change(city, { target: { value: 'Lyon' } })
   await click('Preview')
   await screen.findByText(/Affected records.*3/)
-  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('h-control-md')
+  const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' })
+  expect(confirm).toHaveClass('h-9')
   expect(done).not.toHaveBeenCalled()
-  await click('Confirm')
+  fireEvent.click(confirm)
   await waitFor(() => expect(done).toHaveBeenCalledOnce())
   const expected = { version: 5, values: { code: 'A01', city: 'Lyon' } }
   const [, , preview, commit] = calls.mock.calls

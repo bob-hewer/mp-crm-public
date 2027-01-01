@@ -1,3 +1,4 @@
+import { PopoverContent } from '../components/ui/popover'
 import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
@@ -6,7 +7,7 @@ import { useContext, useRef, useState, type KeyboardEvent } from 'react'
 import { InputControl } from './ActionControls'
 import { menuItemClasses } from './ChoiceControls'
 import { defaultAppearance } from './control-appearance'
-import { ControlPortalContext, popupSurface } from './control-portal'
+import { ControlPortalContext } from './control-portal'
 
 type Item = { key: string; label: string; visible: boolean }
 
@@ -31,8 +32,7 @@ type Props = {
   change: (key: string, visible: boolean) => void
 }
 
-const className = popupSurface +
-  ' flex max-h-[min(22rem,var(--available-height))] w-64 max-w-(--available-width) flex-col gap-1 rounded-lg p-1.5'
+const className = 'flex max-h-[min(22rem,var(--available-height))] w-64 max-w-(--available-width) flex-col gap-1 p-1.5'
 const position = { side: 'right', align: 'start', sideOffset: 9, collisionPadding: 8, className: 'z-30' } as const
 
 // The two levels share field toggles and ordering, but each popup owns its
@@ -162,7 +162,7 @@ export function VisibleFields(props: Props) {
     }}>{trigger}</Popover.Trigger>
     <Popover.Portal container={portal}>
       <Popover.Positioner {...position}>
-        <Popover.Popup ref={popup} data-visible-fields="" aria-label={label} className={className}>{contents}</Popover.Popup>
+        <PopoverContent ref={popup} data-visible-fields="" aria-label={label} className={className}>{contents}</PopoverContent>
       </Popover.Positioner>
     </Popover.Portal>
   </Popover.Root>

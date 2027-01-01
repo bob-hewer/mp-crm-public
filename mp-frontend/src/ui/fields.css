@@ -36,14 +36,16 @@
     }
   }
 
-  /* Base UI reports simple input/choice state. Composite editors also
-     publish a summary, e.g. when only the final collection row is empty. */
-  &:not([data-filled], :has([data-field-value], [data-filled], [data-field-prefix],
+  /* In the layout editor the caption itself is a rename target. Elsewhere
+     read the mounted control and composite summary. The outer Base UI
+     field may still report the previous choice after switching to Monaco. */
+  &:not([data-fixed-labels] *, [data-placement]:has([data-layout-menu="field"]) *):not(:has(
+      [data-field-value], [data-field-entry] [data-filled], [data-field-prefix],
       [data-field-entry]:focus-within, [aria-expanded="true"], input:autofill)) {
     & > [data-field-caption] > label {
       pointer-events: none;
       translate: 0 calc(50% + var(--spacing-control-md) / 2);
-      max-width: calc(100% - var(--spacing-control-md));
+      max-width: calc(100% - var(--field-actions, var(--spacing-control-md)));
       font-size: var(--text-base);
       z-index: 1;
     }
@@ -53,6 +55,19 @@
     & > [data-field-entry] :is(span[data-placeholder], input:placeholder-shown ~ svg) {
       opacity: 0;
     }
+  }
+
+  :where([data-fixed-labels]) & > [data-field-entry] {
+    box-shadow: inset 0 -1px var(--field-stroke);
+  }
+
+  :where([data-fixed-labels]) &:not([data-invalid]):has(> [data-field-entry]:focus-within) {
+    --field-stroke: var(--foreground);
+  }
+
+  /* Leave room for clear, insert and Fx even on a narrow filter row. */
+  &:has(.crm-expression) {
+    --field-actions: calc(3 * var(--spacing-control-md));
   }
 
   @media (hover: hover) {
@@ -67,11 +82,16 @@
   }
 }
 
-/* Avoid double outlines on the text entry and select trigger. Auxiliary
-   actions and the personal enhanced keyboard setting keep their own rings. */
-:root:not([data-enhanced-focus]) .crm-entry > [data-field-entry] {
-  & .control-frame:has(:is(input, textarea):focus-visible),
-  & [role=combobox]:focus-visible {
-    outline: none;
-  }
+/* The field already indicates focus. Auxiliary actions keep their own rings. */
+.crm-entry > [data-field-entry] [role=combobox]:focus-visible {
+  outline: none;
+}
+
+/* The real label occupies this slot until the input itself receives focus. */
+[data-mask-hint] {
+  display: none;
+}
+input:focus + [data-mask-hint] {
+  display: flex;
+  align-items: center;
 }

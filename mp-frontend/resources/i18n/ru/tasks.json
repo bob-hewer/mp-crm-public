@@ -120,6 +120,7 @@
   "tasks.field.deadline": "Дедлайн",
   "tasks.field.milestone": "Веха",
   "tasks.field.outcome": "Результат",
+  "tasks.field.reminderOffsets": "Дополнительные напоминания",
   "tasks.field.reminderMinutes": "Напоминание до начала, мин",
   "tasks.field.repeat": "Повторять",
   "tasks.field.repeatEvery": "Интервал",

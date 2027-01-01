@@ -1,3 +1,4 @@
+import { FileSelectionAlert } from '../AttachmentControl'
 import { Field } from '@base-ui/react/field'
 import { IconArrowBackUp, IconArrowUp, IconFileUpload, IconFileX, IconMessages, IconPaperclip, IconPencil, IconTextSize, IconTrash, IconX } from '@tabler/icons-react'
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react'
@@ -287,10 +288,7 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
           setFocused(false)
           setFormat(false)
         }} onSubmit={event => { event.preventDefault(); send() }}>
-        {files.error && <span id={files.errorId} role="alert"
-          className={files.drag ? 'sr-only' : 'pointer-events-none absolute bottom-full start-0 z-10 mb-1 rounded-md bg-danger-surface px-2 py-1 text-sm text-danger shadow-sm'}>
-          {files.error}
-        </span>}
+        <FileSelectionAlert id={files.errorId} dragging={!!files.drag} error={files.error} />
         <div className={`flex max-h-[28dvh] min-h-0 flex-col gap-1 px-2 py-1 ${files.drag ? 'opacity-0' : ''}`}>
           <div className="grid grid-cols-1 gap-1 overflow-auto">
             {draft.replyTo && focused && (

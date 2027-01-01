@@ -1,3 +1,4 @@
+import { Alert } from '../feedback/Feedback'
 import { Button } from '@base-ui/react/button'
 import type { CalendarOptions } from '@fullcalendar/react'
 import {
@@ -254,9 +255,9 @@ export function GanttView<T extends GanttTask>({ context, text, today, tasks, as
           if (next !== tasks && !onPropose(next)) return false
           setAuto(enabled)
         }} />
-      {failed && <span role="alert" className="absolute start-0 top-full z-10 rounded-md border border-danger bg-danger-surface p-2 text-sm text-danger">
-        {config.labels.invalid}
-      </span>}
+      {failed && <div className="absolute start-0 top-full z-10 w-max max-w-72">
+        <Alert inline dark={context.dark} tone="error" title={config.labels.invalid} />
+      </div>}
     </div>
   )
   const externalPreview = draft?.fromResources ? draft.tasks : undefined

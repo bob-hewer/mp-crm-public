@@ -35,9 +35,32 @@ export type TaskRecurrence = {
   afterCompletion: boolean
 }
 
+const offsetMinutes = { ...reminderUnits, weeks: 10080 }
+export const offsetUnits = ['weeks', 'days', 'hours', 'minutes'] as const
+export type TaskReminder = { id: number; amount: string; unit: keyof typeof offsetMinutes }
+
+export function taskReminder(minutes: number, id: number): TaskReminder {
+  const unit = minutes && offsetUnits.find(key => minutes % offsetMinutes[key] === 0) || 'minutes'
+  return { id, unit, amount: String(minutes / offsetMinutes[unit]) }
+}
+
+export function minutesBefore(row: TaskReminder) {
+  return Number(row.amount) * offsetMinutes[row.unit]
+}
+
+function invalidReminder(rows: TaskReminder[]) {
+  const seen = new Set<number>()
+  for (const row of rows) {
+    const offset = minutesBefore(row)
+    if (!/^\d+$/.test(row.amount) || offset > 525600) return { id: row.id, issue: 'invalidOffset' as const }
+    if (seen.has(offset)) return { id: row.id, issue: 'duplicateReminder' as const }
+    seen.add(offset)
+  }
+}
+
 export type ScheduleValue = {
   recurrence?: TaskRecurrence
-  reminderMinutes?: string
+  taskReminders?: TaskReminder[]
   timeZone?: string
   // Independent controls keep a missing or protected endpoint distinct from
   // a complete range. A date-only deadline is a calendar day in its own right.
@@ -188,15 +211,15 @@ export function zoneIssue(zone: string) {
 }
 
 function timerIssues(value: ScheduleDraft) {
-  const { recurrence: rule, reminderMinutes } = value
+  const { recurrence: rule, taskReminders = [] } = value
   const enabled = rule?.unit
   const anchor = value.range || value.endpoints?.start || value.deadline || value.endpoints?.end
-  const hasReminder = reminderMinutes !== undefined && reminderMinutes !== ''
+  const hasReminder = taskReminders.length > 0
   const invalidNumber = (text: string, min: number, max: number) =>
     checkInput({ type: 'integer', settings: { required: true, min, max } }, text).status !== 'ok'
   return {
     timerDate: (enabled || hasReminder) && !anchor ? 'needTimerDate' : undefined,
-    reminder: hasReminder && invalidNumber(reminderMinutes, 0, 525600) ? 'invalidMinutes' : undefined,
+    reminder: invalidReminder(taskReminders),
     zone: enabled ? zoneIssue(rule.zone) : undefined,
     every: enabled && invalidNumber(rule.every, 1, 365) ? 'invalidRepeat' : undefined,
     nth: rule?.unit === 'month' && (rule.weekdays.length || rule.nth) &&

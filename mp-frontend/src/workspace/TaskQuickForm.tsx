@@ -1,4 +1,4 @@
-import { Popover } from '@base-ui/react/popover'
+import { Popover, PopoverPanel, PopoverTrigger } from '../components/ui/popover'
 import { IconArrowDown, IconCalendarShare, IconDots, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,15 +10,18 @@ import { CardPriority } from '../ui/card/CardPriority'
 import { CardSchedule, emptySchedule, type ScheduleValue } from '../ui/card/CardSchedule'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
 import { localInstant } from '../ui/card/schedule'
-import { ControlPortalContext, popupSurface } from '../ui/control-portal'
+import { ControlPortalContext } from '../ui/control-portal'
 import { Hint } from '../ui/Hint'
 import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
 import { useLabels } from './runtime'
+import { taskTimers, type ScheduleSource } from './card-schedule'
 import { options, type FieldInfo } from './schema'
 import { useTagCatalog } from './tag-catalog'
 
 type Props = {
+  schema: ScheduleSource['schema']
+  ruleStates?: ScheduleSource['row']['ruleStates']
   dark: boolean
   values: RecordValues
   busy: boolean
@@ -117,7 +120,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
   return value
 }
 
-export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
+export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
   submit, discard, reviewing, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
@@ -165,10 +168,11 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
   const interval = available('start') && available('end')
   const deadline = available('deadline')
   const allDay = interval && available('allDay')
-  const more = ['list', 'assignee', 'taskType', 'board', 'parentTask', 'description', 'reminderMinutes'].filter(available)
+  const more = ['list', 'assignee', 'taskType', 'board', 'parentTask', 'description'].filter(available)
   const dates = taskDates(values, timeZone)
+  const timers = taskTimers({ schema, row: { values, ruleStates }, draft: true, grants: [] }, dates, timeZone)
   function applyDates(next: ScheduleValue) {
-    const patch: RecordValues = {}
+    const patch = timers.changes(next)
     if (deadline && dates.deadline !== next.deadline) {
       patch.deadline = next.deadline ? localInstant(next.deadline.slice(0, 10), next.deadline.slice(11), timeZone).toInstant().toString() : null
     }
@@ -225,7 +229,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
         {expanded && !compact && available('stage') && render('stage')}
         {expanded && <div data-task-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
-            available={{ interval, deadline, allDay }} />}
+            available={{ interval, deadline, allDay, reminder: timers.reminder, multipleReminders: timers.multipleReminders, recurrence: timers.recurrence }} />}
           {allDay && shortcuts.map(([day, Icon]) =>
             <Hint key={day} content={text(day)} trigger={<ButtonControl label={text(day)} iconOnly appearance={action}
               leading={<Icon />} onClick={() => schedule(day)} />} />)}
@@ -234,18 +238,14 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
               onClick={() => { addTag(true); prepare() }} />}</div>}
           <div className={`ms-auto flex max-w-full items-center justify-end gap-1 ${compact && priorityChoice ? 'min-w-18 flex-1' : 'min-w-0'}`}>
             {compact && priorityChoice}
-            {!compact && !!more.length && <Popover.Root onOpenChange={open => { if (open) prepare() }}>
-              <Hint content={text('quickMore')} trigger={<Popover.Trigger render={<ButtonControl label={text('quickMore')}
+            {!compact && !!more.length && <Popover onOpenChange={open => { if (open) prepare() }}>
+              <Hint content={text('quickMore')} trigger={<PopoverTrigger render={<ButtonControl label={text('quickMore')}
                 iconOnly leading={<IconDots />} appearance={action} />} />} />
-              <Popover.Portal container={portal}>
-                <Popover.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-20">
-                  <Popover.Popup aria-label={text('quickMore')}
-                    className={`grid w-[30rem] max-h-(--available-height) max-w-(--available-width) gap-2 overflow-auto rounded-lg p-2.5 sm:grid-cols-2 ${popupSurface}`}>
-                    {more.map(name => <div key={name} className={name === 'description' ? 'sm:col-span-2' : undefined}>{render(name)}</div>)}
-                  </Popover.Popup>
-                </Popover.Positioner>
-              </Popover.Portal>
-            </Popover.Root>}
+              <PopoverPanel container={portal} align="end" aria-label={text('quickMore')}
+                className="grid w-[30rem] sm:grid-cols-2">
+                {more.map(name => <div key={name} className={name === 'description' ? 'sm:col-span-2' : undefined}>{render(name)}</div>)}
+              </PopoverPanel>
+            </Popover>}
             <ButtonControl label={text('quickAdd')} appearance={{ ...primary, variant: 'soft' }} type="submit" disabled={disabled}
               className="rounded-full!" iconOnly leading={<IconArrowDown />} />
           </div>

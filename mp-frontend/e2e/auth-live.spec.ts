@@ -50,7 +50,7 @@ async function checkGoogleSignIn(page: Page, configured: boolean) {
     await page.route(start, route => { attempts++; return route.abort() })
     await page.route('https://accounts.google.com/**', route => { attempts++; return route.abort() })
     await signIn.click()
-    const warning = page.getByRole('dialog', { name: /^(Full access to|Полный доступ к) Google Drive$/ })
+    const warning = page.getByRole('alertdialog', { name: /^(Full access to|Полный доступ к) Google Drive$/ })
     await expect(warning).toContainText(/outside the selected folder|за пределами выбранной папки/)
     await warning.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
     await expect(warning).toHaveCount(0)

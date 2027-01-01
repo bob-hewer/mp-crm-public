@@ -102,8 +102,16 @@ it('uses the group width and tone while allowing a button to opt into its own co
   expect(group.getByRole('textbox')).toHaveClass('w-segment')
   const accent = (name: string) => group.getByRole('button', { name }).style.getPropertyValue('--color-accent')
   expect(accent('Add')).toBe('var(--color-content)')
-  expect(accent('Delete')).toBe('var(--color-danger)')
+  expect(group.getByRole('button', { name: 'Delete' })).toHaveClass('bg-destructive/10', 'text-destructive')
   expect(accent('Apply')).toBe('var(--color-control-accent, var(--color-blue-500))')
+})
+
+it.each(['solid', 'ghost', 'subtle'] as const)('uses the same Maia destructive action for %s deletion buttons', variant => {
+  render(<ButtonControl label="Delete" appearance={{ ...appearance, variant, tone: 'danger' }} />)
+  const button = screen.getByRole('button', { name: 'Delete' })
+  expect(button).toHaveAttribute('data-slot', 'button')
+  expect(button).toHaveClass('bg-destructive/10', 'text-destructive', 'hover:bg-destructive/20', 'dark:bg-destructive/20')
+  expect(button.style.getPropertyValue('--color-accent')).toBe('')
 })
 
 it('uses themed input colors with the original surface and interaction colors as fallbacks', () => {

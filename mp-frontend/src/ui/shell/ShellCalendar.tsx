@@ -16,7 +16,7 @@ import './ShellCalendar.css'
 import { ButtonControl } from '../ActionControls'
 import { useCalendarLocale } from '../calendar-values'
 import { SelectControl } from '../ChoiceControls'
-import { ControlGroup } from '../ControlGroup'
+import { ButtonGroup } from '../../components/ui/button-group'
 import { Hint } from '../Hint'
 import { useCalendarToolbar } from '../ViewTabs'
 import { standard, type CalendarViewGroup } from '../calendar/calendar-layouts'
@@ -188,7 +188,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
         {timeline ? <TimelineTitle {...timeline.heading} /> : title}
       </h2>
       <div className="flex max-w-full flex-wrap items-center justify-center gap-1">
-        <ControlGroup label={t('calendar')} appearance={controls} segmentBorders={false}>
+        <ButtonGroup aria-label={t('calendar')}>
           <Hint content={previous} hoverable={false} trigger={
             <ButtonControl label={previous} iconOnly leading={<IconChevronLeft />} appearance={controls}
               onClick={() => timeline ? timeline.navigate(-1) : calendar.current?.getApi().prev()} />
@@ -199,7 +199,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
             <ButtonControl label={next} iconOnly leading={<IconChevronRight />} appearance={controls}
               onClick={() => timeline ? timeline.navigate(1) : calendar.current?.getApi().next()} />
           } />
-        </ControlGroup>
+        </ButtonGroup>
         {groups.map(({ label, options }) => {
           // A new option set must not restore the previous select's initial item.
           const choices = options.map(option => option.label)

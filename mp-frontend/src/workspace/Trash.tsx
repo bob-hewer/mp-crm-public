@@ -1,3 +1,4 @@
+import { IconTrash } from '@tabler/icons-react'
 import { RetireCard } from './card-navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -139,7 +140,8 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
       </FieldSet>
     </Modal>}
     {preview.data && <MessageDialog open dark={dark} tone={restoring ? 'warning' : 'error'} title={t(operation)}
-      description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join(' × ')).join(', ') + ')'}
+      busy={submit.isPending} icon={restoring ? undefined : IconTrash}
+      description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join('\u00a0×\u00a0')).join(', ') + ')'}
       confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate(retire) } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
     {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
@@ -262,7 +264,7 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
         onClick={() => confirm('all')} />}
     </TrashToolbar>
     <p className="my-2 text-sm text-muted">{t('retention')}</p>
-    {target && confirmedTarget && <MessageDialog open dark={dark} tone="error" title={target === 'all' ? t('emptyTrash') : permanent}
+    {target && confirmedTarget && <MessageDialog open dark={dark} tone="error" icon={IconTrash} title={target === 'all' ? t('emptyTrash') : permanent}
       description={target === 'all' ? i18n._('crm.emptyTrashWarning', { object: item.pluralLabel || item.label || schema.object }) :
         i18n._('crm.purgeWarning', { record: caption(target) })}
       cancelLabel={t('cancel')} onClose={() => confirm(undefined)}

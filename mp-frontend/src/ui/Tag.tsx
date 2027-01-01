@@ -1,3 +1,4 @@
+import { Badge } from '../components/ui/badge'
 import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
 import { ControlAvatar, type AvatarValue } from './ControlAvatar'
@@ -69,7 +70,7 @@ export function Tag({
   }
 
   return (
-    <span style={frame.style} data-disabled={disabled ? '' : undefined}
+    <Badge variant={null} style={frame.style} data-disabled={disabled ? '' : undefined}
       className={`tag-frame relative isolate max-w-full ${control ? 'cursor-pointer!' : 'cursor-default'} select-none justify-center align-middle whitespace-nowrap font-medium
       in-data-disabled:data-disabled:opacity-100 ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
@@ -90,6 +91,6 @@ export function Tag({
       ) : control ?? <span className="truncate" aria-hidden={onClick ? true : undefined}>{label}</span>}
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
-    </span>
+    </Badge>
   )
 }

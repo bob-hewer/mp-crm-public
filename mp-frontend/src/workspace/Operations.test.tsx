@@ -453,7 +453,7 @@ it('lets the user cancel full Drive access before reauthorizing an existing acco
   })
   await click('Replace credentials')
   await click('Sign in with Google')
-  const warning = await screen.findByRole('dialog', { name: 'Full access to Google Drive' })
+  const warning = await screen.findByRole('alertdialog', { name: 'Full access to Google Drive' })
   expect(warning).toHaveTextContent('view, create, edit and delete')
   expect(warning).toHaveTextContent('outside the selected folder')
   await userEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))

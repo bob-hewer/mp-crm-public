@@ -92,7 +92,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     // Renaming a sibling refreshes permissions for the whole page. Keep
     // the newly opened menu mounted without showing any stale commands.
     if (!items.length && !(pending && opened === id)) return
-    return <ActionMenu appearance={action} label={label} items={items} finalFocus={() => input.current ?? true}
+    return <ActionMenu appearance={action} label={label} items={items} finalFocus={editing ? input : undefined}
       onOpenChange={id ? open => setOpened(current => open ? id : current === id ? undefined : current) : undefined}
       pendingLabel={items.length ? undefined : t('loading')}
       trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
@@ -241,7 +241,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
       if (canNameList && (personal ? canSetPrivate : !lists?.personalListsOnly)) command('list')
       if (!commands.length) return
       const label = i18n._('navigation.add') + ' · ' + text(group + 'Lists')
-      return <ActionMenu appearance={action} label={label} items={commands} finalFocus={() => input.current ?? true}
+      return <ActionMenu appearance={action} label={label} items={commands} finalFocus={editing ? input : undefined}
         trigger={<ButtonControl label={label} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} />} />
     }
     function finishName(open?: string) {

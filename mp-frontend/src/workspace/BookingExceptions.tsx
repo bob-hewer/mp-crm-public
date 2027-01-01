@@ -1,3 +1,4 @@
+import { TableCell, TableHead, TableRow } from '../components/ui/table'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { queryRecords } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -27,21 +28,21 @@ export function BookingExceptions({ dark, csrfToken, enabled, denied, change }: 
   return <>
     {rows.map(row => {
       const name = resourceName(row, sections.data)
-      return <tr key={row.id} className="group">
-        <th scope="row" className={rowHeading + ' pl-10 font-normal'}>
+      return <TableRow key={row.id}>
+        <TableHead scope="row" className={rowHeading + ' pl-10 font-normal'}>
           {name}
-        </th>
-        <td className="border-b border-divider p-1 group-hover:bg-elevated">
+        </TableHead>
+        <TableCell className="border-b">
           <AccessChoice dark={dark} label={manage + ' · ' + name} binary section options={['inherit', 'none']}
             inherited={enabled ? 'all' : 'none'} value={denied.includes(row.id) ? 'none' : 'inherit'}
             change={enabled && change ? level => change(level === 'none' ? [...denied, row.id] : denied.filter(id => id !== row.id)) : undefined} />
-        </td>
-      </tr>
+        </TableCell>
+      </TableRow>
     })}
-    {(!rows.length || query.hasNextPage || query.isError) && <tr><td colSpan={2} className="px-3 py-2 text-muted">
+    {(!rows.length || query.hasNextPage || query.isError) && <TableRow><TableCell colSpan={2} className="text-muted">
       {query.isError ? <Alert dark={dark} tone="error" title={problem(query.error)} onClick={() => void query.refetch()} /> :
         query.hasNextPage ? <ButtonControl label={planning('loadResources')} appearance={action} disabled={query.isFetching}
           onClick={() => void query.fetchNextPage()} /> : t(query.isPending ? 'loading' : 'empty')}
-    </td></tr>}
+    </TableCell></TableRow>}
   </>
 }

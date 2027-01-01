@@ -78,7 +78,7 @@ export const defaultOrnament: Ornament = 'dots'
 export function AuthOrnament({ variant, preview = false }: { variant: Ornament; preview?: boolean }) {
   const tile = useId()
   const { width, height, motif } = tiles[variant]
-  const ink = variant === 'dots' ? 'text-neutral-ink/15' : 'text-neutral-ink/8'
+  const ink = variant === 'dots' ? 'text-neutral-ink/8' : 'text-neutral-ink/4'
   const surface = preview
     ? 'bg-page text-neutral-ink/40'
     : `absolute inset-0 -z-10 ${ink} mask-[radial-gradient(ellipse_at_center,transparent_25%,black_85%)]`

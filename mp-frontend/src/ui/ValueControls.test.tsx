@@ -46,9 +46,10 @@ it('keeps the choice surface plain even when a CRM field supplies a visible fram
   </>)
   for (const role of ['checkbox', 'switch', 'radiogroup']) {
     const root = screen.getByRole(role)
-    expect(root.style.getPropertyValue('--border-width-action')).toBe('0px')
-    expect(root.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
-    expect(root.style.getPropertyValue('--opacity-action-normal-fill')).toBe('0%')
+    expect(root).toHaveClass('w-fit')
+    expect(root.className).not.toMatch(/border-(action|dashed)|bg-action|inset-ring-action/)
+    expect(root.style.getPropertyValue('--border-width-action')).toBe('')
+    expect(root.style.getPropertyValue('--opacity-action-normal-fill')).toBe('')
   }
 })
 

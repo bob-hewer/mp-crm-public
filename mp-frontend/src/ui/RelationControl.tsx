@@ -1,3 +1,4 @@
+import { ComboboxItem } from '../components/ui/combobox'
 import { Button } from '@base-ui/react/button'
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
@@ -579,13 +580,13 @@ function RelationEditor(props: Single | Multiple) {
     <ComboboxPopup emptyLabel={labels.empty}>
       <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
         {(option: Option) => (
-          <Combobox.Item key={recordKey(option)} value={option} disabled={option.id === null && option.command?.pending}
+          <ComboboxItem key={recordKey(option)} value={option} disabled={option.id === null && option.command?.pending}
             className={itemClasses(appearance)}>
             {option.id === null
               ? <><IconPlus aria-hidden />{option.label}</>
               : option.id && <RecordLabel record={option} dark={appearance.dark} size="2xs"
                   object={polymorphic?.objects.find(item => item.key === option.object)} />}
-          </Combobox.Item>
+          </ComboboxItem>
         )}
       </Combobox.List>
     </ComboboxPopup>

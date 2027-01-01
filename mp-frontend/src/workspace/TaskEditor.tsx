@@ -608,7 +608,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         fieldFor={name => localize(name, schema.fields[name])} confirmLabel={text('save')}
         error={error} clear={save.reset} close={dismissPrompt}
         onDraftChange={change} submit={() => writeDraft('submit')} />}
-      <QuickTaskForm reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
+      <QuickTaskForm schema={schema} ruleStates={source?.ruleStates} reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}
         submit={() => writeDraft('submit')} discard={() => {
           if (!draft && !opening.current) close()

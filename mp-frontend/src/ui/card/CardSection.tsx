@@ -37,7 +37,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const width = actions ? 'min-w-0 grow basis-32' : 'shrink-0'
   const frame = controlProps(appearance, 'button')
   const ink = accent ? 'text-(color:--section-ink)!' : 'text-content!'
-  const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
+  const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent! border-0! px-inset-sm! gap-gutter-sm!
     ${textClasses(sectionHeading)} font-bold! leading-normal! ${ink}`
   const minHeight = height ?? 'var(--spacing-control-sm)'
   const standalone = thread === 'column'

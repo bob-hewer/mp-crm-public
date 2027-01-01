@@ -106,11 +106,15 @@ function headline(props: Props, row: RecordRow) {
   return { key, title: key && value(props, row, key) || row.id }
 }
 
+function isSelected({ checked }: Props, row: RecordRow) {
+  return checked?.all ? !checked.excluded.has(row.id) : !!checked?.items.has(row.id)
+}
+
 function selection(props: Props, row: RecordRow, title: string) {
   const { checked, check, dark } = props
   if (!checked && props.mode !== 'table') return
   return {
-    dark, label: title, checked: checked?.all ? !checked.excluded.has(row.id) : !!checked?.items.has(row.id),
+    dark, label: title, checked: isSelected(props, row),
     disabled: checked?.all && checked.excluded.size >= 200 && !checked.excluded.has(row.id),
     onChange: (enabled: boolean) => {
       if (checked?.all) {
@@ -536,6 +540,7 @@ function Table(props: Props) {
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
         viewport={{ height, scroll: props.scroll, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
         onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
+        isSelected={row => isSelected(props, row)}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}

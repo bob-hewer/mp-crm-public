@@ -1,5 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox'
-import { Dialog } from '@base-ui/react/dialog'
+import { DialogClose } from '../components/ui/dialog'
 import { Field } from '@base-ui/react/field'
 import { IconFilter, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -181,7 +181,7 @@ export function RelationPicker({ records, value, multiple, required, labels, dar
             appearance={createButton} onClick={() => setView('create')} />}
           {choice && <ButtonControl label={labels.create} leading={<IconPlus />} appearance={createButton}
             disabled={changed || choice.pending} onClick={() => choice.open(search?.trim() ?? '')} />}
-          <Dialog.Close render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
+          <DialogClose render={<ButtonControl label={labels.close} iconOnly leading={<IconX />} appearance={button} />} />
         </div>
       </div>
       {search !== null && (

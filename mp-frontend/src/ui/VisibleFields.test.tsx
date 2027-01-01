@@ -1,3 +1,4 @@
+import { PopoverContent } from '../components/ui/popover'
 import { Popover } from '@base-ui/react/popover'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -21,13 +22,13 @@ async function mount() {
       <Popover.Trigger>Section</Popover.Trigger>
       <Popover.Portal container={portal}>
         <Popover.Positioner>
-          <Popover.Popup aria-label="Section">
+          <PopoverContent aria-label="Section">
             <VisibleFields dark label="Visible fields" searchLabel="Find a field" emptyLabel="No fields"
               items={items} change={(key, visible) => {
                 change(key, visible)
                 update(current => current.map(item => item.key === key ? { ...item, visible } : item))
               }} />
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>

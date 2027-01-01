@@ -1,3 +1,4 @@
+import { Alert } from '../components/ui/alert'
 import { Field } from '@base-ui/react/field'
 import { IconCloudUpload, IconFilePlus, IconFileX, IconPaperclip, IconX } from '@tabler/icons-react'
 import { useRef } from 'react'
@@ -6,6 +7,14 @@ import type { FieldControl } from './CrmField'
 import { controlProps, iconClass, minimumHeight } from './control-appearance'
 import { chipRows, controlTokens, editorRowVariables } from './control-size'
 import { useFileSelection } from './useFileSelection'
+
+export function FileSelectionAlert({ id, dragging, error }: { id: string; dragging: boolean; error?: string }) {
+  if (!error) return null
+  return <Alert id={id} variant="destructive"
+    className={dragging ? 'sr-only' : 'pointer-events-none absolute bottom-full start-0 z-10 mb-1'}>
+    {error}
+  </Alert>
+}
 
 export function downloadFile(file: File) {
   const link = document.createElement('a')
@@ -84,10 +93,7 @@ export function AttachmentControl({ appearance, label, disabled, value, onValueC
         <Icon aria-hidden className={large ? 'size-6 shrink-0' : iconClass(size)} />
         <span className={large ? 'text-center' : 'truncate'}>{drag.issue ?? t(multiple ? 'fileDropMany' : 'fileDropOne')}</span>
       </div>}
-      {error && <span role="alert" id={errorId}
-        className={drag ? 'sr-only' : 'pointer-events-none absolute bottom-full start-0 z-10 mb-1 rounded-md bg-danger-surface px-2 py-1 text-sm text-danger shadow-sm'}>
-        {error}
-      </span>}
+      <FileSelectionAlert id={errorId} dragging={!!drag} error={error} />
     </div>
   )
 }

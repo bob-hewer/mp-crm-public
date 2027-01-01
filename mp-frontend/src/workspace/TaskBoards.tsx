@@ -580,6 +580,18 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
         canMove={row => placement?.row.id !== row.id && !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
             .some(key => canWrite(row, key)))}
+        canDrop={(row, lane) => {
+          if (grouping) return lane.id !== 'unavailable' && !lane.records.includes(row)
+          if (lane.records.includes(row)) return !automatic && canRank(row)
+          if (lane.id === 'unplaced') return false
+          if (id && unassignedIDs.has(row.id) !== (lane.id === 'none') && !canWrite(row, 'boardId')) return false
+          const field = setup?.custom ? 'stageId' : 'status'
+          if (lane.fixed || lane.id === row.values[field]) return true
+          if (!canWrite(row, field) || !stages.some(stage => stage.value === lane.id && stage.active)) return false
+          const status = setup?.custom ? setup.choices.get(lane.id)?.outcome : lane.id
+          return (setup?.custom || routes.allowed(row.values.status, lane.id)) &&
+            (!status || allowsTaskStatus(schema, row, status, !!setup?.custom))
+        }}
         automaticIndex={(row, lane) => {
           if (grouping) return
           // Changing a stage is independent of the permission to assign positions.

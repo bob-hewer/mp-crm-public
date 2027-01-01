@@ -1,3 +1,4 @@
+import { Button } from '../components/ui/button'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -126,8 +127,10 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
     <Tabs.Panel value={category} ref={panel} className="shell-inset min-h-0 flex-1 overflow-auto">
       {matches ? <div className="grid justify-items-start gap-1">
         {!matches.length && t('empty')}
-        {matches.map(row => <button key={row.section + ':' + row.id} type="button" onClick={() => open(row)}
-          className="w-full rounded px-2 py-1 text-start wrap-anywhere hover:underline">{row.id} · {text(row)}{row.category === 'objects' && !row.object && ' · ' + row.section}</button>)}
+        {matches.map(row => <Button key={row.section + ':' + row.id} type="button" onClick={() => open(row)}
+          variant="ghost" className="h-auto w-full justify-start text-start wrap-anywhere whitespace-normal">
+          {row.id} · {text(row)}{row.category === 'objects' && !row.object && ' · ' + row.section}
+        </Button>)}
       </div> : <>
         {category !== 'objects' && <p className="mb-2 text-sm text-muted">{label('syntax')}</p>}
         {rows.length > pageSize && <div className="mb-2 flex items-center gap-2">
@@ -147,7 +150,7 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
                     appearance={{ ...action, variant: 'ghost', size: 'sm' }} label={label('reset') + ' · ' + row.key}
                     disabled={busy || text(row) === row.factory} onClick={() => edit(row, row.factory)} />} />}
               </CrmField>
-              {issues[row.id] && <div role="alert">{label(issues[row.id])}</div>}
+              {issues[row.id] && <Alert inline dark={dark} tone="error" title={label(issues[row.id])} />}
             </div>)}
         </div>
       </>}

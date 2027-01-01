@@ -99,6 +99,34 @@ async function openFilter(page: Page) {
   return { field, combo, trigger, input, replace, switchFx }
 }
 
+test('substitutions and Monaco share one underline and float the caption for the active value', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { field, combo, input, switchFx, replace } = await openFilter(page)
+  const entry = field.locator('[data-field-entry]')
+  const caption = field.locator('label')
+  const blur = () => page.locator('[data-field-type="wrappedExpression"] label').click()
+  await expect(entry).toHaveCSS('box-shadow', 'none')
+  await expect(caption).toHaveCSS('translate', 'none')
+  await combo.hover()
+  await expect(entry).toHaveCSS('box-shadow', /-1px/)
+  await combo.focus()
+  await expect(entry).toHaveCSS('box-shadow', /-2px/)
+  await expect(combo.locator('xpath=ancestor::*[contains(@class,"control-frame")][1]')).toHaveCSS('outline-style', 'none')
+  await switchFx(true)
+  await expect(entry).toHaveCSS('box-shadow', /-2px/)
+  await expect(input.locator('xpath=ancestor::*[contains(@class,"control-frame")][1]')).toHaveCSS('outline-style', 'none')
+  await blur()
+  await expect(caption).not.toHaveCSS('translate', 'none')
+  await expect(entry).toHaveCSS('box-shadow', 'none')
+  await input.focus()
+  await replace('123')
+  await blur()
+  await expect(caption).toHaveCSS('translate', 'none')
+  await field.getByRole('button', { name: 'Очистить' }).click()
+  await blur()
+  await expect(caption).not.toHaveCSS('translate', 'none')
+})
+
 test('the filter search button toggles the field list and typing selects one field by keyboard', async ({ page }) => {
   const { field, combo, trigger } = await openFilter(page)
   const frame = field.getByRole('group', { name: 'Динамический фильтр' })

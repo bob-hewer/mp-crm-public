@@ -1,4 +1,4 @@
-import { Collapsible } from '@base-ui/react/collapsible'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { useLingui } from '@lingui/react'
 import { IconChevronRight } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
@@ -140,19 +140,19 @@ export function BackupWarnings({ warnings, dark, automatic = false }: { warnings
             const occurrences = count && b('occurrences') + ' · ' + count
             const describe = details(code)
             const hasDetails = supported && examples.some(describe)
-            return <Collapsible.Root key={code} render={<li />} className="px-3 py-2">
+            return <Collapsible key={code} render={<li />} className="px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-[1_1_16rem]">{reason}</p>
-                {occurrences && (hasDetails ? <Collapsible.Trigger render={
+                {occurrences && (hasDetails ? <CollapsibleTrigger render={
                   <ButtonControl label={occurrences} aria-label={occurrences + ' · ' + reason}
                     appearance={dialogSecondary(dark, 'sm')} className="group/warning"
                     leading={<IconChevronRight className="group-aria-expanded/warning:rotate-90" />} />
                 } /> : <span className="text-muted">{occurrences}</span>)}
               </div>
-              {hasDetails && <Collapsible.Panel>
+              {hasDetails && <CollapsibleContent>
                 <WarningDetails dark={dark} examples={examples} describe={describe} />
-              </Collapsible.Panel>}
-            </Collapsible.Root>
+              </CollapsibleContent>}
+            </Collapsible>
           })}
         </ul>
       </section>

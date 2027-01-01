@@ -250,9 +250,9 @@
   --spacing-field-label: 11rem;
   --spacing-field-empty: 12.5rem;
   --spacing-field-date: 11.5rem;
-  --spacing-field-datetime: 14rem;
+  --spacing-field-datetime: 15rem;
   --spacing-field-date-range: 18.5rem;
-  --spacing-field-datetime-range: 24.5rem;
+  --spacing-field-datetime-range: 25.5rem;
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
   --spacing-choice-limit: 100px;
@@ -420,11 +420,10 @@
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
   }
-  :root:has([data-dnd-dragging][data-menu-slot]), :root:has([data-dnd-dragging][data-menu-slot]) *,
   :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
   :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
   :root:has([data-board-preview]), :root:has([data-board-preview]) *,
-  :root[data-record-grabbing], :root[data-record-grabbing] * {
+  :root[data-pointer-grabbing], :root[data-pointer-grabbing] * {
     cursor: grabbing !important;
   }
   :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
@@ -447,17 +446,7 @@
 
 /* A text entry (including Monaco's hidden textarea) delegates its indicator
    to the nearest frame. Adjacent actions keep their own focus target. */
-:root[data-enhanced-focus] {
-  --keyboard-ring: 3px;
-}
-
-.control-frame:not([data-control-group]):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
-  outline: var(--keyboard-ring, 1px) solid currentColor;
-  outline-offset: calc(-1px - var(--keyboard-ring, 1px));
-}
-
-/* Keep the ring inside clipped groups, leaving a pixel for the stroke. */
-:root[data-enhanced-focus] :focus-visible {
-  outline-width: var(--keyboard-ring);
-  outline-offset: calc(-1px - var(--keyboard-ring));
+.control-frame:not([data-control-group], [data-slot=input-group]):not(:where(.crm-entry [data-field-entry] *)):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
 }

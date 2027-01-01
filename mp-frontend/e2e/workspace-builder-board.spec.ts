@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { catalogColors } from '../src/ui/catalog-colors'
+import { themePalettes } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
 import { expectDanger } from './danger'
 import { expectBoardFit } from './board-layout'
@@ -1031,6 +1031,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   let attempts = 0
+  let slowRead: Promise<void> | undefined
+  let resolveRead!: () => void
   await savedTab(page, 'Analytics')
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
@@ -1042,10 +1044,13 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, tasksEnabled: true }] } }))
   await page.route('**/api/web/records/Deal/' + id + '/*', async route => {
     const req = route.request()
-    if (req.url().endsWith('/pipeline')) return route.fulfill({ json: {
-      modelRevision: candidate, version: row.version, field: 'phase', stage: 'new', kind: 'start',
-      history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete' }],
-    } })
+    if (req.url().endsWith('/pipeline')) {
+      await slowRead
+      return route.fulfill({ json: {
+        modelRevision: candidate, version: row.version, field: 'phase', stage: 'new', kind: 'start',
+        history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete' }],
+      } })
+    }
     if (req.url().endsWith('/transition-preview')) {
       preview = req.postData()
       expect(req.postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: {} })
@@ -1084,7 +1089,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
-  const title = page.getByRole('button', { name: 'Acme' })
+  const title = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
   const body = page.locator('body')
   await title.hover()
   await page.mouse.down()
@@ -1098,8 +1103,42 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(preview).toBeNull()
-  await title.dragTo(won.locator('[data-items]'), { steps: 12 })
-  await expect(page.getByText('The transition conditions are not met.')).toBeVisible()
+  const lost = page.getByRole('region', { name: 'Lost', exact: true })
+  const denied = (await lost.locator('[data-items]').boundingBox())!
+  await title.hover()
+  await page.mouse.down()
+  const permission = page.waitForResponse(response => response.url().endsWith('/pipeline'))
+  await page.mouse.move(denied.x + 32, denied.y + 48, { steps: 12 })
+  await permission
+  await expect(lost.getByRole('button', { name: 'Acme' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  await page.mouse.up()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(preview).toBeNull()
+  slowRead = new Promise<void>(resolve => { resolveRead = resolve })
+  const handle = page.getByRole('group', { name: /Move.*Acme/ })
+  const canceled = page.waitForRequest(request => request.url().endsWith('/pipeline'))
+  try {
+    await handle.press('Space')
+    await expect(handle).toHaveAttribute('aria-grabbed', 'true')
+    await page.keyboard.press('ArrowRight')
+    await canceled
+    await expect(title).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(handle).not.toHaveAttribute('aria-grabbed', 'true')
+  } finally { resolveRead() }
+  slowRead = new Promise<void>(resolve => { resolveRead = resolve })
+  const pendingRead = page.waitForRequest(request => request.url().endsWith('/pipeline'))
+  try {
+    await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+    await pendingRead
+    await expect(title).toBeVisible()
+    await expect(won.getByRole('button', { name: 'Acme' })).toHaveCount(0)
+    expect(preview).toBeNull()
+  } finally { resolveRead() }
+  await expect(page.getByRole('alert')).toHaveText('The transition conditions are not met.')
+  const reason = page.getByRole('alert').getByRole('button', { name: 'The transition conditions are not met.' })
+  await expect(reason).toHaveCSS('color', await page.getByRole('alert').evaluate(node => getComputedStyle(node).color))
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(row.version).toBe(1)
   blocked = false
@@ -1867,7 +1906,7 @@ test('a short first page continues when its column enters the horizontal viewpor
 test('an ordinary drop asks once, keeps rejected edits and commits the corrected value with the move', async ({ page }) => {
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase' } } } }
   const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
-  const moving = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const moving = { id, version: 1, values: { name: 'Acme', phase: 'new' }, ruleStates: { phase: { optionKeys: ['new', 'won'] } } }
   const reason = { ...fields.name, settings: { label: 'Reason' }, attributes: [{ ...fields.name.attributes[0], key: 'reason' }] }
   let writes = 0
   await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
@@ -1909,6 +1948,10 @@ test('an ordinary drop asks once, keeps rejected edits and commits the corrected
   const input = prompt.locator('[data-field-usage=admin] input')
   const confirm = prompt.getByRole('button', { name: 'Move' })
   const drop = () => card.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await card.dragTo(page.getByRole('region', { name: 'Lost', exact: true }).locator('[data-items]'), { steps: 12 })
+  await expect(card).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(writes).toBe(0)
   await drop()
   await expect(input).toHaveCount(1)
   await expect(confirm).toBeDisabled()
@@ -2631,7 +2674,7 @@ test('keeps column order personal and updates the catalog color on a published b
   const color = first.getByRole('button', { name: 'Column color · New' })
   await color.click()
   const palette = page.getByRole('group', { name: 'Colors' })
-  await expect(palette.getByRole('button')).toHaveText(catalogColors)
+  await expect(palette.getByRole('button')).toHaveText(themePalettes)
   const lime = palette.getByRole('button', { name: 'lime', exact: true })
   await lime.click()
   await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
@@ -2649,7 +2692,7 @@ test('keeps column order personal and updates the catalog color on a published b
   await page.getByText('Stages', { exact: true }).click()
   const choice = page.getByRole('group', { name: 'Color and icon · new', exact: true })
   await choice.getByRole('button', { name: 'Choose color' }).click()
-  await expect(palette.getByRole('button')).toHaveText(catalogColors)
+  await expect(palette.getByRole('button')).toHaveText(themePalettes)
   await expect(lime).toHaveAttribute('aria-pressed', 'true')
 })
 
@@ -2792,9 +2835,10 @@ test('restores a trashed record only after previewing and confirming a newly req
   const dialog = page.getByRole('dialog', { name: 'Restore' })
   await dialog.getByRole('textbox', { name: 'Reference' }).fill('A01')
   await dialog.getByRole('button', { name: 'Preview' }).click()
-  await expect(dialog.getByText(/Affected records.*3/)).toBeVisible()
+  const confirmation = page.getByRole('alertdialog', { name: 'Restore' })
+  await expect(confirmation.getByText(/Affected records.*3/)).toBeVisible()
   expect(restored).toBe(false)
-  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await confirmation.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByText('No records', { exact: true })).toBeVisible()
   expect(restored).toBe(true)
 })
@@ -3310,7 +3354,7 @@ test('adding Kanban without a single select stages a field until the named board
   await expect(reopened.getByRole('textbox', { name: 'Value', exact: true }).first()).toHaveValue('To review')
   await reopened.getByRole('textbox', { name: 'Field name', exact: true }).fill('Discard changes')
   await reopened.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('dialog', { name: 'Save changes?' })
+  await page.getByRole('alertdialog', { name: 'Save changes?' })
     .getByRole('button', { name: 'No' }).click()
   await expect(picker).toHaveText('Progress')
   await submit.click()

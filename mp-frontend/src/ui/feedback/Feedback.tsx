@@ -1,27 +1,31 @@
-import { Dialog } from '@base-ui/react/dialog'
+import { PopoverContent } from '../../components/ui/popover'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogMedia, AlertDialogTitle,
+} from '../../components/ui/alert-dialog'
 import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
-import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Alert as MaiaAlert, AlertAction, AlertDescription, AlertTitle, alertVariants } from '../../components/ui/alert'
+import { Spinner } from '../../components/ui/spinner'
+import { Button } from '../../components/ui/button'
 import { FeedbackContext, SaveFeedbackContext } from './FeedbackLayer'
-import { ButtonControl, dialogSecondary } from '../ActionControls'
-import { Modal } from '../Modal'
-import { defaultAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ModalActivity } from '../Modal'
+import { ControlPortalContext } from '../control-portal'
 import { textClasses, type TextSize } from '../typography'
 
 const themes = {
-  info: { icon: IconInfoCircle, color: 'text-blue-600', dark: 'text-blue-300', fill: 'bg-blue-500/10 ring-blue-500/20' },
-  success: { icon: IconCircleCheck, color: 'text-emerald-700', dark: 'text-emerald-300', fill: 'bg-emerald-500/10 ring-emerald-500/20' },
-  warning: { icon: IconAlertTriangle, color: 'text-amber-700', dark: 'text-amber-300', fill: 'bg-amber-500/10 ring-amber-500/20' },
-  error: { icon: IconAlertCircle, color: 'text-red-700', dark: 'text-red-300', fill: 'bg-red-500/10 ring-red-500/20' },
+  info: { icon: IconInfoCircle, color: 'text-blue-600', dark: 'text-blue-300' },
+  success: { icon: IconCircleCheck, color: 'text-emerald-700', dark: 'text-emerald-300' },
+  warning: { icon: IconAlertTriangle, color: 'text-amber-700', dark: 'text-amber-300' },
+  error: { icon: IconAlertCircle, color: 'text-red-700', dark: 'text-red-300' },
 }
 
 export type MessageTone = keyof typeof themes
 type ToneProps = { tone: MessageTone; dark: boolean }
 type Message<Description = string> = { title: string; description?: Description }
-const { border, radius } = defaultAppearance
 const timeouts = { success: 1000, warning: 2000, error: 3000, info: undefined }
 
 // Expiry only removes the popup. A caller's dismiss action may discard an edit.
@@ -50,7 +54,34 @@ function FloatingMessage({ timeout, ...props }: ComponentProps<'div'> & { timeou
 function MessageIcon({ tone, dark }: ToneProps) {
   const theme = themes[tone]
   const Icon = theme.icon
-  return <Icon aria-hidden className={`mt-0.5 size-icon-md shrink-0 ${dark ? theme.dark : theme.color}`} />
+  return <Icon aria-hidden className={`size-icon-md shrink-0 ${dark ? theme.dark : theme.color}`} />
+}
+
+const closeStyle = 'cursor-pointer text-inherit'
+
+function MessagePanel({ tone, dark, title, description, onClick, close, floating, children }: ToneProps & Message<ReactNode> & {
+  onClick?: () => void
+  close?: { label: string; onClick: () => void } | false
+  floating: boolean
+  children?: ReactNode
+}) {
+  return <MaiaAlert role={tone === 'error' ? 'alert' : 'status'} data-tone={tone}
+    variant={tone === 'error' ? 'destructive' : 'default'}
+    className={floating ? 'min-w-0 max-w-2xl wrap-anywhere' : 'wrap-anywhere'}>
+    <MessageIcon tone={tone} dark={dark} />
+    <AlertTitle className="min-w-0">
+      {onClick ? <button type="button" className="cursor-pointer text-start hover:underline underline-offset-2"
+        onClick={onClick}>{title}</button> : title}
+    </AlertTitle>
+    {(description || children) && <AlertDescription className="min-w-0">
+      {description}
+      {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
+    </AlertDescription>}
+    {close && <AlertAction>
+      <Button type="button" variant="ghost" size="icon-xs" className={closeStyle}
+        aria-label={close.label} onClick={close.onClick}><IconX /></Button>
+    </AlertAction>}
+  </MaiaAlert>
 }
 
 export function Alert({ tone, dark, title, description, dismiss, onClick, inline }: ToneProps & Message<string | ReactElement> & {
@@ -64,21 +95,9 @@ export function Alert({ tone, dark, title, description, dismiss, onClick, inline
   const message = tone + title + (typeof description === 'string' ? description : '')
   if (hidden === message || layer && !layer.host) return null
   const close = dismiss ?? (layer && { label: layer.close, onClick: () => hide(message) })
-  const content = (
-    <div role={tone === 'error' ? 'alert' : 'status'}
-      className={`flex items-start gap-2 rounded-lg p-3 ring-1 ring-inset ${themes[tone].fill}`}>
-      <MessageIcon tone={tone} dark={dark} />
-      <div className="min-w-0 flex-1 wrap-anywhere">
-        {onClick ? <button type="button" className={`cursor-pointer text-start ${textClasses('link')}`}
-          onClick={onClick}>{title}</button> : <p className={textClasses('h6')}>{title}</p>}
-        {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
-      </div>
-      {close && <ButtonControl {...close} iconOnly leading={<IconX />}
-        appearance={{ dark, border, radius, tone: 'content', variant: 'link' }} />}
-    </div>
-  )
+  const content = <MessagePanel {...{ tone, dark, title, description, onClick, close }} floating={!!layer} />
   return layer?.host ? createPortal(<FloatingMessage key={message} timeout={dismiss === false ? undefined : timeouts[tone]}
-    className="w-fit max-w-2xl shrink-0 rounded-lg bg-surface text-content shadow-md"
+    className="w-fit max-w-full shrink-0"
     onClick={event => event.stopPropagation()}>{content}</FloatingMessage>, layer.host) : content
 }
 
@@ -87,18 +106,8 @@ export function SaveFeedback({ tone, dark, title, description, children }: Messa
 }) {
   const host = useContext(SaveFeedbackContext)
   if (host === null) return null
-  const color = tone === 'success'
-    ? dark ? 'bg-emerald-950 text-emerald-100' : 'bg-emerald-100 text-emerald-950'
-    : dark ? 'bg-red-950 text-red-100' : 'bg-red-100 text-red-950'
-  const content = <FloatingMessage key={tone + title} timeout={children ? undefined : timeouts[tone]}
-    role={tone === 'error' ? 'alert' : 'status'}
-    className={`flex max-w-2xl items-start gap-2 rounded-lg p-3 shadow-md ${color}`}>
-    <MessageIcon tone={tone} dark={dark} />
-    <div className="min-w-0 wrap-anywhere">
-      <p className={textClasses('h6')}>{title}</p>
-      {description && <div className="mt-1 text-sm">{description}</div>}
-      {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
-    </div>
+  const content = <FloatingMessage key={tone + title} timeout={children ? undefined : timeouts[tone]}>
+    <MessagePanel {...{ tone, dark, title, description }} floating>{children}</MessagePanel>
   </FloatingMessage>
   return host ? createPortal(content, host) : content
 }
@@ -131,21 +140,23 @@ function NotificationStack({ dark, label, closeLabel, position = 'topCenter' }: 
     <Toast.Portal container={stack || portal}>
       <Toast.Viewport aria-label={label}
         className={`flex max-h-[90dvh] w-88 max-w-[calc(100%-1.5rem)] gap-2 overflow-auto p-1 outline-none empty:hidden ${stack ? 'flex-col' : 'fixed z-50 ' + positions[position]}`}>
-        {toasts.map(toast => (
-          <Toast.Root key={toast.id} toast={toast} swipeDirection={['right', 'left']}
-            className="flex translate-x-(--toast-swipe-movement-x) items-start gap-2 rounded-lg border-card border-outline bg-surface
-              p-3 text-content shadow-sm outline-none data-limited:hidden data-starting-style:opacity-0 data-ending-style:opacity-0
-              motion-safe:not-data-swiping:transition motion-safe:duration-150">
-            <MessageIcon tone={toast.data?.tone ?? 'info'} dark={dark} />
-            <Toast.Content className="min-w-0 flex-1 wrap-anywhere">
-              <Toast.Title className={textClasses('h6')} />
-              <Toast.Description className="mt-0.5 text-sm text-muted" />
+        {toasts.map(toast => {
+          const tone = toast.data?.tone ?? 'info'
+          return <Toast.Root key={toast.id} toast={toast} swipeDirection={['right', 'left']} data-tone={tone}
+            className={alertVariants({ variant: tone === 'error' ? 'destructive' : 'default', className: `min-w-0 wrap-anywhere translate-x-(--toast-swipe-movement-x)
+              outline-none data-limited:hidden data-starting-style:opacity-0 data-ending-style:opacity-0
+              motion-safe:not-data-swiping:transition motion-safe:duration-150` })}>
+            <MessageIcon tone={tone} dark={dark} />
+            <Toast.Content className="min-w-0">
+              <Toast.Title className="font-medium" />
+              <Toast.Description className="mt-0.5 text-sm" />
             </Toast.Content>
-            {/* All four notifications stay expanded, so their close actions are always visible. */}
-            <Toast.Close aria-hidden={false} render={<ButtonControl label={closeLabel} iconOnly leading={<IconX />}
-              appearance={{ dark, border, radius, variant: 'link', tone: 'content' }} />} />
+            <AlertAction>
+              <Toast.Close aria-hidden={false} aria-label={closeLabel}
+                render={<Button type="button" variant="ghost" size="icon-xs" className={closeStyle}><IconX /></Button>} />
+            </AlertAction>
           </Toast.Root>
-        ))}
+        })}
       </Toast.Viewport>
     </Toast.Portal>
   )
@@ -160,9 +171,10 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, onCancel, busy, error }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, onCancel, busy, error, icon: Icon = themes[tone].icon }: ToneProps & Message & {
   open: boolean
   size?: TextSize
+  icon?: typeof IconAlertCircle
   onClose: () => void
   confirm: { label: string; onClick: () => void; disabled?: boolean }
   discard?: { label: string; onClick: () => void }
@@ -171,29 +183,42 @@ export function MessageDialog({ open, onClose, dark, size = 'md', title, descrip
   busy?: boolean
   error?: string
 }) {
-  const secondary = cancelLabel && <ButtonControl label={cancelLabel} disabled={busy}
-    appearance={dialogSecondary(dark, size)} onClick={onCancel} />
-  const cancel = !secondary || onCancel ? secondary : <Dialog.Close render={secondary} />
+  const portal = useContext(ControlPortalContext)
+  const register = useContext(ModalActivity)
+  useLayoutEffect(() => open ? register?.() : undefined, [open, register])
+  const panel = useRef<HTMLDivElement>(null)
+  const destructive = tone === 'error'
+  const compact = destructive && !discard || size === 'sm'
+  const cancel = cancelLabel && (onCancel
+    ? <Button variant="outline" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
+    : <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>)
   return (
-    <Modal open={open} title={null} onClose={onClose} initialFocus="dialog" dismissal={busy ? 'explicit' : 'escape'}>
-      <div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
-        <div className="flex min-h-0 min-w-0 items-start gap-2 overflow-auto overscroll-contain">
-          <MessageIcon tone={tone} dark={dark} />
-          <div className="min-w-0 wrap-anywhere">
-            <Dialog.Title className={textClasses('h6')}>{title}</Dialog.Title>
-            {description && <Dialog.Description className="mt-1 text-sm text-muted">{description}</Dialog.Description>}
-          </div>
-        </div>
+    <AlertDialog open={open} onOpenChange={(next, details) => {
+      if (busy || details.reason === 'escape-key' && details.event.defaultPrevented) return details.cancel()
+      if (!next) onClose()
+    }}>
+      <AlertDialogContent container={portal} ref={panel} initialFocus={panel} size={compact ? 'sm' : 'default'}
+        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-auto overscroll-contain wrap-anywhere">
+        <AlertDialogHeader>
+          <AlertDialogMedia className={destructive ? 'bg-destructive/10 text-destructive' : dark ? themes[tone].dark : themes[tone].color}>
+            <Icon aria-hidden />
+          </AlertDialogMedia>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
+        </AlertDialogHeader>
         {error && <Alert inline dark={dark} tone="error" title={error} />}
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <AlertDialogFooter className="flex-wrap [&_button]:h-auto [&_button]:min-h-9 [&_button]:cursor-pointer [&_button]:whitespace-normal">
           {!discard && cancel}
-          <ButtonControl {...confirm} loading={busy ? 'left' : undefined}
-            appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? 'danger' : 'accent' }} />
-          {discard && <ButtonControl {...discard} disabled={busy} appearance={dialogSecondary(dark, size)} />}
+          <AlertDialogAction variant={destructive ? 'destructive' : 'default'}
+            disabled={busy || confirm.disabled} aria-busy={busy} onClick={confirm.onClick}>
+            {busy && <Spinner />}
+            {confirm.label}
+          </AlertDialogAction>
+          {discard && <Button variant="outline" disabled={busy} onClick={discard.onClick}>{discard.label}</Button>}
           {discard && cancel}
-        </div>
-      </div>
-    </Modal>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -204,10 +229,10 @@ export function MessagePopover({ title, description, trigger }: Message<ReactNod
       <Popover.Trigger render={trigger} />
       <Popover.Portal container={portal}>
         <Popover.Positioner sideOffset={4} className="z-40">
-          <Popover.Popup className={`w-72 max-w-(--available-width) rounded-lg p-3 outline-none ${popupSurface}`}>
+          <PopoverContent className={`w-72 max-w-(--available-width) p-3 outline-none`}>
             <Popover.Title className={textClasses('h6')}>{title}</Popover.Title>
             <Popover.Description className="mt-1 text-sm text-muted">{description}</Popover.Description>
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>

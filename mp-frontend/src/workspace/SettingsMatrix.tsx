@@ -1,3 +1,4 @@
+import { TableCell, TableHead, TableRow } from '../components/ui/table'
 import { Fragment, useState } from 'react'
 import { z } from 'zod'
 import { AccessChoice, AccessHeading, AccessTable, rowHeading } from './AccessMatrix'
@@ -33,7 +34,6 @@ export function SettingsMatrix({ dark, definition, change }: {
   const upload = i18n._('identity.matrix.upload')
   const transfers = i18n._('identity.matrix.transfers')
   const unavailable = <span className="block text-center text-muted">—</span>
-  const cell = 'border-b border-divider p-1 group-hover:bg-elevated'
   function choice(name: string, column: Column, enabled: boolean, set?: (next: boolean) => void, inherit = false) {
     const yes = inherit ? 'inherit' : 'all'
     return <AccessChoice dark={dark} binary section={inherit} label={columns[column] + ' · ' + name}
@@ -67,27 +67,27 @@ export function SettingsMatrix({ dark, definition, change }: {
         const title = i18n._(label)
         const open = !!expanded[id]
         return <Fragment key={id}>
-          <tr className="group">
+          <TableRow>
             <AccessHeading name={title} dark={dark} open={open} toggle={() => expand({ ...expanded, [id]: !open })} />
-            <td className={cell}>{permission(id, 'read', title)}</td>
-            <td className={cell}>{permission(id, 'update', title)}</td>
-          </tr>
+            <TableCell className="border-b">{permission(id, 'read', title)}</TableCell>
+            <TableCell className="border-b">{permission(id, 'update', title)}</TableCell>
+          </TableRow>
           {open && Object.entries(children).map(([key, text]) => {
             const name = i18n._(text)
-            return <tr className="group" key={key}>
-              <th scope="row" className={rowHeading + ' pl-10 font-normal'}>{name}</th>
-              <td className={cell}>{permission(id, 'read', name, key)}</td>
-              <td className={cell}>{permission(id, 'update', name, key)}</td>
-            </tr>
+            return <TableRow key={key}>
+              <TableHead scope="row" className={rowHeading + ' pl-10 font-normal'}>{name}</TableHead>
+              <TableCell className="border-b">{permission(id, 'read', name, key)}</TableCell>
+              <TableCell className="border-b">{permission(id, 'update', name, key)}</TableCell>
+            </TableRow>
           })}
         </Fragment>
       })}
-      {filters && <tr className="group">
-        <th scope="row" className={rowHeading + ' font-medium'}>{i18n._('identity.sharedFilters')}</th>
-        <td className={cell}>{unavailable}</td>
-        <td className={cell}>{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
-          change?.({ admin: { ...definition.admin, sharedFilters: { ...filters, update } } }))}</td>
-      </tr>}
+      {filters && <TableRow>
+        <TableHead scope="row" className={rowHeading}>{i18n._('identity.sharedFilters')}</TableHead>
+        <TableCell className="border-b">{unavailable}</TableCell>
+        <TableCell className="border-b">{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
+          change?.({ admin: { ...definition.admin, sharedFilters: { ...filters, update } } }))}</TableCell>
+      </TableRow>}
     </AccessTable>
     {expanded.access && <p className="text-sm text-muted">{i18n._('identity.matrix.directoryHint')}</p>}
     <AccessTable label={transfers} heading={transfers} columns={[download, upload]}>
@@ -101,11 +101,11 @@ export function SettingsMatrix({ dark, definition, change }: {
               files: { ...definition.files, [key]: { ...resource, [action]: next === 'all' } },
             }))} />
         }
-        return <tr className="group" key={key}>
-          <th scope="row" className={rowHeading + ' font-medium'}>{name}</th>
-          <td className={cell}>{transfer(download, 'read')}</td>
-          <td className={cell}>{transfer(upload, 'create')}</td>
-        </tr>
+        return <TableRow key={key}>
+          <TableHead scope="row" className={rowHeading}>{name}</TableHead>
+          <TableCell className="border-b">{transfer(download, 'read')}</TableCell>
+          <TableCell className="border-b">{transfer(upload, 'create')}</TableCell>
+        </TableRow>
       })}
     </AccessTable>
     <p className="text-sm text-muted">{i18n._('identity.matrix.transfersHint')}</p>

@@ -1,3 +1,4 @@
+import { Alert } from '../components/ui/alert'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { RecordRequestError } from '../records'
@@ -73,13 +74,13 @@ export function TaskMenuName({ ref, dark, initial = '', placeholder, conflict, s
         if (event.key === 'Escape') finish()
         else void commit(event.currentTarget, true)
       }} />
-    {(error || conflict !== undefined) && <div role="alert" className="text-sm wrap-anywhere text-danger">
+    {(error || conflict !== undefined) && <Alert variant="destructive" className="wrap-anywhere">
       {error}
       {conflict !== undefined && <>
         <p>{i18n._('builder.serverValue')} · {conflict}</p>
         <ButtonControl label={i18n._('settings.retry')} appearance={{ ...action, size: 'xs' }} disabled={busy}
           onClick={() => ref.current && void commit(ref.current, true)} />
       </>}
-    </div>}
+    </Alert>}
   </div>
 }

@@ -254,7 +254,7 @@ for (const [status, message] of [
       const refresh = card.getByRole('button', { name: 'Refresh', exact: true })
       await expect(refresh).toBeVisible()
       await refresh.click()
-      const prompt = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+      const prompt = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
       await prompt.getByRole('button', { name: 'Leave without saving' }).click()
       await expect(title).toHaveValue('First')
       expect(changes).toHaveLength(1)

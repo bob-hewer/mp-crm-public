@@ -23,7 +23,7 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { PreferencesContext } from './preferences'
 import { useLocalSearch } from './local-search'
-import { useLinkedCard } from './card-navigation'
+import { useWorkspaceCard } from './card-navigation'
 import { categories, useFavorites, useInbox, useInboxHead, useStar, type Reference } from './personal-data'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import { recordSchema } from './schema'
@@ -205,7 +205,7 @@ function ReferenceLink({ item, close, dark, notification }: Pick<Panel, 'close' 
     },
   })
   const target = path(object, recordId) + (item.commentId ? '?comment=' + item.commentId : '')
-  return <Link ref={link} to={target} state={useLinkedCard(notification ? 'notification' : 'other')} className={entry} onClick={close}>
+  return <Link ref={link} to={target} {...useWorkspaceCard(notification ? 'notification' : 'other')} className={entry} onClick={close}>
     <RecordLabel dark={dark} size="xs" object={{ key: object, label: object, palette: 'slate' }}
       record={{ id: recordId, object, label: !name.isError && !schema.isError && name.data || recordId, canOpen: true }} />
   </Link>
