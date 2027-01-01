@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -260,6 +261,14 @@ func (t *recordTx) deliverNotification(ref records.Ref, recipient, commentID str
 			return nil
 		}
 		return err
+	}
+	if category == records.TaskDigest {
+		// An inaccessible task must not consume the recipient's daily signal.
+		tag, err := t.Exec(t.ctx, `INSERT INTO `+taskDigests+` AS d(recipient,day) VALUES($1,$2)
+ ON CONFLICT(recipient) DO UPDATE SET day=excluded.day WHERE d.day<excluded.day`, recipient, t.evaluationTime.UTC().Format(time.DateOnly))
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
 	}
 	var id string
 	if err := t.QueryRow(t.ctx, `INSERT INTO `+recordInbox+`(recipient_id,record_id,comment_id,category)

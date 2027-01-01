@@ -340,6 +340,7 @@ func (t *recordTx) runTaskTicket(ticket taskTicket, step *jobs.Step) error {
 		return err
 	}
 	ref := records.Ref{Object: "Task", ID: ticket.ID}
+	var digestAt *time.Time
 	switch ticket.Kind {
 	case "repeat":
 		if next == nil {
@@ -377,21 +378,24 @@ func (t *recordTx) runTaskTicket(ticket taskTicket, step *jobs.Step) error {
 		if !alarms.digest {
 			return nil
 		}
-		fallthrough
+		digestAt = reminder
 	case "digest":
 		if recipient == "" {
 			return nil
 		}
-		// The per-user daily signal opens the authorized digest query. It
-		// contains no counts or labels from any other assignment.
-		tag, err := t.Exec(t.ctx, "INSERT INTO "+taskDigests+"(recipient,day) VALUES($1,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(recipient) DO UPDATE SET day=excluded.day WHERE "+taskDigests+".day<excluded.day", recipient)
-		if err != nil || tag.RowsAffected() == 0 {
+		// Queued tickets have no date and retries can change their due time.
+		// The locked schedule generation still identifies the original deadline.
+		if err := t.QueryRow(t.ctx, "SELECT "+attr("deadline")+" FROM "+objectTable("Task")+" WHERE id=$1", ref.ID).Scan(&digestAt); err != nil {
 			return err
 		}
-		return t.deliverNotification(ref, recipient, "", records.TaskDigest)
 	default:
 		return jobs.ErrPermanent
 	}
+	// The inbox opens today's list. A late job must not claim today's signal.
+	if digestAt == nil || digestAt.UTC().Format(time.DateOnly) != t.evaluationTime.UTC().Format(time.DateOnly) {
+		return nil
+	}
+	return t.deliverNotification(ref, recipient, "", records.TaskDigest)
 }
 
 func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {

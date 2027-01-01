@@ -600,6 +600,59 @@ func TestTaskRemindersFieldAccess(t *testing.T) {
 	}
 }
 
+func TestTaskDigestFieldAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	if _, err := repo.service.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	user := discussionMember(t, repo, admin, "digest@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Reader", "key": "reader", "users": []any{map[string]any{"id": user.SubjectID}},
+	})
+	grant := func(limits map[string]metadata.AccessLevel) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: limits},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(nil)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	dated := fCreate(t, repo, admin, "Task", map[string]any{
+		"name": "Dated", "assigneeId": user.SubjectID, "reminderOffsets": []any{"day:" + today.Format(time.DateOnly)},
+	})
+	due := fCreate(t, repo, admin, "Task", map[string]any{
+		"name": "Due", "assigneeId": user.SubjectID, "deadline": today.Format(time.RFC3339),
+	})
+	check := func(want string, fields ...string) {
+		t.Helper()
+		limits := map[string]metadata.AccessLevel{}
+		for _, name := range fields {
+			limits[name] = metadata.AccessNone
+		}
+		grant(limits)
+		page, err := repo.TaskWorkspace(ctx, user, tasks.Query{Scope: "digest"})
+		if want == "" {
+			if !errors.Is(err, records.ErrInvalid) {
+				t.Fatalf("expected restricted scope for %v, got %v, %v", fields, page, err)
+			}
+			return
+		}
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want {
+			t.Fatalf("hidden %v: got %v, %v", fields, page, err)
+		}
+		if _, exposed := page.Items[0].Values[fields[0]]; exposed {
+			t.Fatal("returned hidden field", fields[0])
+		}
+	}
+	check(dated.ID, "deadline")
+	check(due.ID, "reminderOffsets")
+	check("", "deadline", "reminderOffsets")
+	check("", "status")
+}
+
 func TestTaskRemindersCheckpointsAndCancellation(t *testing.T) {
 	f := workflowDB(t)
 	ctx := t.Context()
@@ -1197,21 +1250,97 @@ func TestTaskDatedReminders(t *testing.T) {
 		t.Fatal("missing calendar day in digest", page, err)
 	}
 	for i := 0; i < 2; i++ {
-		// Claim the same durable cursor twice without waiting for the morning.
-		if _, err := f.pool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE kind=$1 AND state='queued'", TaskJobKind); err != nil {
-			t.Fatal(err)
-		}
-		job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed || step.Done != (i == 1) || i == 0 && !step.NotBefore.Equal(exactTime) {
-			t.Fatal(step, err)
+		step := runQueuedTaskTimer(t, f.RecordRepository, f.queue)
+		if step.Done != (i == 1) || i == 0 && !step.NotBefore.Equal(exactTime) {
+			t.Fatal(step)
 		}
 	}
 	var exact, digest int
 	if err := f.pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE category='task_reminder'), count(*) FILTER (WHERE category='task_digest') FROM "+recordInbox+" WHERE record_id=$1", row.ID).Scan(&exact, &digest); err != nil || exact != 1 || digest != 1 {
 		t.Fatal(exact, digest, err)
+	}
+}
+
+func runQueuedTaskTimer(t *testing.T, repo *RecordRepository, queue *JobRepository) jobs.Step {
+	t.Helper()
+	ctx := t.Context()
+	// Simulate a retry. The queue's eligibility time is no longer the scheduled day.
+	if _, err := queue.db.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE kind=$1 AND state='queued'", TaskJobKind); err != nil {
+		t.Fatal(err)
+	}
+	job, err := queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := repo.RunTaskJob(ctx, job)
+	if err != nil || !step.Committed {
+		t.Fatal(step, err)
+	}
+	return step
+}
+
+func TestTaskDigestAfterDowntime(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	yesterday := today.Add(-time.Second)
+	check := func(want int) {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_digest'").Scan(&n); err != nil || n != want {
+			t.Fatalf("got %d digests, want %d: %v", n, want, err)
+		}
+	}
+	fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Late deadline", "assigneeId": f.admin.SubjectID, "deadline": yesterday.Format(time.RFC3339),
+	})
+	runQueuedTaskTimer(t, f.RecordRepository, f.queue)
+	check(0)
+	fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Daily reminders", "assigneeId": f.admin.SubjectID,
+		"reminderOffsets": []any{"day:" + yesterday.Format(time.DateOnly), "day:" + today.Format(time.DateOnly)},
+	})
+	if step := runQueuedTaskTimer(t, f.RecordRepository, f.queue); step.Done || !step.NotBefore.Equal(today.Add(8*time.Hour)) {
+		t.Fatal(step)
+	}
+	check(0)
+	runQueuedTaskTimer(t, f.RecordRepository, f.queue)
+	check(1)
+	fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Same day", "assigneeId": f.admin.SubjectID, "deadline": today.Format(time.RFC3339),
+	})
+	runQueuedTaskTimer(t, f.RecordRepository, f.queue)
+	check(1)
+}
+
+func TestTaskDigestAfterSkippedDelivery(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, nil)
+	queue, err := repo.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := discussionMember(t, repo, admin, "member@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Member", "key": "member", "users": []any{map[string]any{"id": user.SubjectID}},
+	})
+	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
+	day := "day:" + time.Now().UTC().Format(time.DateOnly)
+	for _, feed := range []bool{false, true} {
+		if feed {
+			grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: "read_feed", Scope: "all"})
+		}
+		if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+		row := fCreate(t, repo, admin, "Task", map[string]any{
+			"name": "Assignment", "assigneeId": user.SubjectID, "reminderOffsets": []any{day},
+		})
+		runQueuedTaskTimer(t, repo.RecordRepository, queue)
+		var delivered bool
+		if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+recordInbox+" WHERE category='task_digest' AND record_id=$1 AND recipient_id=$2)", row.ID, user.SubjectID).Scan(&delivered); err != nil || delivered != feed {
+			t.Fatalf("read_feed=%t, delivered=%t: %v", feed, delivered, err)
+		}
 	}
 }
 
