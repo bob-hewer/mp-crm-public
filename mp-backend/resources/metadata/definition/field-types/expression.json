@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "attributes": [
     {
       "role": "value",
@@ -72,6 +72,9 @@
     },
     "expressionTemplate": {
       "kind": "expressionTemplate"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

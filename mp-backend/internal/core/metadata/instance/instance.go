@@ -28,6 +28,9 @@ func (f *Files) ReadSources(read func(fs.FS) error) error {
 		return read(nil)
 	}
 	root, err := openSaveRoot(f.directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return read(nil)
+	}
 	if err != nil {
 		return err
 	}

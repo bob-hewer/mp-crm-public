@@ -149,7 +149,8 @@ function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule;
     ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
     queryFn: async ({ signal }) => {
       const result = history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal))
-      reportDiagnostic(csrfToken, result.items.map(row => row.diagnostic))
+      reportDiagnostic(csrfToken, result.items.flatMap(row =>
+        [row.diagnostic, ...(row.attempts ?? []).map(attempt => attempt.diagnostic).reverse()]))
       return result
     },
   })
@@ -173,9 +174,7 @@ function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule;
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
-                {!!row.attempts?.length && <details className="text-sm" onToggle={event => {
-                  if (event.currentTarget.open) reportDiagnostic(csrfToken, row.attempts!.map(attempt => attempt.diagnostic).reverse())
-                }}>
+                {!!row.attempts?.length && <details className="text-sm">
                   <summary className="cursor-pointer">{text('attempts')} · {row.attempts.length}</summary>
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>

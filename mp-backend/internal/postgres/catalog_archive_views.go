@@ -2,7 +2,8 @@ package postgres
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -61,50 +62,75 @@ func verifyArchiveViews(ctx context.Context, tx pgx.Tx, previous, current *metad
 			keys["parentType"], keys["parentTypes"] = true, true
 		}
 	}
-	if err := verifyLayoutFields(ctx, tx, blocked); err != nil {
-		return err
+	var uses archivePaths = func(object, path string) (string, string, bool) {
+		// Walk the old binding even when the current policy hides the path.
+		for segment := range strings.SplitSeq(path, ".") {
+			key, target, typed := strings.Cut(segment, ":")
+			if blocked[object][""] || blocked[object][key] {
+				return object, key, true
+			}
+			if !typed {
+				b, _ := paths.RelationBinding(object, key)
+				target = b.TargetObject
+			}
+			object = target
+		}
+		return "", "", false
 	}
-	rows, err := tx.Query(ctx, "SELECT object_key,spec FROM "+savedViews)
+	rows, err := tx.Query(ctx, "SELECT id::text,object_key,spec FROM "+savedViews+" ORDER BY id")
 	if err != nil {
 		return err
 	}
-	var object string
+	var id, object string
 	var spec records.ViewSpec
-	_, err = pgx.ForEachRow(rows, []any{&object, &spec}, func() error {
-		dependency := metadata.InvalidSetting("archive_dependency", nil, fmt.Errorf("%w: archive referenced by saved view", metadata.ErrInvalidChange))
-		if blocked[object][""] || slices.ContainsFunc(spec.Columns, func(c records.ViewColumn) bool { return blocked[object][c.Field] }) ||
-			slices.ContainsFunc(spec.Sort, func(s records.QuerySort) bool { return blocked[object][s.Field] }) {
-			return dependency
+	var issues []error
+	updates := &pgx.Batch{}
+	_, err = pgx.ForEachRow(rows, []any{&id, &object, &spec}, func() error {
+		// Report only public titles. A personal view can be located by its
+		// identifier without exposing the owner's filter or private title.
+		name := id
+		if spec.Scope == records.SharedView {
+			name = spec.Name
 		}
-		if len(spec.Filter) == 0 {
-			return nil
-		}
-		root, err := expressions.Parse(spec.Filter, "")
-		if err != nil {
-			return dependency
-		}
-		// Traverse declared relations even if the current query policy
-		// temporarily hides a saved path from its owner.
-		if filterUses(root, func(path string) bool {
-			start := object
-			for segment := range strings.SplitSeq(path, ".") {
-				key, target, typed := strings.Cut(segment, ":")
-				if blocked[start][""] || blocked[start][key] {
-					return true
-				}
-				if !typed {
-					b, _ := paths.RelationBinding(start, key)
-					target = b.TargetObject
-				}
-				start = target
+		location := object + " · " + name
+		for _, order := range spec.Sort {
+			if err := uses.dependency(object, order.Field, "sort", location); err != nil {
+				issues = append(issues, err)
 			}
-			return false
-		}) {
-			return dependency
 		}
+		if len(spec.Filter) != 0 {
+			if err := uses.filter(object, location, spec.Filter); err != nil {
+				issues = append(issues, err)
+			}
+		}
+		size := len(spec.Columns)
+		spec.Columns = slices.DeleteFunc(spec.Columns, func(c records.ViewColumn) bool { _, _, hit := uses(object, c.Field); return hit })
+		if len(spec.Columns) != size {
+			raw, err := json.Marshal(spec)
+			if err != nil {
+				return err
+			}
+			updates.Queue("UPDATE "+savedViews+" SET spec=$2,version=version+1 WHERE id=$1", id, raw)
+		}
+		spec = records.ViewSpec{}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if err := checkWorkflowDependencies(ctx, tx, uses); err != nil {
+		issues = append(issues, err)
+	}
+	if len(issues) > 0 {
+		return errors.Join(issues...)
+	}
+	if err := cleanLayoutFields(ctx, tx, updates, uses); err != nil {
+		return err
+	}
+	if updates.Len() == 0 {
+		return nil
+	}
+	return tx.SendBatch(ctx, updates).Close()
 }
 
 func filterUses(node *expressions.Node, match func(string) bool) bool {

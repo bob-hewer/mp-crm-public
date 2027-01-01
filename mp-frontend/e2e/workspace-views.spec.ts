@@ -270,11 +270,13 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
     capabilities++
     return route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions: writable ? actions : ['read'] }] } })
   })
+  let revoke!: () => void
   let push: () => void
   await page.routeWebSocket('**/api/web/live', socket => {
     let count = 0
     push = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
       page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    revoke = () => socket.send(JSON.stringify({ type: 'revoked' }))
     socket.onMessage(push)
   })
   const writes: unknown[] = []
@@ -295,7 +297,7 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
       row.version++
       push()
     },
-    capabilities: () => capabilities, deny: () => { writable = false } }
+    revoke: () => revoke(), capabilities: () => capabilities, deny: () => { writable = false } }
 }
 
 test('a live table highlights only a changed compound column and preserves focus, errors and cell size', async ({ page }) => {
@@ -2678,7 +2680,7 @@ test('the working list still exports its own columns as XLSX', async ({ page }) 
   await page.route('**/api/web/jobs/exports/file', route => {
     const request = route.request()
     expect(request.postDataJSON()).toMatchObject({ object: 'Order', format: 'xlsx',
-      columns: [{ field: 'name', header: 'Subject' }, { field: 'stage', header: 'Stage' }] })
+      columns: [{ field: 'name', header: 'Updated heading' }, { field: 'stage', header: 'Stage' }] })
     return route.fulfill({ status: 202, json: { id, state: 'succeeded', processed: 1 } })
   })
   await page.goto('/crm/Order')
@@ -2688,14 +2690,90 @@ test('the working list still exports its own columns as XLSX', async ({ page }) 
   const headings = dialog.getByRole('button', { name: 'Column order and headings' })
   await headings.click()
   const subject = dialog.getByRole('textbox', { name: /Subject/ })
+  const submit = dialog.getByRole('button', { name: 'Start export' })
+  await expect(submit).toBeEnabled()
+  await subject.clear()
+  await expect(subject).toHaveAccessibleDescription('Fill in this field.')
+  await expect(submit).toBeDisabled()
+  await subject.fill('   ')
+  await expect(subject).toHaveAccessibleDescription('Fill in this field.')
+  await headings.click()
+  await expect(dialog.getByText('Fill in this field.')).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await headings.click()
   await subject.fill('X'.repeat(256))
   await expect(subject).toHaveAttribute('aria-invalid', 'true')
-  await expect(dialog.getByRole('button', { name: 'Start export' })).toBeDisabled()
+  await expect(submit).toBeDisabled()
   await headings.click()
   await expect(dialog.getByText('Enter at most 255 characters.')).toBeVisible()
   await headings.click()
-  await subject.fill('Subject')
-  await dialog.getByRole('button', { name: 'Start export' }).click()
+  await subject.fill('Updated heading')
+  await expect(subject).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(submit).toBeEnabled()
+  await submit.click()
   await expect(dialog.getByRole('button', { name: 'Download' })).toBeEnabled()
   await expect(page).toHaveURL('/crm/Order')
+})
+
+test('a minimal receipt closes the table cell after a lost response', async ({ page }) => {
+  const { table, input, publish } = await editableTable(page)
+  let attempts = 0
+  await page.route('**/api/web/records/Order/' + id, route => {
+    if (++attempts === 1) return route.abort()
+    publish({ memo: 'Confirmed' })
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Confirmed')
+  await input.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  await expect(input).toHaveCount(0)
+  await expect(table.getByRole('cell', { name: 'Confirmed' })).toBeVisible()
+  expect(attempts).toBe(2)
+})
+
+test('an inline editor keeps a concurrent draft on cancellation and reconciles only its column', async ({ page }) => {
+  const { table, input, publish, writes, capabilities } = await editableTable(page)
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('My memo')
+  publish({ memo: 'New memo', unitsValue: 126 })
+  await expect(table.getByRole('cell', { name: '126' })).toBeVisible()
+  await input.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('New memo')
+  await expect(dialog).toContainText('My memo')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(input).toHaveValue('My memo')
+  expect(writes).toEqual([])
+  await input.press('Enter')
+  await dialog.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect(table.getByRole('cell', { name: 'My memo' })).toBeVisible()
+  expect(writes).toEqual([{ version: 2, values: { memo: 'My memo' } }])
+  expect(capabilities()).toBe(1)
+})
+
+for (const early of [true, false]) test('a table cell receives a minimal receipt with revocation first: ' + early, async ({ page }) => {
+  const { table, input, revoke, capabilities } = await editableTable(page)
+  const writes: { key: string; body: unknown }[] = []
+  await page.route('**/api/web/records/Order/' + id, async route => {
+    const req = route.request()
+    writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
+    if (writes.length === 1) return route.abort()
+    expect(req.headers().prefer).toBe('return=minimal')
+    if (early) {
+      revoke()
+      await expect(input).toHaveCount(0)
+    }
+    return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+  })
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Confirmed')
+  await input.press('Enter')
+  await expect(page.getByText(/Changes saved/)).toBeVisible()
+  if (!early) revoke()
+  await expect(input).toHaveCount(0)
+  await expect(table.getByRole('cell', { name: 'Original' })).toHaveCount(0)
+  await expect(page.getByText(/data has changed/i)).toHaveCount(0)
+  expect(capabilities()).toBe(1)
+  expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { memo: 'Confirmed' } } }, writes[0]])
 })

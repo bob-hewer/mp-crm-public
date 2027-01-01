@@ -388,19 +388,28 @@ func (t *recordTx) trashSelection(object string) selection {
 }
 
 func (t *recordTx) lifecycleSelection(object, condition string) selection {
+	var args []any
+	plan := t.readSource(object, condition, &args)
+	plan.args = args
+	return plan
+}
+
+// Root records, path joins and collection members share the same source
+// policy. Nested sources append parameters to the enclosing statement.
+func (t *recordTx) readSource(object, condition string, args *[]any) selection {
 	d := t.decisions[object]
-	args := []any{object}
-	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
-	tables := " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id"
-	from := " WHERE " + condition
-	from += fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
-	return selection{args: args, tables: tables, from: from, mask: mask}
+	plan := selection{}
+	plan.tables = " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=" + addArg(args, object) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
+	plan.mask = t.scopeMask(object, d, d.RequiredScopes("read"), args, &plan)
+	plan.from = " WHERE " + condition + fmt.Sprintf(" AND (%s & %d) <> 0", plan.mask, d.Scopes("read"))
+	return plan
 }
 
 type selection struct {
 	searchSnippet      string
 	snippets           []records.SearchSnippet
 	manualBoard        bool
+	groupJoined        bool
 	liveWindow         *records.LiveWindow
 	cursorProjection   *records.Query
 	cursorScope        []byte
@@ -451,6 +460,44 @@ func (t *recordTx) recordPicture(object string, plan *selection) (recordPicture,
 		return recordPicture{}, nil
 	}
 	return recordPicture{field: field, mode: mode}, nil
+}
+
+// Apply the attribute grant to the PostgreSQL projection, including any
+// diagnostic returned by a virtual calculation. The row projector still
+// distinguishes a denied field from a readable SQL NULL.
+func readColumn(object string, d metadata.RecordAccess, mask, field, attribute, value string) string {
+	permitted := func(scopes metadata.RowScopes) bool { return d.PermitsValue("read", scopes, field, attribute) }
+	if permitted(metadata.ScopeAll) && (object != "TaskList" || permitted(metadata.ScopeAll|metadata.ScopeListGuest)) {
+		return value
+	}
+	masks := readableMasks(object, permitted)
+	if len(masks) == 0 {
+		return "NULL"
+	}
+	return guarded(mask+" IN ("+strings.Join(masks, ",")+")", value)
+}
+
+// A multi-attribute collection stores a JSON array of role tuples in one
+// column. Keep the original column for an unrestricted read. When a role
+// is hidden, retain its slot as null and preserve the collection order.
+func (t *recordTx) readCollection(object string, d metadata.RecordAccess, plan *selection, field, column string, roles []metadata.AttributeTemplate) string {
+	var changes []string
+	for _, role := range roles {
+		key := field + role.Suffix
+		value := "NULL"
+		if t.cat.AttributeUse(object, key).Visible {
+			value = readColumn(object, d, plan.mask, field, key, "element")
+			if value == "element" {
+				continue
+			}
+		}
+		name := addArg(&plan.args, role.Role) + "::text"
+		changes = append(changes, name, "("+value+")::jsonb->"+name)
+	}
+	if len(changes) == 0 {
+		return column
+	}
+	return "(SELECT jsonb_agg(element||jsonb_build_object(" + strings.Join(changes, ",") + ") ORDER BY ordinal) FROM jsonb_array_elements(" + column + ") WITH ORDINALITY AS elements(element,ordinal))"
 }
 
 func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) ([]records.Row, error) {
@@ -506,7 +553,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					return nil, err
 				}
 				if value.failure != "" {
-					failureChecks = append(failureChecks, value.failure)
+					failureChecks = append(failureChecks, readColumn(object, d, plan.mask, a.Field, a.Key, value.failure))
 					failureFields = append(failureFields, a.Field)
 				}
 				computed = "(" + value.sql + ")"
@@ -540,6 +587,12 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		if !directText {
 			col = "to_jsonb(" + col + ")"
 		}
+		attribute := a.Key
+		if ft.Collection && len(ft.Attributes) > 1 {
+			col = t.readCollection(object, d, plan, a.Field, col, ft.Attributes)
+			attribute = ""
+		}
+		col = readColumn(object, d, plan.mask, a.Field, attribute, col)
 		scanColumns = append(scanColumns, scanColumn{k, directText, integer})
 		expr = append(expr, col)
 	}
@@ -573,7 +626,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			return nil, err
 		}
 		if picture.field != "" {
-			expr = append(expr, picture.column())
+			expr = append(expr, readColumn(object, d, plan.mask, picture.field, picture.field, picture.column()))
 		}
 	}
 	q := "SELECT " + strings.Join(expr, ",") + plan.tables + plan.from
@@ -788,16 +841,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			plan.liveRules.removeInputs(t, object, out)
 		}
 	}
-	if object == "Role" {
+	if len(t.defs.Protection["objects/"+object].Records) > 0 {
 		for i := range out {
 			row := &out[i]
-			if row.ID == metadata.GeneralRoleID {
+			for field := range row.Values {
+				if t.cat.RecordFieldEditable(object, row.ID, field) {
+					continue
+				}
 				if row.RuleStates == nil {
 					row.RuleStates = map[string]records.RuleState{}
 				}
-				state := row.RuleStates["name"]
+				state := row.RuleStates[field]
 				state.Editable = new(false)
-				row.RuleStates["name"] = state
+				row.RuleStates[field] = state
 			}
 		}
 	}

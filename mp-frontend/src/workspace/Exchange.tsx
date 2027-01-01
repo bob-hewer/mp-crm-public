@@ -104,13 +104,19 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const labels = Object.fromEntries(Object.keys(schema.fields).map(name => [name, label(name, schema.fields[name])]))
   const fieldLabel = (field?: string) => field && (labels[field] ?? field)
   const headers: Record<string, string> = { ...labels, id: 'ID' }
-  const heading = (field: string) => aliases[field]?.trim() || headers[field]
-  // Exports keep the underlying typed values and separate headers so
-  // dates, booleans and durations remain usable on a subsequent import.
-  const longHeaders = new Set<string>()
+  const nameLimit = describeIssue({ code: 'max_length', params: { maxLength: 255 } }, messages)
+  function nameIssue(value: string) {
+    if (!value.trim()) return describeIssue({ code: 'required' }, messages)
+    if (Array.from(value).length > 255) return nameLimit
+  }
+  // A missing alias uses the original heading. Clearing a heading keeps
+  // it empty until corrected, including on a multi-column schedule.
+  const headerIssues = new Map<string, string>()
   const exportColumns = columns.flatMap(key => projectionKeys([key], schema).map(field => {
-    const header = key === field || !aliases[key]?.trim() ? heading(field) : heading(key) + ' · ' + heading(field)
-    if (Array.from(header).length > 255) longHeaders.add(key)
+    const alias = aliases[key]?.trim()
+    const header = alias && key !== field ? alias + ' · ' + headers[field] : alias ?? headers[field]
+    const issue = nameIssue(header)
+    if (issue) headerIssues.set(key, issue)
     return { field, header }
   }))
   const file = files[0]
@@ -237,17 +243,12 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const controls = { ...action, size: 'md' } as const
   const diagnostics = current?.rowFailure
   const error = operation.error ?? status.error
-  const nameLimit = describeIssue({ code: 'max_length', params: { maxLength: 255 } }, messages)
-  function nameIssue(value: string) {
-    if (!value.trim()) return describeIssue({ code: 'required' }, messages)
-    if (Array.from(value).length > 255) return nameLimit
-  }
   const invalidMapping = mapping.some(item => item.newField
     ? !admin || reservedFieldKey(item.field) || !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) || Object.hasOwn(schema.fields, item.field) ||
       !!nameIssue(item.newField.label) || mapping.some(other => other !== item && other.field === item.field)
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
-  const invalidColumns = !columns.length || exportColumns.length > 512 || longHeaders.size > 0
+  const invalidColumns = !columns.length || exportColumns.length > 512 || headerIssues.size > 0
   function move(index: number, destination: number) {
     if (busy || index === destination || destination < 0 || destination >= columns.length) return
     change()
@@ -388,16 +389,16 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
               </CrmField>
               <ButtonControl appearance={dialogSecondary(dark)} label={t('exportHeaders')} disabled={busy || !columns.length} aria-expanded={ordering}
                 onClick={() => setOrdering(!ordering)} />
-              {!ordering && longHeaders.size > 0 && <Alert inline tone="error" dark={dark}
-                title={[t('exportHeaders'), ...Array.from(longHeaders, key => headers[key])].join(' · ')} description={nameLimit} />}
+              {!ordering && headerIssues.size > 0 && <Alert inline tone="error" dark={dark}
+                title={t('exportHeaders')} description={Array.from(headerIssues, ([key, issue]) => headers[key] + ' · ' + issue).join(' ')} />}
               {ordering && <div className="grid max-h-[35dvh] grid-cols-1 gap-2 overflow-auto">
                 <RecordList label={text('columns')} emptyLabel={t('empty')} data={columns.map((key, index) => ({ key, index }))}
                   rowId={row => row.key} moveLabel={row => t('move') + ' · ' + headers[row.key]} canMove={() => !busy}
                   onReorder={(row, _, to) => move(row.index, to)}>
                   {({ key, index }) => <div className="flex min-w-0 flex-1 items-end gap-1 whitespace-normal">
                   <div className="min-w-0 flex-1">
-                    <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]} required={false}
-                      issue={longHeaders.has(key) ? nameLimit : undefined}
+                    <TextEntry dark={dark} disabled={busy} label={headers[key]} value={aliases[key] ?? headers[key]}
+                      issue={headerIssues.get(key)}
                       change={value => { change(); setAliases({ ...aliases, [key]: value }) }} />
                   </div>
                   <ButtonControl iconOnly appearance={controls} label={t('up') + ' · ' + headers[key]} leading={<IconArrowUp />}

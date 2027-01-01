@@ -97,7 +97,7 @@ func (r *RecordRepository) MatchSheetLabels(ctx context.Context, p access.Princi
 			if a.Storage != "column" || a.Kind != "text" || a.Field != title && (object != "User" || a.Field != "login") || !metadata.QueryEnabled(t.defs.Objects[object].Fields[a.Field], "filter") {
 				continue
 			}
-			guard, err := t.queryVisibility(object, a, &plan.args)
+			guard, err := t.visibleAt(object, a, plan.mask, &plan.args)
 			if errors.Is(err, records.ErrInvalid) {
 				continue
 			}

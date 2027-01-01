@@ -174,7 +174,7 @@ func editedResources(stored, displayed, requested map[string]map[string]bool) ma
 
 func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
 	defs := map[string]metadata.RoleTemplate{}
-	if !src.instance.HasCustom() {
+	if !src.database && !src.instance.HasCustom() {
 		return defs, nil, nil
 	}
 	if ch.Roles == nil {
@@ -330,9 +330,6 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	if !metadata.ValidRoleKey(key) {
 		return records.ErrNotFound
 	}
-	if key == metadata.GeneralRoleKey {
-		return records.ErrForbidden
-	}
 	doc, err := jsonutil.ParseObject(raw)
 	if err != nil {
 		return records.ErrInvalid
@@ -364,6 +361,9 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	view, ok := c.InspectRole(key)
 	if !ok {
 		return records.ErrNotFound
+	}
+	if view.Protected {
+		return records.ErrForbidden
 	}
 	// Object defaults exist for compatibility with materialized sources.
 	// Editing a row must never propagate grants to every other object.

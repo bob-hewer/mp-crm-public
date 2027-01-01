@@ -314,3 +314,29 @@ func TestManagerScopeTargetsFollowPublishedEligibility(t *testing.T) {
 	}
 	t.Fatal("object missing from manager")
 }
+
+func TestRecordPolicyControlsSystemRoles(t *testing.T) {
+	factory := aclFactoryFiles(t)
+	load := func() *Catalog {
+		c, err := Load(factory, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := load()
+	if !slices.Equal(c.ProtectedRoleIDs(), []string{GeneralRoleID}) || c.RecordFieldEditable("Role", GeneralRoleID, "name") || !c.RecordFieldEditable("Role", GeneralRoleID, "users") {
+		t.Fatal("system role must be protected except for memberships")
+	}
+	p := factory["protection/objects/Role.json"]
+	var doc map[string]any
+	if err := json.Unmarshal(p.Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["records"] = map[string]any{GeneralRoleID: map[string]any{"editableFields": []string{"name"}}}
+	p.Data, _ = json.Marshal(doc)
+	c = load()
+	if len(c.ProtectedRoleIDs()) != 0 || !c.RecordFieldEditable("Role", GeneralRoleID, "name") || c.RecordFieldEditable("Role", GeneralRoleID, "users") {
+		t.Fatal("new release must determine permissions and writable properties independently")
+	}
+}

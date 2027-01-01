@@ -46,6 +46,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
     revision: 'r', items: records.map(({ id, version }) => ({ id, version, actions })),
   } }))
   let refresh!: () => void
+  let revoke!: () => void
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
     let cursor = 0
@@ -60,6 +61,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
       if (!body.query) return
       record ??= body.id
       if (!record) refresh = send
+      else revoke = () => socket.send(JSON.stringify({ type: 'revoked' }))
       selection++
       send()
     })
@@ -74,7 +76,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
   const card = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
   const title = card.getByRole('textbox', { name: 'Subject' })
   const close = page.locator('[data-card-canvas] > header button[aria-label=Close]')
-  return { card, title, close, row, first, next, hideSecond() {
+  return { card, title, close, row, first, next, revoke: () => revoke(), hideSecond() {
     rows.splice(1, 1)
     refresh()
   }, reorder() {
@@ -324,20 +326,24 @@ test('reloading while focused leaves the record and draft collection untouched',
   expect(writes).toEqual([])
 })
 
-test('a minimal receipt after a lost PATCH confirms success and leaves a revoked card', async ({ page }) => {
-  const { title, card } = await openOrders(page)
+for (const early of [true, false]) test('a minimal receipt confirms a revoked card save, early revocation: ' + early, async ({ page }) => {
+  const { title, card, revoke } = await openOrders(page)
   const writes: { key: string; body: unknown }[] = []
   let checks = 0
   await page.route('**/api/web/records/Order/capabilities', route => {
     if (route.request().postDataJSON().ids.includes(id)) checks++
     return route.fulfill({ json: { revision: 'r', items: [] } })
   })
-  await page.route('**' + path, route => {
+  await page.route('**' + path, async route => {
     const req = route.request()
     expect(req.method()).toBe('PATCH')
     writes.push({ key: req.headers()['idempotency-key'], body: req.postDataJSON() })
     if (writes.length === 1) return route.abort()
     expect(req.headers().prefer).toBe('return=minimal')
+    if (early) {
+      revoke()
+      await expect(card).toHaveCount(0)
+    }
     return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
   })
   await title.fill('Accepted')
@@ -345,6 +351,75 @@ test('a minimal receipt after a lost PATCH confirms success and leaves a revoked
   await expect(page.getByText(/Changes saved/)).toBeVisible()
   await expect(page).toHaveURL('/crm/Order')
   await expect(card).toHaveCount(0)
-  expect(checks).toBe(1)
+  // Live revocation may refresh the workspace before the receipt arrives.
+  if (early) expect(checks).toBeLessThanOrEqual(1)
+  else expect(checks).toBe(1)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { name: 'Accepted' } } }, writes[0]])
+})
+
+test('an administrator without delegated grants leaves missing objects, records and trash sections on direct visits and reload', async ({ page }) => {
+  const reads: string[] = []
+  page.on('request', request => {
+    if (request.url().includes('/records/Removed/')) reads.push(request.url())
+  })
+  await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
+  for (const path of ['Removed', 'Removed/record/' + id, 'trash/Removed']) {
+    await page.goto('/crm/' + path)
+    await expect(page).toHaveURL('/crm/' + (path.startsWith('trash') ? 'trash' : 'Order'))
+    await expect(page.getByText(/Opened /)).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1 })).toBeAttached()
+    await expect(page).toHaveURL('/crm/' + (path.startsWith('trash') ? 'trash' : 'Order'))
+  }
+  expect(reads).toEqual([])
+})
+
+for (const back of [false, true]) test('deleting a linked card skips duplicate parents on ' + (back ? 'Back' : 'Close'), async ({ page }) => {
+  const rows = [id, second, person].map((id, index, ids) => ({
+    id, version: 1, values: { name: 'Order ' + index, ownerId: ids[index + 1], ownerName: 'Next ' + (index + 1) },
+    relationAccess: { owner: { canOpen: index < 2 } },
+  }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, owner: { ...one, targets: ['Order'] } },
+  } }))
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  const requests: string[] = []
+  const closed: string[] = []
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let record: string | undefined
+    let selection = 0
+    socket.onClose(() => { if (record) closed.push(record) })
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if (!body.query) return
+      if (body.id) requests.push(body.id)
+      record ??= body.id
+      const items = record ? rows.filter(row => row.id === record) : rows
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/' + person + '/lifecycle-preview', route =>
+    route.fulfill({ json: { total: 1, counts: { Order: 1 } } }))
+  await page.route('**/api/web/records/Order/' + person + '?version=1', route => route.fulfill({ status: 204 }))
+  await page.goto('/crm/Order/record/' + id)
+  await page.getByRole('link', { name: 'Next 1' }).click()
+  await page.getByRole('link', { name: 'Next 2' }).click()
+  await expect(page).toHaveURL('/crm/Order/record/' + person)
+  const card = page.getByRole('dialog', { name: 'Record', exact: true })
+  await expect(card.getByRole('textbox', { name: 'Subject' })).toHaveValue('Order 2')
+  await card.getByRole('button', { name: 'Record actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order/record/' + second)
+  await expect.poll(() => closed).toContain(person)
+  if (back) await page.goBack()
+  else await page.locator('[data-card-canvas] > header button[aria-label=Close]').last().click()
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await expect.poll(() => closed).toContain(second)
+  expect(requests.filter(record => record === person)).toHaveLength(1)
 })

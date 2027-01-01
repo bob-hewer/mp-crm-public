@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "attributes": [
     {
       "role": "value",
@@ -65,6 +65,9 @@
     },
     "calculation": {
       "kind": "lookupCalculation"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

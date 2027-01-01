@@ -175,7 +175,13 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			return err
 		}
 		out = previous.Receipt
-		return call.execute(t, dst, request, &out)
+		if err := call.execute(t, dst, request, &out); err != nil {
+			return err
+		}
+		// Discovery may describe an older graph. Use the actual accepted
+		// destination, including on replay after a later publication.
+		out.Inline = mode == "run" && t.actor.KeyID == "" && dst.graph.Inline
+		return nil
 	})
 	return
 }

@@ -131,7 +131,7 @@ export function useMemberCreation(props: Props) {
     onError: reason => { if (recordNeedsReload(reason)) editor?.failure(reason) },
   })
   function availableTarget(field: string, target: Schema) {
-    const evaluated = (onPatchMember ? props.row : editor?.snapshot)?.ruleStates?.[field]?.allowCreateRelation
+    const evaluated = props.row.ruleStates?.[field]?.allowCreateRelation
     const source = schema.fields[field]
     const item = catalogData?.items.find(item => item.object === target.object)
     if (source && target.revision === schema.revision && canCreateRelated(source, item, evaluated)) return item
@@ -140,7 +140,8 @@ export function useMemberCreation(props: Props) {
     const row = onPatchMember ? props.row : editor?.snapshot
     const version = onPatchMember ? revision : editor?.snapshot?.version
     const source = schema.fields[field]
-    const hints = row?.ruleStates?.[field]
+    // Use displayed rules for availability, but bind the link and version to the accepted snapshot.
+    const hints = props.row.ruleStates?.[field]
     if (!row || !version || !source) return
     const canLink = onPatchMember ? source.create :
       writable && props.canRelate && source.update && fieldVisible(source, 'inlineEditable')

@@ -2,7 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { IconMathFunction, IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
-import { request, RecordRequestError } from '../records'
+import { request, RecordRequestError, UnconfirmedWrite } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
@@ -24,7 +24,7 @@ import { WorkflowTargets } from './WorkflowTargets'
 
 const receipt = z.object({ version: z.int().positive() })
 const launchSchema = receipt.extend({ id: z.guid(), outgoing: z.boolean().optional(), inline: z.boolean().optional() })
-const acceptedAction = receipt.extend({ id: z.guid(), launches: launchSchema.array().min(1).optional() })
+const acceptedAction = receipt.extend({ id: z.guid(), inline: z.boolean().optional(), launches: launchSchema.array().min(1).optional() })
 type Launch = z.infer<typeof launchSchema>
 export const actionSchema = receipt.extend({
   key: name, object: z.string(), label: z.string(), disabled: z.boolean().optional(), scope: z.enum(actionScopes), outgoing: z.boolean().optional(), inline: z.boolean().optional(),
@@ -124,10 +124,18 @@ function rejected(error: unknown) {
   return error instanceof RecordRequestError && error.status >= 400 && error.status < 500 && error.status !== 408
 }
 
-async function startAction(action: PublishedAction, csrfToken: string, body: object, idempotencyKey: string) {
-  const result = await request('actions/' + action.key + '/run', { method: 'POST', csrfToken, body, idempotencyKey })
-  const { id, version, launches } = acceptedAction.parse(result)
-  return launches ?? [{ id, version, inline: action.inline, outgoing: action.outgoing }]
+type Start = { body: object; key: string }
+
+async function startAction(action: PublishedAction, csrfToken: string, command: Start, replay: boolean) {
+  const result = await request('actions/' + action.key + '/run', {
+    method: 'POST', csrfToken, body: command.body, idempotencyKey: command.key,
+  }).catch(cause => {
+    // Denial of the receipt cannot disprove the earlier launch.
+    if (replay) throw new UnconfirmedWrite('Cannot confirm accepted action', { cause })
+    throw cause
+  })
+  const { id, version, inline, launches } = acceptedAction.parse(result)
+  return launches ?? [{ id, version, inline: inline ?? (version === action.version && action.inline), outgoing: action.outgoing }]
 }
 
 // Dispatch only from a click. Never launch from an effect or on opening a card.
@@ -138,18 +146,15 @@ export function useDirectAction(dark: boolean, csrfToken: string, allowExpressio
   const subject = useSubject()
   const client = useQueryClient()
   const pending = useRef(false)
-  const retries = useRef(new Map<string, string>())
+  const retries = useRef(new Map<string, Start>())
   const run = useMutation({
     ...quiet,
     mutationFn: async ({ action, ids }: { action: PublishedAction; ids: string[] }) => {
-      const body = actionTargets(action, ids)
       const command = commandIdentity(action, ids)
-      let key = retries.current.get(command)
-      if (!key) {
-        key = crypto.randomUUID()
-        retries.current.set(command, key)
-      }
-      const launches = await startAction(action, csrfToken, body, key)
+      const retry = retries.current.get(command)
+      const start = retry ?? { body: actionTargets(action, ids), key: crypto.randomUUID() }
+      retries.current.set(command, start)
+      const launches = await startAction(action, csrfToken, start, !!retry)
       retries.current.delete(command)
       return launches
     },
@@ -217,15 +222,34 @@ export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: 
   }
 }
 
-export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Omit<Screen, 'schema'> & {
-  schema?: Screen['schema']
-  checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
-}) {
-  const { i18n, input } = useLabels(dark)
+type ListScreen = Omit<Screen, 'schema'> & { schema?: Screen['schema']; ready: boolean }
+type ListSelection = { checked?: ReadonlyMap<string, number>; matching?: boolean }
+
+export function useListActions(props: ListScreen & ListSelection) {
+  const launch = useListLaunch(props)
+  const commands = useListCommands(props, launch)
+  return { ...commands, controls: <>{commands.controls}{launch.dialog}</> }
+}
+
+// A command belongs to its launching screen. A new catalog can replace the
+// selection and revoke the button while the original receipt is outstanding.
+export function useListLaunch({ dark, csrfToken, schema, ready }: ListScreen) {
   const direct = useDirectAction(dark, csrfToken)
   const actions = usePublishedActions(!!schema)
   const [picked, pick] = useState<{ action: PublishedAction; title: string; ids?: string[] }>()
   const available = actions.isError || !schema ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
+  const permitted = picked && available.some(item =>
+    item.key === picked.action.key && item.scope === picked.action.scope && !item.disabled)
+  return {
+    actions, available, direct, pick,
+    dialog: picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
+      withdrawn={!permitted} paused={!!picked.ids && !ready} close={() => pick(undefined)} />,
+  }
+}
+
+export function useListCommands({ dark, checked, matching, ready }: Pick<ListScreen, 'dark' | 'ready'> & ListSelection,
+  { actions, available, direct, pick }: ReturnType<typeof useListLaunch>) {
+  const { i18n, input } = useLabels(dark)
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
     // Workflow launches require explicit IDs, never a filter or a selection token.
@@ -255,8 +279,6 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
           disabled={actions.isFetching} onClick={() => void actions.refetch()} />
       </div>}
       {excessive && !!visible.length && <p role="status" className="text-sm text-muted">{i18n._('workflows.maxTargets')}</p>}
-      {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked} ids={picked.ids}
-        paused={!!picked.ids && !ready} close={() => pick(undefined)} />}
     </>,
   }
 }
@@ -425,7 +447,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const [formulas, setFormulas] = useState<Record<string, { active: boolean; source: string }>>({})
   const { t: inputLabel } = useInputLabels()
   const [issues, setIssues] = useState<Record<string, string>>({})
-  const [retry, setRetry] = useState<{ body: object; key: string }>()
+  const [retry, setRetry] = useState<Start>()
   const [started, setStarted] = useState<Launch[]>()
   const controlling = useLaunchBusy(started)
   const [answered, setAnswered] = useState(false)
@@ -485,7 +507,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
       rejectInput(undefined)
       correct(new Set())
       if (retry && action) {
-        setStarted(await startAction(action, csrfToken, retry.body, retry.key))
+        setStarted(await startAction(action, csrfToken, retry, true))
         return
       }
       const issues: Record<string, string> = {}
@@ -507,6 +529,10 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         const value = Object.hasOwn(draft, name) ? draft[name] : ''
         if (!value) {
           if (task && field.required) issues[name] = i18n._('auth.required')
+          continue
+        }
+        if (approval && name === 'comment' && typeof value === 'string' && Array.from(value).length > 4000) {
+          issues[name] = feedback('max_length', { maxLength: 4000 })
           continue
         }
         const parsed = readWorkflowValue(field, value, timeZone, feedback, w)
@@ -535,7 +561,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         // dialog may no longer exist in the publication accepting this command.
         const key = crypto.randomUUID()
         setRetry({ body, key })
-        setStarted(await startAction(action, csrfToken, body, key))
+        setStarted(await startAction(action, csrfToken, { body, key }, false))
       }
     },
     onError: async error => {
@@ -581,7 +607,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         {task?.task?.description && !withdrawn && !answered &&
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
-          unavailable ? <Alert tone="warning" dark={dark} title={text('unavailable')} /> :
+          unavailable || action && withdrawn ? <Alert tone="warning" dark={dark} title={text('unavailable')} /> :
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> : <>
             {ids && <p className="text-sm text-muted">{i18n._('workflows.selection')} · {ids.length}</p>}
             {needsTargets && <WorkflowTargets dark={dark} csrfToken={csrfToken} object={action.object}

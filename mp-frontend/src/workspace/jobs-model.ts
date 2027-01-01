@@ -33,11 +33,15 @@ export type Schedule = z.infer<typeof schedules>[number]
 export type Group = z.infer<typeof groups>[number]
 export type Timing = Pick<Group, 'enabled' | 'cron' | 'timezone'>
 
-export function useJobData<T>(path: string, schema: z.ZodType<T>, enabled = true) {
+export function useJobData<T>(path: string, schema: z.ZodType<T>, enabled = true, onRead?: (data: T) => void) {
   const subject = useSubject()
   return useQuery({
     ...quiet, queryKey: ['crm', 'jobs', subject, path], enabled,
-    queryFn: async ({ signal }) => schema.parse(await request(path, { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => {
+      const data = schema.parse(await request(path, { method: 'GET' }, signal))
+      onRead?.(data)
+      return data
+    },
   })
 }
 

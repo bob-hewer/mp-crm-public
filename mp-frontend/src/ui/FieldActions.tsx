@@ -45,7 +45,7 @@ function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string)
       setTouch(pressed && event.pointerType === 'touch')
       if (pressed) dismiss(false)
     }
-    function escape(event: KeyboardEvent) { if (event.key === 'Escape') dismiss(true) }
+    function escape(event: KeyboardEvent) { if (event.key === 'Escape' && !event.isComposing) dismiss(true) }
     for (const target of targets) {
       target.addEventListener('mouseenter', enter)
       target.addEventListener('mouseleave', leave)
@@ -70,27 +70,45 @@ function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string)
 }
 
 function useHelpActivation(gap: RefObject<HTMLElement | null>, button: RefObject<HTMLElement | null>,
-  panel: RefObject<HTMLElement | null>, content?: string) {
-  const [activation, activate] = useState<'pointer' | 'keyboard'>()
-  useEffect(() => {
+  panel: RefObject<HTMLElement | null>, content: string | undefined, showOnFocus: boolean) {
+  const [activation, activate] = useState<'pointer' | 'keyboard' | 'focus'>()
+  useLayoutEffect(() => {
     activate(undefined)
     const anchor = gap.current ?? button.current
     if (!content || !anchor) return
     const field = anchor.closest<HTMLElement>('[data-field-type]') ?? button.current ?? anchor
+    // Tapped text inputs can match :focus-visible. Only keyboard navigation
+    // opens help automatically. Shift+F1 also enables panel scrolling.
+    let pointing = false
+    function press() { pointing = true }
+    function reset() { pointing = false }
+    function focus(event: FocusEvent) {
+      const target = event.target as HTMLElement
+      if (!showOnFocus || pointing || target.closest('[data-field-type]') !== field || target.closest('[data-field-view]')) return
+      if (target.matches(':focus-visible')) activate('focus')
+    }
     function shortcut(event: KeyboardEvent) {
       if (event.key !== 'F1' || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
       event.preventDefault()
       event.stopPropagation()
       activate('keyboard')
     }
-    function leave() { activate(current => current === 'keyboard' ? undefined : current) }
+    function leave() { activate(current => current === 'pointer' ? current : undefined) }
+    field.addEventListener('pointerdown', press, true)
+    field.addEventListener('pointercancel', reset, true)
+    field.addEventListener('click', reset, true)
+    field.addEventListener('focusin', focus)
     field.addEventListener('keydown', shortcut)
     field.addEventListener('focusout', leave)
     return () => {
+      field.removeEventListener('pointerdown', press, true)
+      field.removeEventListener('pointercancel', reset, true)
+      field.removeEventListener('click', reset, true)
+      field.removeEventListener('focusin', focus)
       field.removeEventListener('keydown', shortcut)
       field.removeEventListener('focusout', leave)
     }
-  }, [button, content, gap])
+  }, [button, content, gap, showOnFocus])
   useEffect(() => {
     if (!activation) return
     const action = button.current
@@ -98,7 +116,7 @@ function useHelpActivation(gap: RefObject<HTMLElement | null>, button: RefObject
       if (!action?.contains(event.target as Node) && !panel.current?.contains(event.target as Node)) activate(undefined)
     }
     function navigate(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         event.stopPropagation()
         activate(undefined)
@@ -137,7 +155,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const content = issue || warning || description
   const managed = pinMessage && !!(issue || warning)
   const { button, panel, setHover, open } = useExplanation(gap, managed ? content : undefined)
-  const { active, toggle } = useHelpActivation(gap, button, panel, content)
+  const { active, toggle } = useHelpActivation(gap, button, panel, content, !!description && !managed && !focusable)
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle

@@ -56,11 +56,15 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 	for ref := range subjects {
 		needBaseline := false
 		for _, rule := range g.t.dynamic[ref.Object] {
-			if rule.Required == nil && rule.Editable == nil && rule.Invalid == nil && len(rule.Options) == 0 && len(rule.Filters) == 0 {
-				continue
-			}
 			ep := endpoint{ref, rule.Field}
 			_, assigned := g.ruleEdits[ep]
+			// An edit condition alone must not require read access to an
+			// untouched field on a new row. Defaults and inverse edits are
+			// already tracked alongside the caller's assignments.
+			validateValue := rule.Required != nil || rule.Invalid != nil || len(rule.Options) != 0 || len(rule.Filters) != 0
+			if !validateValue && (rule.Editable == nil || g.isNew(ref) && !assigned) {
+				continue
+			}
 			enforce := g.isNew(ref) || assigned || g.merge != nil && g.merge.restore && ref == g.root
 			if !enforce && rule.Invalid == nil && rule.Required == nil {
 				continue
@@ -203,11 +207,11 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 	// every input (including those omitted from the request).
 	check := selected == nil || selected[ref][key] || ft.Relation != "" && changed
 	if check && changed && rule.Editable != nil {
-		blocked, err := in.match(ref, records.Ref{}, rule.Editable)
+		flip, err := in.match(ref, records.Ref{}, rule.Editable)
 		if err != nil {
 			return err
 		}
-		if blocked {
+		if flip == f.BaseEditable() {
 			return &records.FieldError{Field: key, Code: "not_editable"}
 		}
 	}
@@ -406,6 +410,9 @@ func (in *ruleInputs) allowedOptions(ref records.Ref, rule expressions.FieldRule
 func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (records.RuleState, error) {
 	f, ft, _ := in.t.cat.RecordField(ref.Object, rule.Field)
 	state := records.RuleState{}
+	if rule.InitiallyHidden {
+		state.Visible = new(false)
+	}
 	if in.t.actor.KeyID != "" {
 		rule.ToggleCreate = nil
 	}
@@ -419,10 +426,10 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 		base      bool
 		out       **bool
 	}{
-		{rule.Visible, true, &state.Visible},
+		{rule.Visible, !rule.InitiallyHidden, &state.Visible},
 		{rule.ToggleCreate, string(f.Settings["allowCreateRelation"]) != "false", &state.AllowCreateRelation},
 		{rule.Required, string(f.Settings["required"]) == "true", &state.Required},
-		{rule.Editable, true, &state.Editable},
+		{rule.Editable, f.BaseEditable(), &state.Editable},
 	} {
 		if v.predicate == nil {
 			continue
@@ -436,7 +443,7 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 			return state, err
 		}
 		result := v.base != flip
-		// Conditions can restrict manual input but never grant write access.
+		// Channel and system restrictions still apply when the rule opens editing.
 		if v.out == &state.Editable && result {
 			create := false
 			if in.draft != nil {
@@ -485,7 +492,7 @@ func (in *ruleInputs) states(ref records.Ref) (map[string]records.RuleState, err
 }
 
 func hasRuleState(rule expressions.FieldRules) bool {
-	return rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
+	return rule.InitiallyHidden || rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || len(rule.Options) > 0
 }
 
 func (in *ruleInputs) statesFor(ref records.Ref, rules []expressions.FieldRules) (map[string]records.RuleState, error) {

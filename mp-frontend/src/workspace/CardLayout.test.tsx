@@ -1137,7 +1137,7 @@ const tracks = { ...schema, object: 'Track', fields: {
   artist: artistLink, writer: { ...artistLink, settings: { label: 'Writer' } },
 } }
 
-it('saves a configured priority from a non-task header without duplicating it in a published layout', async () => {
+it.each(['direct', 'independent', 'conflict'])('saves a configured priority from a non-task header without duplicating it in a published layout (%s)', async mode => {
   const model: Schema = { ...schema, views: { priorityEnabled: true, priorityField: 'urgency' }, fields: {
     ...schema.fields, urgency: { ...field('urgency'), type: 'enum', settings: { label: 'Urgency', options: [
       { key: 'normal', label: 'Regular' }, { key: 'high', label: 'High' },
@@ -1153,7 +1153,11 @@ it('saves a configured priority from a non-task header without duplicating it in
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (init.method === 'PATCH') {
       changes(JSON.parse(String(init.body)))
-      return Response.json({ ...initial, version: 2, values: { ...initial.values, urgency: 'asap' } })
+      if (mode !== 'direct' && changes.mock.calls.length === 1) {
+        const current = { ...initial, version: 2, values: { ...initial.values, author: 'Other', urgency: mode === 'conflict' ? 'normal' : null } }
+        return Response.json({ error: 'record_version_conflict', current }, { status: 409 })
+      }
+      return Response.json({ ...initial, version: mode === 'direct' ? 2 : 3, values: { ...initial.values, urgency: 'asap' } })
     }
     if (url.endsWith('capabilities')) return Response.json({ revision: schema.revision,
       items: [{ id: row.id, version: 1, actions: ['update'] }] })
@@ -1180,7 +1184,9 @@ it('saves a configured priority from a non-task header without duplicating it in
     expect(screen.queryByRole('option', { name: 'High' })).toBeNull()
     expect(express.querySelector('.tag-frame')).toHaveStyle('--color-control-accent: #563398')
     await userEvent.click(express)
-    await waitFor(() => expect(changes).toHaveBeenCalledExactlyOnceWith({ version: 1, values: { urgency: 'asap' } }))
+    if (mode === 'conflict') await userEvent.click(await screen.findByRole('button', { name: /Replace with mine/i }))
+    await waitFor(() => expect(changes).toHaveBeenCalledTimes(mode === 'direct' ? 1 : 2))
+    expect(changes).toHaveBeenLastCalledWith({ version: mode === 'direct' ? 1 : 2, values: { urgency: 'asap' } })
   } finally { stream.mockRestore() }
 })
 

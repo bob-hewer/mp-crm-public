@@ -12,8 +12,11 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
-func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
+func sourceObject(current *metadata.Catalog, files map[string][]byte, key string) (map[string]any, error) {
 	file := "definition/objects/" + key + ".json"
+	if files[file] == nil && !current.InstanceObject(key) {
+		return map[string]any{}, nil
+	}
 	doc, _, _, err := metadata.DecodeSourceFile(file, files[file])
 	if err != nil {
 		return nil, records.ErrUnavailable
@@ -42,7 +45,7 @@ func prepareObjectDocument(doc map[string]any) {
 
 // Reconcile authored members by technical key. An absent member never removes
 // local configuration, even when the input is a partial object document.
-func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
+func (out *NativeReview) mergeSelected(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage, choices Choices) (ImportDefinitions, error) {
 	changes := ImportDefinitions{Objects: map[string]json.RawMessage{}, Catalogs: map[string]json.RawMessage{}}
 	keep := map[string]bool{}
 	for _, key := range keepExisting {
@@ -54,12 +57,21 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 	files := current.SourceFiles()
 	var installed map[string]metadata.OptionCatalog
 	catalogIssues := map[string]string{}
+	references := map[string]string{}
+	if choices != nil && len(packaged) > 0 {
+		installed = current.Definitions().OptionCatalogs
+		var err error
+		packaged, references, err = alignCatalogs(installed, packaged)
+		if err != nil {
+			return ImportDefinitions{}, err
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(objects)) {
 		if !metadata.ValidObjectKey(key) {
 			return ImportDefinitions{}, records.ErrInvalid
 		}
 		_, exists := current.ObjectACL(key)
-		if exists && (!current.InstanceObject(key) || !current.ObjectAccess(key).Open) {
+		if exists && (!current.InstanceObject(key) && choices == nil || !current.ObjectAccess(key).Open) {
 			return ImportDefinitions{}, metadata.ErrChangeForbidden
 		}
 		input, err := jsonutil.ParseObject(objects[key])
@@ -70,13 +82,35 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		prepareObjectDocument(input)
 		local := map[string]any{}
 		if exists {
-			local, err = sourceObject(files, key)
+			local, err = sourceObject(current, files, key)
 			if err != nil {
 				return ImportDefinitions{}, err
 			}
 		}
 		added := !exists
+		root := Difference{Path: "/objects/" + key, Label: key, Kind: "object"}
 		dependencies := map[string]bool{}
+		if choices != nil && len(packaged) > 0 {
+			names, _ := current.RecordFields(key)
+			for _, field := range names {
+				id := current.OptionSource(key, field)
+				if _, seen := catalogIssues[id]; seen || packaged[id] == nil || !current.IsFactoryCatalog(id) {
+					continue
+				}
+				catalogIssues[id] = ""
+				if sameCatalog(installed[id], packaged[id]) {
+					continue
+				}
+				path := "/catalogs/" + id
+				out.Differences = append(out.Differences, Difference{Path: path, Kind: "catalog", Label: installed[id].Name})
+				if !choices.Keep(path) {
+					if err := current.ValidateCatalogEdit(id, packaged[id]); err != nil {
+						return ImportDefinitions{}, err
+					}
+					changes.Catalogs[id] = packaged[id]
+				}
+			}
+		}
 		for _, group := range slices.Sorted(maps.Keys(input)) {
 			members, ok := input[group].(map[string]any)
 			if group != "fields" && group != "relations" && group != "settings" {
@@ -96,13 +130,48 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			}
 			for _, name := range slices.Sorted(maps.Keys(members)) {
 				value := members[name]
+				if group == "fields" {
+					if target := references[fieldCatalogID(value)]; target != "" {
+						doc, _ := value.(map[string]any)
+						property(property(doc, "settings"), "optionSource")["catalogId"] = target
+					}
+				}
 				path := "/" + group + "/" + name
+				if choices != nil && exists && !keep[key] {
+					old, found := prior[name]
+					if found && (reflect.DeepEqual(old, value) || group == "fields" && sameGeneratedField(current, key, name, old, value)) {
+						if group != "relations" && group != "fields" {
+							continue
+						}
+					} else {
+						kind := "setting"
+						if group == "fields" {
+							kind = "field"
+						}
+						item := Difference{Path: root.Path + path, Label: name, Kind: kind}
+						merged, different := mergeDifference(&item, choices, old, found, value)
+						if !different {
+							continue
+						}
+						value = merged
+						root.Children = append(root.Children, item)
+						if found && reflect.DeepEqual(old, value) || !found && choices.Keep(item.Path) {
+							continue
+						}
+						if found && group == "fields" && !compatibleMember(group, old, value) {
+							out.Conflicts = append(out.Conflicts, Conflict{key, path, "incompatible_definition"})
+							continue
+						}
+						prior[name] = value
+						added = true
+					}
+				}
 				if group == "fields" {
 					if old, exists := prior[name]; exists && (keep[key] && compatibleMember(group, old, value) || sameGeneratedField(current, key, name, old, value)) {
 						continue
 					}
 					if id := fieldCatalogID(value); id != "" {
-						if len(catalogIssues) == 0 {
+						if installed == nil {
 							installed = current.Definitions().OptionCatalogs
 						}
 						// Compare a shared list once, then report every affected field.
@@ -111,6 +180,17 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 							code, err = changes.includeCatalog(id, installed, packaged)
 							if err != nil {
 								return ImportDefinitions{}, err
+							}
+							if choices != nil && code == "different_definition" {
+								path := "/catalogs/" + id
+								out.Differences = append(out.Differences, Difference{Path: path, Kind: "catalog", Label: installed[id].Name})
+								if !choices.Keep(path) {
+									if err = current.ValidateCatalogEdit(id, packaged[id]); err != nil {
+										return ImportDefinitions{}, err
+									}
+									changes.Catalogs[id] = packaged[id]
+								}
+								code = ""
 							}
 							catalogIssues[id] = code
 						}
@@ -164,6 +244,9 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 				prior[name] = value
 				added = true
 			}
+		}
+		if len(root.Children) > 0 {
+			out.Differences = append(out.Differences, root)
 		}
 		if len(dependencies) > 0 {
 			out.Dependencies[key] = slices.Sorted(maps.Keys(dependencies))
@@ -279,4 +362,71 @@ func compatibleMember(group string, old, next any) bool {
 	}
 	// Relationship direction, ownership and targets must match in full.
 	return false
+}
+
+// A partial document carries only the authored members being transferred.
+// Missing settings never erase unrelated local values.
+func mergeDifference(node *Difference, choices Choices, local any, exists bool, incoming any) (any, bool) {
+	before, both := local.(map[string]any)
+	after, ok := incoming.(map[string]any)
+	if both && ok {
+		result := maps.Clone(before)
+		for _, key := range slices.Sorted(maps.Keys(after)) {
+			old, found := before[key]
+			child := Difference{Path: node.Path + "/" + key, Label: key, Kind: "setting"}
+			value, different := mergeDifference(&child, choices, old, found, after[key])
+			if !different {
+				continue
+			}
+			if found || !choices.Keep(child.Path) {
+				result[key] = value
+			}
+			node.Children = append(node.Children, child)
+		}
+		return result, len(node.Children) != 0
+	}
+	if exists && reflect.DeepEqual(local, incoming) {
+		return local, false
+	}
+	if choices.Keep(node.Path) {
+		return local, true
+	}
+	return incoming, true
+}
+
+// A stable catalog key can identify the destination list even when the two
+// installations allocated different UUIDs. Conflicting identities are never
+// resolved by display name or by order of appearance.
+func alignCatalogs(installed map[string]metadata.OptionCatalog, packed map[string]json.RawMessage) (map[string]json.RawMessage, map[string]string, error) {
+	keys := map[string]string{}
+	for id, list := range installed {
+		if list.Key != "" {
+			keys[list.Key] = id
+		}
+	}
+	out := map[string]json.RawMessage{}
+	refs := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(packed)) {
+		raw := packed[id]
+		var list metadata.OptionCatalog
+		if json.Unmarshal(raw, &list) != nil {
+			return nil, nil, records.ErrInvalid
+		}
+		identity := id
+		if local, ok := installed[id]; ok && local.Key != list.Key && local.Key != "" {
+			return nil, nil, &records.FieldError{Path: "/catalogs/" + id + "/key", Code: "incompatible_mapping"}
+		}
+		if stable := keys[list.Key]; stable != "" && stable != id {
+			if _, used := installed[id]; used {
+				return nil, nil, &records.FieldError{Path: "/catalogs/" + id, Code: "incompatible_mapping"}
+			}
+			identity = stable
+			refs[id] = stable
+		}
+		if _, ambiguous := out[identity]; ambiguous {
+			return nil, nil, &records.FieldError{Path: "/catalogs/" + id, Code: "incompatible_mapping"}
+		}
+		out[identity] = raw
+	}
+	return out, refs, nil
 }

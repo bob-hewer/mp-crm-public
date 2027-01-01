@@ -186,6 +186,7 @@ type RoleView struct {
 // RoleInspection exposes only the selected role to a reader or editor. Unlike
 // the complete object editor it contains no grants for other roles.
 type RoleInspection struct {
+	Protected bool `json:"protected"`
 	RoleView
 	RoleID   string               `json:"roleId"`
 	Policies map[string]ObjectACL `json:"policies"`
@@ -246,8 +247,9 @@ func (c *Catalog) InspectRole(key string) (RoleInspection, bool) {
 	}
 	id := c.roleKeys.byKey[key]
 	view := RoleInspection{
-		RoleView: RoleView{Revision: c.Digest(), Definition: def},
-		RoleID:   id, Policies: map[string]ObjectACL{},
+		Protected: slices.Contains(c.ProtectedRoleIDs(), id),
+		RoleView:  RoleView{Revision: c.Digest(), Definition: def},
+		RoleID:    id, Policies: map[string]ObjectACL{},
 	}
 	selected := map[string]bool{id: true}
 	for object := range c.RecordObjects() {

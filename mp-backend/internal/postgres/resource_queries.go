@@ -206,7 +206,7 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 			if err != nil || link.Key != "listId" {
 				return records.ErrInvalid
 			}
-			guard, err := t.queryVisibility("Task", link, &plan.args)
+			guard, err := t.visibleAt("Task", link, plan.mask, &plan.args)
 			if err != nil {
 				return err
 			}
@@ -327,7 +327,7 @@ func (r *RecordRepository) planningTargets(ctx context.Context, p access.Princip
 		if err != nil {
 			return err
 		}
-		guard, err := t.queryVisibility(object, link, &plan.args)
+		guard, err := t.visibleAt(object, link, plan.mask, &plan.args)
 		if err != nil {
 			return err
 		}

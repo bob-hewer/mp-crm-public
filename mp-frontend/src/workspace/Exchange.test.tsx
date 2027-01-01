@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -77,6 +77,9 @@ it('exports explicit IDs with reordered and renamed columns instead of the crite
   await userEvent.click(await screen.findByRole('button', { name: 'Column order and headings' }))
   await userEvent.click(screen.getByRole('button', { name: 'Move down · Title' }))
   const input = screen.getByRole('textbox', { name: /Title/ })
+  fireEvent.change(input, { target: { value: 'я'.repeat(256) } })
+  expect(input).toHaveAccessibleDescription(/255/)
+  expect(screen.getByRole('button', { name: 'Start export' })).toBeDisabled()
   await userEvent.clear(input)
   await userEvent.type(input, 'Album')
   await userEvent.click(screen.getByRole('button', { name: 'Start export' }))
@@ -99,6 +102,11 @@ it('uses a suggested type only after an administrator chooses to add a new field
   await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
   await userEvent.click(await screen.findByRole('combobox', { name: /score/ }))
   await userEvent.click(await screen.findByRole('option', { name: 'Create a field' }))
+  const caption = screen.getByRole('textbox', { name: 'Field name' })
+  fireEvent.change(caption, { target: { value: 'я'.repeat(256) } })
+  expect(caption).toHaveAccessibleDescription(/255/)
+  expect(screen.getByRole('button', { name: 'Validate rows' })).toBeDisabled()
+  fireEvent.change(caption, { target: { value: 'score' } })
   const key = screen.getByRole('textbox', { name: 'Field key' })
   await userEvent.clear(key)
   await userEvent.type(key, 'groupIds')
@@ -226,4 +234,41 @@ it('shows omitted worksheet reasons and clears the report when the worksheet cha
   expect(screen.getByRole('button', { name: 'Copy safe details' })).toBeVisible()
   await userEvent.click(screen.getByRole('checkbox', { name: /Legacy worksheet/ }))
   expect(screen.queryByText(/Some reasons were omitted/)).toBeNull()
+})
+
+it('stores a worksheet failure even when polling finishes after closing the import dialog', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'sheet-owner' })
+  function History() {
+    useDiagnosticHistory('csrf')
+    return <DiagnosticHistory dark={false} />
+  }
+  let finish!: (value: Response) => void
+  const result = new Promise<Response>(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ ...preview, digest: 'abc' }))
+    .mockResolvedValueOnce(Response.json({ ...job, state: 'running' }))
+    .mockReturnValueOnce(result))
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <History />
+    <Exchange />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(screen.getByRole('button', { name: 'Direct import' }))
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Validate rows' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Start import' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+  finish(Response.json({ ...job, state: 'failed', rowFailure: { row: 1, issues: [{ field: 'title', code: 'required' }] },
+    diagnostic: { eventId: job.id, code: 'permanent_failure', reasons: [
+      { row: 2, code: 'required', target: { scope: 'record', path: ['title'] }, message: { key: 'required' } },
+    ] } }))
+  expect(await screen.findByText(/Source row 2/)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Direct import' }))
+  expect(await screen.findByText('Row 2')).toBeVisible()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  await userEvent.click(screen.getByRole('button', { name: 'Copy safe details' }))
+  expect(JSON.parse(writeText.mock.calls[0][0]).reasons[0].row).toBe(2)
+  writeText.mockRestore()
 })

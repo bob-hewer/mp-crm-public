@@ -236,7 +236,7 @@ func (in *ruleInputs) canSupply(ref records.Ref, key string, create bool) error 
 		return err
 	}
 	rule := t.editorRules[ref.Object][key]
-	if rule.Visible != nil || rule.Editable != nil {
+	if rule.InitiallyHidden || rule.Visible != nil || rule.Editable != nil {
 		state, err := in.state(ref, rule)
 		if err != nil {
 			return err

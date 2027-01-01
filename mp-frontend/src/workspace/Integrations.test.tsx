@@ -93,7 +93,13 @@ it('registers events for an eligible object, shows the signing value once and li
   await userEvent.click(await screen.findByRole('combobox', { name: /Object/ }))
   expect(screen.queryByRole('option', { name: 'User' })).toBeNull()
   await userEvent.click(await screen.findByRole('option', { name: 'Album' }))
-  await userEvent.type(screen.getByRole('textbox', { name: /Destination URL/ }), hook.origin + '/invoices')
+  const endpoint = screen.getByRole('textbox', { name: /Destination URL/ })
+  await userEvent.type(endpoint, 'http://localhost')
+  expect(endpoint).toHaveAttribute('aria-invalid', 'true')
+  expect(endpoint).toHaveAccessibleDescription(/HTTPS/)
+  await userEvent.clear(endpoint)
+  await userEvent.type(endpoint, hook.origin + '/invoices')
+  expect(endpoint).not.toHaveAttribute('aria-invalid', 'true')
   await userEvent.click(screen.getByRole('checkbox', { name: 'Creation' }))
   await userEvent.click(screen.getByRole('button', { name: 'Add webhook' }))
   await screen.findByDisplayValue('hook-test-value')
@@ -161,15 +167,28 @@ it('keeps outgoing subscriptions independent of key editing and hides writes for
 })
 
 it('allows an outgoing reader to check delivery results without reading keys or editing rules', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  function History() {
+    useDiagnosticHistory(props.csrfToken)
+    return <DiagnosticHistory dark={false} />
+  }
   const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: userId })
+  const report = (eventId: string, code: string) => ({ eventId, code, reasons: [
+    { code, target: { scope: 'delivery', path: [] }, message: { key: code } },
+  ] })
   const calls = vi.fn(async (path: string) => path.endsWith('/history')
     ? Response.json({ items: [
       { id, destination: 'primary', at: '2026-03-20T08:30:00Z', state: 'delivered', status: 204 },
-      { id: subscription, destination: 'additional', at: '2026-03-20T08:30:00Z', state: 'failed', status: 503 },
+      { id: subscription, destination: 'additional', at: '2026-03-20T08:30:00Z', state: 'failed', status: 503,
+        diagnostic: report(subscription, 'failed'), attempts: [
+          { retryCount: 0, at: '2026-03-20T08:30:00Z', status: 503, diagnostic: report(id, 'httpRejected') },
+        ] },
     ] })
     : Response.json({ items: [{ id, revision: 7, active: true, label: 'Notify', object: 'Album', additionalActive: false }], more: false }))
   vi.stubGlobal('fetch', calls)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <History />
     <Integrations {...props} admin={false} outgoing canRead={false} canCreate={false} canManage={false} canReadHooks canEditHooks={false} />
   </QueryClientProvider></I18nProvider>)
   expect(await screen.findByRole('heading', { name: 'Notify' })).toBeVisible()
@@ -183,6 +202,11 @@ it('allows an outgoing reader to check delivery results without reading keys or 
   expect(primary.getByText(/Delivered.*204/)).toBeVisible()
   expect(additional.getByText(/Delivery failed.*503/)).toBeVisible()
   expect(primary.queryByText(/503/)).toBeNull()
+  await userEvent.click(dialog.getByRole('button', { name: 'Refresh' }))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getAllByRole('button', { name: 'Copy safe details' })).toHaveLength(2)
+  expect(screen.getByText(/recipient returned an unsuccessful/)).toBeVisible()
   expect(calls.mock.calls.every(([path]) => path.startsWith('/api/web/admin/outgoing'))).toBe(true)
 })
 

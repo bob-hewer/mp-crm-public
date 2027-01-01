@@ -1,6 +1,8 @@
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { queryRecords, recordRow, RecordRequestError, request, type RecordProjection, type RecordRow, type RecordValues } from '../records'
+import { EditCancelled } from '../compare-edit'
+import { useEditConflict } from '../ui/EditConflict'
+import { createRecordPatcher, queryRecords, recordRow, RecordRequestError, request, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { ButtonControl } from '../ui/ActionControls'
@@ -26,6 +28,7 @@ const batch = 62
 export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }: Props) {
   const { i18n, t, action, primary, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
+  const { choose, dialog } = useEditConflict(dark, i18n.locale)
   const subject = useSubject()
   const [search, find] = useState('')
   const client = useQueryClient()
@@ -57,7 +60,10 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const pages = types.data?.pages ?? []
   const manage = item?.actions.some(action => action === 'update' || action === 'delete')
   const { grants, rights } = usePageRights(manage && ready ? schema.data : undefined, pages, csrfToken)
-  const failed = [schema, scoped ? boardFailure : undefined, types, ...rights].find(result => result?.isError)
+  const failures = [schema, scoped ? boardFailure : undefined, types, ...rights].filter(result => result?.isError)
+  const failed = failures[0]
+  const retry = failed && <Alert dark={dark} tone="error" title={problem(failed.error) + ' · ' + t('retry')}
+    onClick={() => { for (const failure of failures) void failure?.refetch() }} />
   const rows = pages.flatMap(page => page.items)
   function writable(row: RecordRow) {
     const grant = grants.get(row.id)
@@ -82,19 +88,27 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const current: RecordProjection | undefined = source && { ...source, object: 'TaskType', values: { ...source.values, ...patch } }
   function refresh() {
     void refreshTaskViews(client)
-    for (const queryKey of [['task-catalog', subject, 'TaskType'], ['task-type'], ['rights', 'TaskType'],
+    for (const queryKey of [['task-catalog', subject, 'TaskType'], ['task-type'],
       ['candidates', subject, 'TaskType'], ['trash-overview']]) void client.invalidateQueries({ queryKey: ['crm', ...queryKey] })
   }
   const save = useMutation({
     ...quiet,
     mutationFn: async () => {
       if (!editing) throw new RecordRequestError(409)
-      const path = 'records/TaskType' + (creating ? '' : '/' + editing.id)
-      const body = { ...!creating && { version: editing.version }, values: patch }
+      const path = 'records/TaskType'
+      if (!creating) {
+        const update = createRecordPatcher({ object: 'TaskType', id: editing.id, version: editing.version, csrfToken })
+        const independent = Object.fromEntries(Object.keys(patch).map(key => {
+          const field = key === 'boardId' ? 'board' : key
+          return [key, { field, label: text('field.' + field) }]
+        }))
+        return update(patch, { base: editing.values, independent, choose })
+      }
+      const body = { values: patch }
       const hash = hashKey([path, body])
       if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
       return recordRow.parse(await request(path, {
-        method: creating ? 'POST' : 'PATCH', body, csrfToken, idempotencyKey: key.current.id,
+        method: 'POST', body, csrfToken, idempotencyKey: key.current.id,
       }))
     },
     onSuccess: () => {
@@ -134,9 +148,11 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const boardId = current?.values.boardId
   const content = current && schema.data ? <div className="grid min-w-0 gap-2">
     <h3 className="text-sm font-semibold">{text('TaskTypeLabel')}{editing && !creating && ' · ' + taskName(editing)}</h3>
-    {save.error && <Alert dark={dark} tone="error" title={save.error instanceof RecordRequestError && save.error.issues.length
+    {dialog}
+    {save.error && !(save.error instanceof EditCancelled) && <Alert dark={dark} tone="error" title={save.error instanceof RecordRequestError && save.error.issues.length
       ? taskIssueText(save.error.issues, i18n) : problem(save.error)} />}
-    {!allowed.length && <Alert dark={dark} tone="warning" title={t('denied')} />}
+    {retry ?? (!allowed.length && (rights.some(query => query.isFetching) ? <ShellLoading>{t('loading')}</ShellLoading> :
+      <Alert dark={dark} tone="warning" title={t('denied')} />))}
     {allowed.map(name => name === 'board' ?
       <Choice key={name} dark={dark} label={text('field.board')} items={['none', ...ids]}
         description={boardId ? undefined : text('unboundTypeHint')}
@@ -154,8 +170,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
         onClick={() => edit('new')} />}
       <LocalSearch dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} value={search} onSearch={find} />
     </div>
-    {failed ? <Alert dark={dark} tone="error" title={problem(failed.error) + ' · ' + t('retry')}
-      onClick={() => void failed.refetch()} /> : !ready || !types.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+    {retry ?? (!ready || !types.data ? <ShellLoading>{t('loading')}</ShellLoading> :
       !rows.length ? <p className="text-sm text-muted">{t('empty')}</p> :
         <ul aria-label={text('TaskType')} className="divide-y divide-divider">
           {rows.map(row => {
@@ -173,7 +188,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
               {commands(row)}
             </li>
           })}
-        </ul>}
+        </ul>)}
     {types.hasNextPage && <ButtonControl label={t('more')} appearance={action}
       disabled={types.isFetching} onClick={() => void types.fetchNextPage()} />}
   </div>

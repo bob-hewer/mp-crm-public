@@ -87,26 +87,19 @@ func writable(c *metadata.Catalog, p access.Principal, object, key string, f met
 }
 
 type writePolicy struct {
-	enabled, apiWrite bool
-	editability       string
+	enabled, apiWrite          bool
+	apiOnly, immutableOnUpdate bool
 }
 
 func (policy writePolicy) allows(api, create bool) bool {
 	if !policy.enabled || api && !policy.apiWrite {
 		return false
 	}
-	switch policy.editability {
-	case `"api_only"`:
-		return api
-	case `"read_only_after_create"`:
-		return create
-	default:
-		return true
-	}
+	return (api || !policy.apiOnly) && (create || !policy.immutableOnUpdate)
 }
 
 func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType) writePolicy {
-	if !hasValueCodec(t) || c.HasComputation(object, key) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
+	if !hasValueCodec(t) || c.HasComputation(object, key) || !c.FieldUse(object, key).Visible || flag(f, "systemManaged") || !f.BaseEditable() && f.EditCondition() == nil {
 		return writePolicy{}
 	}
 	switch f.Type {
@@ -119,9 +112,10 @@ func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Fiel
 		}
 	}
 	return writePolicy{
-		enabled:     true,
-		apiWrite:    apiAllows(f, "read") && apiAllows(f, "write"),
-		editability: string(f.Settings["editability"]),
+		enabled:           true,
+		apiWrite:          apiAllows(f, "read") && apiAllows(f, "write"),
+		apiOnly:           string(f.Settings["editability"]) == `"api_only"`,
+		immutableOnUpdate: f.ImmutableOnUpdate(),
 	}
 }
 

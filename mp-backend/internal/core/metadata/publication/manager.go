@@ -20,7 +20,11 @@ import (
 // Pin the role identities across candidate compilation, journal verification and
 // delta encoding. A live role created since the last publication is visible here.
 type sources struct {
-	compiler metadata.Compiler
+	retirement                    map[string]string
+	compiledHash                  string
+	database, legacy, sameRelease bool
+	generation                    string
+	compiler                      metadata.Compiler
 	sourceImages
 	factory  fs.FS
 	instance Instance
@@ -28,6 +32,16 @@ type sources struct {
 }
 
 func (s *Service) sources(ctx context.Context) (sources, error) {
+	if s.db.Layers != nil {
+		layers, err := s.db.Layers(ctx)
+		if err != nil {
+			return sources{}, err
+		}
+		if layers.Factory == nil || layers.Factory.Fingerprint() != s.factory.(metadata.Documents).Fingerprint() {
+			return sources{}, metadata.ErrRevisionConflict
+		}
+		return s.databaseSources(ctx, layers)
+	}
 	src := sources{compiler: s.compiler, factory: s.factory, instance: s.instance}
 	if s.db.RoleKeys != nil {
 		roles, err := s.db.RoleKeys(ctx)
@@ -55,16 +69,16 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 }
 
 func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
-	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
+	return readCandidate(s, func(custom fs.FS) (*metadata.Catalog, error) {
 		return s.compiler.LoadPublicationMessages(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Messages, changes.Catalogs)
 	})
 }
 
 func (s sources) normalizeSource() (Changes, error) {
-	if !s.instance.HasCustom() {
+	if !s.database && !s.instance.HasCustom() {
 		return Changes{}, nil
 	}
-	return readSources(s.instance, func(custom fs.FS) (Changes, error) {
+	return readCandidate(s, func(custom fs.FS) (Changes, error) {
 		objects, policies, err := s.compiler.NormalizeOverridesWithRoleKeys(s.factory, s.view(custom), s.roles)
 		return Changes{Objects: objects, ACL: policies}, err
 	})
@@ -73,6 +87,9 @@ func (s sources) normalizeSource() (Changes, error) {
 // Check the source again after capturing the journal's preimages, before it
 // becomes recoverable. This also protects equal-digest file normalization.
 func (s sources) verifyObserved() error {
+	if s.database && !s.legacy {
+		return nil
+	}
 	now, err := readSources(s.instance, metadata.CollectInstanceFiles)
 	if err != nil {
 		return err
@@ -108,6 +125,9 @@ func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
 	return view, nil
 }
 func (s *Service) recoverPending(ctx context.Context) error {
+	if s.db.Layers != nil && s.Snapshot() != nil {
+		return nil
+	}
 	pending, err := s.instance.Pending()
 	if err != nil {
 		s.activate(nil)
@@ -124,6 +144,12 @@ func (s *Service) recoverPending(ctx context.Context) error {
 	if err = s.instance.Recover(committed); err != nil {
 		s.activate(nil)
 		return err
+	}
+	if s.db.Layers != nil {
+		// During the initial cutover only the legacy journal has been
+		// resolved. The migration must verify those inputs and install the
+		// PostgreSQL layers before any catalog can be activated.
+		return nil
 	}
 	if active := s.active.Load(); active == nil || active.Digest() != committed {
 		// A previous attempt may have lost the COMMIT reply and withdrawn its
@@ -143,8 +169,7 @@ func (s *Service) recoverPending(ctx context.Context) error {
 }
 
 // Submit takes complete instance documents for the objects in this explicit save.
-// Factory definitions remain immutable. The private journal bridges the SQL
-// transaction and filesystem replacement in case the daemon loses the commit reply.
+// Factory definitions remain immutable. SQL acceptance precedes activation.
 func (s *Service) Submit(ctx context.Context, expected string, objects map[string]json.RawMessage) (string, error) {
 	return s.submitObjects(ctx, expected, objects, nil)
 }
@@ -218,7 +243,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 			return sources{}, Changes{}, metadata.ErrInvalidChange
 		}
 	}
-	if !s.instance.HasCustom() {
+	if s.db.Layers == nil && !s.instance.HasCustom() {
 		return sources{}, Changes{}, errors.New("instance metadata directory is not configured")
 	}
 	src, err := s.sources(ctx)
@@ -245,7 +270,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 			return sources{}, Changes{}, invalidChange(err)
 		}
 	}
-	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
+	minimal, err := readCandidate(src, func(custom fs.FS) (map[string]json.RawMessage, error) {
 		minimal, err := s.Snapshot().ManagerOverrides(s.factory, src.view(custom), objects)
 		if err != nil {
 			return nil, invalidChange(err)
@@ -328,14 +353,14 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	if err != nil {
 		return errors.Join(records.ErrInvalid, err)
 	}
-	// A full replacement must echo General unchanged, including the
-	// exceptions in legacy installations. Never infer a removal from omission.
-	general := func(policy metadata.ObjectACL) []metadata.RoleGrant {
+	// Never infer removal of protected grants from omission.
+	protected := c.ProtectedRoleIDs()
+	fixed := func(policy metadata.ObjectACL) []metadata.RoleGrant {
 		return slices.DeleteFunc(metadata.CanonicalACL(policy).Grants, func(g metadata.RoleGrant) bool {
-			return g.RoleID != metadata.GeneralRoleID
+			return !slices.Contains(protected, g.RoleID)
 		})
 	}
-	if !reflect.DeepEqual(general(current), general(policy)) {
+	if !reflect.DeepEqual(fixed(current), fixed(policy)) {
 		return records.ErrForbidden
 	}
 	_, err = s.save(ctx, src, expected, Changes{ACL: map[string]json.RawMessage{object: minimal}}, func(next *metadata.Catalog, expected string) error {
@@ -364,7 +389,6 @@ func invalidChange(err error) error {
 }
 
 func (src sources) changedCatalog(active *metadata.Catalog, changes Changes) (*metadata.Catalog, error) {
-	// Only the embedded factory stays immutable for the service lifetime.
 	// A matching digest alone would miss source-only edits and new roles.
 	_, embedded := src.factory.(interface{ ImmutableMetadata() })
 	if embedded && len(changes.ACL) == 1 && changes.count() == 1 && len(src.overlay) == 0 &&
@@ -375,11 +399,18 @@ func (src sources) changedCatalog(active *metadata.Catalog, changes Changes) (*m
 			}
 		}
 	}
-	disk, err := src.candidate(Changes{})
-	if err != nil {
-		return nil, err
-	}
-	if disk.Digest() != active.Digest() {
+	// A verified generation pins both definition layers. Recompile the base
+	// only when an input outside that generation may have changed.
+	layers := active.Layers()
+	if !src.database || layers == nil || layers.Generation != src.generation || !maps.Equal(src.roles, active.RoleIdentities()) || len(src.overlay) > 0 {
+		disk, err := src.candidate(Changes{})
+		if err != nil {
+			return nil, err
+		}
+		if disk.Digest() != active.Digest() {
+			return nil, metadata.ErrRevisionConflict
+		}
+	} else if active.Digest() != src.accepted {
 		return nil, metadata.ErrRevisionConflict
 	}
 	next, err := src.candidate(changes)
@@ -397,7 +428,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 	if expected == "" || expected != c.Digest() {
 		return "", metadata.ErrRevisionConflict
 	}
-	if !s.instance.HasCustom() {
+	if s.db.Layers == nil && !s.instance.HasCustom() {
 		return "", errors.New("instance metadata directory is not configured")
 	}
 	next, err := src.changedCatalog(c, changes)
@@ -408,7 +439,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 	if err != nil {
 		return "", err
 	}
-	next = next.WithSourceFiles(files)
+	next = src.acceptedCatalog(next, files)
 	if next.Digest() == expected {
 		// When the digest is unchanged, an earlier accepted receipt cannot
 		// establish that this particular administrator operation succeeded.
@@ -435,11 +466,11 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		}
 		// Older files may redundantly record factory values. Persist only a
 		// real source change after the accepted equal-digest operation.
-		if changes.count() > 0 {
+		if !src.database && changes.count() > 0 {
 			if err := src.stage(changes, expected, expected); err != nil {
 				return "", err
 			}
-			if err := s.instance.Recover(expected); err != nil {
+			if err := s.recoverFiles(expected); err != nil {
 				s.activate(nil)
 				return "", err
 			}
@@ -447,7 +478,10 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		s.activate(next)
 		return expected, nil
 	}
-	if err = src.stage(changes, expected, next.Digest()); err != nil {
+	if !src.database {
+		err = src.stage(changes, expected, next.Digest())
+	}
+	if err != nil {
 		return "", err
 	}
 	if publishAuthorized != nil {
@@ -468,7 +502,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		if accepted != expected && (errors.Is(err, metadata.ErrRevisionConflict) || errors.Is(err, metadata.ErrInvalidChange) ||
 			errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrForbidden)) {
 			s.activate(nil)
-			if cleanupErr := s.instance.Recover(expected); cleanupErr != nil {
+			if cleanupErr := s.recoverFiles(expected); cleanupErr != nil {
 				return "", errors.Join(err, cleanupErr)
 			}
 			fresh, loadErr := src.candidate(Changes{})
@@ -481,14 +515,14 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 			if accepted != expected {
 				s.activate(nil)
 			}
-			if cleanupErr := s.instance.Recover(accepted); cleanupErr != nil {
+			if cleanupErr := s.recoverFiles(accepted); cleanupErr != nil {
 				s.activate(nil)
 				return "", fmt.Errorf("recover pending publication: %w", cleanupErr)
 			}
 			return "", err
 		}
 	}
-	if err = s.instance.Recover(next.Digest()); err != nil {
+	if err = s.recoverFiles(next.Digest()); err != nil {
 		s.activate(nil)
 		return "", err
 	}

@@ -128,7 +128,13 @@ it('holds settings and both module switches until one revision-bound save', asyn
 
 it('refreshes a clean role and keeps an edited version separate after another publication', async () => {
   let current = { revision, definition }
-  const { client } = mount('Role', () => Response.json({ ...current, roleId: id, policies: {} }))
+  const { client } = mount('Role', (_, init) => {
+    if (init.method === 'GET') return Response.json({ ...current, roleId: id, policies: {} })
+    const body = JSON.parse(String(init.body))
+    if (body.revision !== current.revision) return new Response(null, { status: 409 })
+    current = body
+    return new Response(null, { status: 204 })
+  })
   await click('Configure')
   await userEvent.click(await screen.findByRole('tab', { name: 'CRM' }))
   const toggle = await screen.findByRole('switch', { name: 'CRM access' })
@@ -137,11 +143,13 @@ it('refreshes a clean role and keeps an edited version separate after another pu
   await client.invalidateQueries()
   await waitFor(() => expect(toggle).not.toBeChecked())
   await userEvent.click(toggle)
-  current = { ...current, revision: '6'.repeat(64) }
+  current = { revision: '6'.repeat(64), definition: { ...current.definition, admin: { ...current.definition.admin, tasks: { read: false } } } }
   await client.invalidateQueries()
   expect(await screen.findByRole('alert')).toBeVisible()
   expect(toggle).toBeChecked()
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(current.definition.admin).toEqual({ ...definition.admin, crm: { read: true }, tasks: { read: false } })
 })
 
 const reader = { admin: false, canReadRoles: true }
@@ -208,14 +216,14 @@ it('copies General without submitting its members and opens the new editable per
   expect(JSON.parse(String(calls.mock.calls[0][1].body))).toEqual({ revision, key: 'reviewers', name: 'Reviewers' })
 })
 
-it('keeps General read-only for administrators in the role editor', async () => {
-  const general = { ...role, values: { key: 'general', name: 'General' } }
+it.each(['general', 'reserved'])('keeps protected role %s read-only for administrators', async key => {
+  const general = { ...role, values: { key, name: 'General' } }
   mount('Role', url => url.endsWith('/metadata') ? Response.json({
     revision, relationTargets: [], fieldTypes: [], objects: [{
       key: 'Invoice', open: true, addFields: true, addRelations: true,
       properties: [{ path: '/settings/label', editable: true, value: 'Sales invoice' }],
     }],
-  }) : Response.json({ revision, definition, roleId: id, policies: {
+  }) : Response.json({ revision, definition, roleId: id, protected: true, policies: {
     Invoice: { availableScopes: ['all', 'own'], grants: [{ roleId: id, action: 'read', scope: 'all' }] },
   } }), 'admin', { admin: true, canReadRoles: true }, general)
   await click('Configure')

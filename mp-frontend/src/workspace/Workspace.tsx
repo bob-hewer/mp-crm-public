@@ -255,10 +255,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     scope: object === 'tasks' ? taskScope : undefined })
   const listsVisible = items.some(item => item.object === 'TaskList')
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
-  // The complete directory can lose an invitation before the task page
-  // returns. Retire the whole list, including its quick entry and actions.
+  // A cached directory can predate list creation. Only a completed refresh
+  // can confirm that an invitation or the list itself is gone.
   const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
-  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isLoading || lists.isError) ||
+  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isFetching || lists.isError) ||
     lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
@@ -301,16 +301,19 @@ function WorkspaceContent({ session, appearance }: Props) {
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
-  // Replacing a denied search hit leaves two entries for the same search.
-  // Skip only the duplicate on Back, never a different search or the app boundary.
+  // Replacing a retired card can leave two copies of its parent in
+  // history. Only skip an adjacent, matching entry inside this workspace.
   const navigationType = useNavigationType()
-  const lastSearch = useRef<{ index: number; recovered?: string } | undefined>(undefined)
-  useEffect(() => {
+  const lastEntry = useRef<{ index: number; search?: string; parent?: string } | undefined>(undefined)
+  useLayoutEffect(() => {
     const index = window.history.state?.idx
-    const previous = lastSearch.current
-    lastSearch.current = { index, recovered: state?.recovery && state?.searchEntry }
+    const previous = lastEntry.current
+    lastEntry.current = {
+      index, search: state?.recovery && state?.searchEntry,
+      parent: state?.recoveredCard ? pathname : undefined,
+    }
     if (navigationType === 'POP' && index > 0 && previous && previous.index === index + 1 &&
-      previous.recovered && previous.recovered === state?.searchEntry && pathname === '/crm/search') {
+      (previous.parent === pathname || previous.search && previous.search === state?.searchEntry && pathname === '/crm/search')) {
       void navigate(-1)
     }
   }, [location.key, navigationType, navigate, pathname, state])
@@ -330,7 +333,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         key === 'tasks' && tasksEnabled || key === 'calendar' && available.includes('calendar') || key === 'search' && !!global.results, service, home)
       const recovery = removed ? undefined : crypto.randomUUID()
       explainRecovery(recovery)
-      void navigate(next.path, { replace: true, state: { ...next.state, recovery } })
+      void navigate(next.path, { replace: true, state: { ...next.state, recovery, recoveredCard: next.state?.section === 'record' } })
     }
     return () => { retire.current = () => {} }
   })
@@ -747,7 +750,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                   createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                   preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
               </ListDimensionsProvider> :
-            object && grants && preferences.read.isSuccess && route.section !== 'record' && !cards.length &&
+            object && (admin || grants) && preferences.read.isSuccess && route.section !== 'record' && !cards.length &&
               fallback && pathname !== '/crm/' + fallback ? <UnavailableScreen recover={recoverScreen} /> :
             <div className="m-auto grid justify-items-center gap-3 text-muted">
               <p>{object || section ? t('denied') : t('noObjects')}</p>

@@ -21,5 +21,5 @@ func (s *Service) ObjectACL(ctx context.Context, object string) (metadata.ACLVie
 	if !exists {
 		return metadata.ACLView{}, records.ErrNotFound
 	}
-	return metadata.ACLView{Revision: c.Digest(), ObjectACL: policy}, nil
+	return metadata.ACLView{ProtectedRoleIDs: c.ProtectedRoleIDs(), Revision: c.Digest(), ObjectACL: policy}, nil
 }

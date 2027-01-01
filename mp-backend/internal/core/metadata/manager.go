@@ -47,21 +47,46 @@ type AttributeProtection struct {
 	Use     *UseAccess `json:"use,omitempty"`
 }
 
+// RecordProtection applies to one factory identity. Membership editing and
+// changing the role's own grants are independent administrator operations.
+type RecordProtection struct {
+	EditableFields     []string `json:"editableFields,omitempty"`
+	ProtectPermissions bool     `json:"protectPermissions,omitempty"`
+}
+
+func (c *Catalog) RecordFieldEditable(object, id, field string) bool {
+	p, protected := c.definitions.Protection["objects/"+object].Records[id]
+	return !protected || slices.Contains(p.EditableFields, field)
+}
+
+func (c *Catalog) ProtectedRoleIDs() []string {
+	protected := []string{}
+	for id, p := range c.definitions.Protection["objects/Role"].Records {
+		if p.ProtectPermissions {
+			protected = append(protected, id)
+		}
+	}
+	slices.Sort(protected)
+	return protected
+}
+
 // ManagerProtection is trusted policy for an object, a field type, or a field
 // inside its owning object. A type policy limits every field of that type.
 // The field type definition itself is outside the manager.
 type ManagerProtection struct {
-	Composition    *SettingAccess                 `json:"composition,omitempty"`
-	ObjectUse      *ObjectUseAccess               `json:"objectUse,omitempty"`
-	Visible        bool                           `json:"visible"`
-	Open           bool                           `json:"open"`
-	Settings       map[string]SettingAccess       `json:"settings,omitempty"`
-	Fields         map[string]ManagerProtection   `json:"fields,omitempty"`
-	AddFields      bool                           `json:"addFields,omitempty"`
-	AddRelations   bool                           `json:"addRelations,omitempty"`
-	SettingDefault *SettingAccess                 `json:"settingDefault,omitempty"`
-	Use            *UseAccess                     `json:"use,omitempty"`
-	Attributes     map[string]AttributeProtection `json:"attributes,omitempty"`
+	CatalogEditable bool                           `json:"catalogEditable,omitempty"`
+	Records         map[string]RecordProtection    `json:"records,omitempty"`
+	Composition     *SettingAccess                 `json:"composition,omitempty"`
+	ObjectUse       *ObjectUseAccess               `json:"objectUse,omitempty"`
+	Visible         bool                           `json:"visible"`
+	Open            bool                           `json:"open"`
+	Settings        map[string]SettingAccess       `json:"settings,omitempty"`
+	Fields          map[string]ManagerProtection   `json:"fields,omitempty"`
+	AddFields       bool                           `json:"addFields,omitempty"`
+	AddRelations    bool                           `json:"addRelations,omitempty"`
+	SettingDefault  *SettingAccess                 `json:"settingDefault,omitempty"`
+	Use             *UseAccess                     `json:"use,omitempty"`
+	Attributes      map[string]AttributeProtection `json:"attributes,omitempty"`
 }
 
 func cloneProtection(in map[string]ManagerProtection) map[string]ManagerProtection {
@@ -72,6 +97,11 @@ func cloneProtection(in map[string]ManagerProtection) map[string]ManagerProtecti
 			p.ObjectUse = &a
 		}
 		p.Settings = maps.Clone(p.Settings)
+		p.Records = maps.Clone(p.Records)
+		for id, protected := range p.Records {
+			protected.EditableFields = slices.Clone(protected.EditableFields)
+			p.Records[id] = protected
+		}
 		p.Fields = cloneProtection(p.Fields)
 		if p.SettingDefault != nil {
 			a := *p.SettingDefault

@@ -1,5 +1,5 @@
 import { useLingui } from '@lingui/react'
-import { QueryClientContext, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryClientContext, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
@@ -138,16 +138,48 @@ export async function readCapabilities({ schema, csrfToken }: Pick<Screen, 'sche
 
 export const RightsRevision = createContext<number | undefined>(undefined)
 
-// Keep a short handoff window between a closing menu and its editor. A change in subject, row,
-// schema or board scope gets a new entry. ACL events invalidate rights.
-export function rightsKey(subject: string | undefined, acl: number | undefined, schema: Schema | undefined, ids: string[], versions: readonly number[] | undefined, trash: boolean, scope?: object) {
-  return ['crm', 'rights', schema?.object, schema?.revision, subject, acl, ids, versions, trash, scope]
+type CapabilityRow = { id: string; version?: number }
+type Scope = { acl?: number; backlogAcl?: number }
+
+// Share one decision per row across pages, menus and editors, including
+// requests still in flight. Only missing decisions join the transport batch.
+export function useCapabilityQueries(schema: Schema | undefined, rows: CapabilityRow[], csrfToken: string, trash = false, board?: Scope) {
+  const subject = useSubject()
+  const acl = useContext(RightsRevision)
+  const scope = board && (board.acl !== acl || board.backlogAcl !== undefined && board.backlogAcl !== acl) ? board : undefined
+  let batch: { ids: string[]; result: ReturnType<typeof readCapabilities> } | undefined
+  return useQueries({ queries: schema ? rows.map(({ id, version }) => ({
+    ...quiet, gcTime: version === undefined ? 0 : 15000, staleTime: version === undefined ? 0 : Infinity,
+    queryKey: ['crm', 'rights', schema.object, schema.revision, subject, acl, id, version, trash, scope],
+    queryFn: async () => {
+      if (!batch || batch.ids.length === 200) {
+        const ids: string[] = []
+        batch = { ids, result: Promise.resolve().then(() => {
+          if (batch?.ids === ids) batch = undefined
+          return readCapabilities({ schema, csrfToken }, ids, trash)
+        }) }
+      }
+      batch.ids.push(id)
+      const items = await batch.result
+      return items.filter(item => item.id === id)
+    },
+  })) : [] })
 }
 
 export function useCapabilities(screen: Screen | undefined, ids: string[], trash = false, version?: number | readonly number[]) {
-  return useQuery({
-    ...quiet, gcTime: version === undefined ? 0 : 15000, staleTime: version === undefined ? 0 : Infinity,
-    queryKey: rightsKey(useSubject(), useContext(RightsRevision), screen?.schema, ids, typeof version === 'number' ? [version] : version, trash),
-    queryFn: !screen || !ids.length ? skipToken : ({ signal }) => readCapabilities(screen, ids, trash, signal),
-  })
+  const rows = ids.map((id, index) => ({ id, version: typeof version === 'number' ? version : version?.[index] }))
+  const queries = useCapabilityQueries(screen?.schema, rows, screen?.csrfToken ?? '', trash)
+  function summarize(results: typeof queries) {
+    const error = results.find(result => result.isError)?.error
+    const isPending = !results.length || results.some(result => result.isPending)
+    return {
+      error, isPending, isError: !!error, isSuccess: !error && !isPending,
+      isFetching: results.some(result => result.isFetching),
+      data: results.flatMap(result => result.isSuccess ? result.data : []),
+    }
+  }
+  return {
+    ...summarize(queries),
+    refetch: (options?: { cancelRefetch: boolean }) => Promise.all(queries.map(query => query.refetch(options))).then(summarize),
+  }
 }

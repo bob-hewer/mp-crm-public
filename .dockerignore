@@ -12,6 +12,7 @@
 !mp-backend/internal/
 !mp-backend/internal/**/
 !mp-backend/**/*.go
+!mp-backend/internal/postgres/catalog_schema.sql
 !mp-backend/internal/api/v1/openapi.json
 !mp-backend/internal/app/testdata/legacy-v1.zip
 !mp-backend/internal/app/testdata/quote.json

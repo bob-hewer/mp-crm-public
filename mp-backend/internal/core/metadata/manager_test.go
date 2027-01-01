@@ -456,3 +456,54 @@ func TestCompositionFieldAndAttributeMetadataAccessAreIndependent(t *testing.T) 
 		t.Fatal("composition access leaked to field or attribute manager")
 	}
 }
+
+func TestSparseFactoryFieldOverrideFollowsRelease(t *testing.T) {
+	factory := aclFactoryFiles(t)
+	const source = `{"fields":{"name":{"settings":{"description":"Override","required":false}}}}`
+	const want = `{"fields":{"name":{"settings":{"description":"Override"}}}}`
+	input := map[string]json.RawMessage{"Task": json.RawMessage(source)}
+	check := func(enabled bool) {
+		t.Helper()
+		current, err := Load(factory, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.FieldSetting("Task", "name", "/settings/description").Editable != enabled {
+			t.Fatal("wrong editor access")
+		}
+		checked, err := current.ManagerOverrides(factory, nil, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		imported, err := ObjectOverrides(factory, nil, input)
+		if err != nil || !reflect.DeepEqual(checked, imported) {
+			t.Fatalf("import protection differs: %v %s", err, imported)
+		}
+		if enabled && string(checked["Task"]) != want || !enabled && checked["Task"] != nil {
+			t.Fatalf("unexpected override: %s", checked["Task"])
+		}
+		updated, err := LoadObjects(factory, nil, checked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := updated.Definitions().Objects["Task"].Fields["name"]
+		if string(name.Settings["required"]) != "true" || (name.Settings["description"] != nil) != enabled {
+			t.Fatalf("wrong effective definition: %s", name.Settings)
+		}
+		cleared, err := updated.ManagerOverrides(factory, nil, map[string]json.RawMessage{"Task": json.RawMessage(`{}`)})
+		if err != nil || cleared["Task"] != nil {
+			t.Fatal("override did not reset", err)
+		}
+	}
+	check(false)
+	policy := factory["protection/objects/Task.json"]
+	var doc map[string]any
+	if err := json.Unmarshal(policy.Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["fields"].(map[string]any)["name"] = map[string]any{"visible": true, "open": true, "settings": map[string]any{
+		"/settings/description": map[string]bool{"visible": true, "editable": true},
+	}}
+	policy.Data, _ = json.Marshal(doc)
+	check(true)
+}

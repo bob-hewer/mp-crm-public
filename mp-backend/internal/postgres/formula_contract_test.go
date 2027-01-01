@@ -12,6 +12,8 @@ import (
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/resources"
 )
@@ -139,11 +141,16 @@ func TestFormulaContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, _, admin := recordFixture(t, fstest.MapFS{
-		"definition/objects/Order.json": {Data: definition},
-		"definition/objects/Line.json":  {Data: []byte(`{"fields":{"unknown":{"type":"boolean"},"emptyText":{"type":"short_text"},"price":{"type":"decimal"},"active":{"type":"boolean"}}}`)},
-	})
+	f := publishedFactoryFixture(t)
 	ctx := t.Context()
+	docs := map[string]json.RawMessage{
+		"Order": definition,
+		"Line":  json.RawMessage(`{"fields":{"unknown":{"type":"boolean"},"emptyText":{"type":"short_text"},"price":{"type":"decimal"},"active":{"type":"boolean"}}}`),
+	}
+	if _, err := f.catalog.SubmitAs(ctx, f.actor, f.base, docs); err != nil {
+		t.Fatal(err)
+	}
+	repo, admin := f.repo, f.actor
 	var refs []any
 	for i, price := range []string{"10.25", "20.5"} {
 		line, err := repo.Create(ctx, admin, "Line", records.Change{Values: map[string]any{"name": []string{"А", "Б"}[i], "price": price, "active": i == 0}})
@@ -226,29 +233,76 @@ func TestFormulaContract(t *testing.T) {
 			check("recalculated", current.Values)
 		}
 	}
-	for _, tc := range cases {
-		predicate := map[string]any{"expr": tc.source, "op": "eq", "value": tc.want}
-		if tc.want == nil {
-			delete(predicate, "value")
-			predicate["op"] = "isNull"
-		}
-		raw, err := json.Marshal(predicate)
-		if err != nil {
-			t.Fatal(err)
-		}
-		condition, err := expressions.Parse(raw, "")
-		if err != nil {
-			t.Fatal(string(raw), err)
-		}
-		truth, err := (expressions.Environment{Now: time.Now()}).Evaluate(condition, resolve)
-		if err != nil || truth != expressions.True {
-			t.Errorf("Go condition %s: %v, truth %v", raw, err, truth)
-		}
-		page, err := repo.Query(ctx, admin, root.Object, records.Query{Filter: raw, Fields: []string{"name"}})
-		if err != nil || len(page.Items) != 1 {
-			t.Errorf("filter %s: %v, matches %d", raw, err, len(page.Items))
+	checkFilters := func() {
+		t.Helper()
+		for _, tc := range cases {
+			predicate := map[string]any{"expr": tc.source, "op": "eq", "value": tc.want}
+			if tc.want == nil {
+				delete(predicate, "value")
+				predicate["op"] = "isNull"
+			}
+			raw, err := json.Marshal(predicate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			condition, err := expressions.Parse(raw, "")
+			if err != nil {
+				t.Fatal(string(raw), err)
+			}
+			truth, err := (expressions.Environment{Now: time.Now()}).Evaluate(condition, resolve)
+			if err != nil || truth != expressions.True {
+				t.Errorf("Go condition %s: %v, truth %v", raw, err, truth)
+			}
+			page, err := repo.Query(ctx, admin, root.Object, records.Query{Filter: raw, Fields: []string{"name"}})
+			if err != nil || len(page.Items) != 1 {
+				t.Errorf("filter %s: %v, matches %d", raw, err, len(page.Items))
+			}
 		}
 	}
+	checkFilters()
+	// A new virtual result over a historical zero is diagnostic on reads.
+	// Compare the addressed failure as well as the successful programs.
+	fields["diagnostic"] = map[string]any{"type": "expression", "settings": map[string]any{"expressionTemplate": map[string]any{"source": "8 / {zero}"}}}
+	docs["Order"], err = json.Marshal(map[string]any{"fields": fields, "relations": map[string]any{"lines": map[string]any{"targets": []string{"Line"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.catalog.SubmitAs(ctx, admin, f.catalog.Snapshot().Digest(), docs); err != nil {
+		t.Fatal(err)
+	}
+	checkGraph := func(stage string) {
+		t.Helper()
+		current, err := repo.Get(ctx, admin, root.Object, root.ID)
+		if err != nil || len(current.Warnings) != 1 || current.Warnings[0].Code != "calculation_division_by_zero" || current.Warnings[0].Field != "diagnostic" {
+			t.Fatal(stage, err, current.Warnings)
+		}
+		check(stage, current.Values)
+		preview, err := repo.ProjectDraft(ctx, admin, records.Node{Object: root.Object, ID: root.ID, Version: current.Version}, nil, nil)
+		if err != nil || len(preview.Preview) != 1 || len(preview.Issues) != 1 || preview.Issues[0].Code != "calculation_division_by_zero" || preview.Issues[0].Field != "diagnostic" {
+			t.Fatal(stage, err, preview.Issues)
+		}
+		check(stage+" draft", preview.Preview[0].Values)
+	}
+	checkGraph("before upgrade")
+	// The same persisted graph is read after upgrading the legacy source
+	// files and then starting a fresh publisher from PostgreSQL alone.
+	db := f.db
+	start := func(directory string) *publication.Service {
+		return publication.New(resources.Factory(), instance.NewFiles(directory, f.state), publication.Acceptance{
+			Verify: db.VerifyCatalog, Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles,
+			Layers: db.CatalogLayers, LegacyACL: db.LegacyRecordACL, FieldHasValues: db.FieldHasValues,
+		}, db.PrepareRecordModel)
+	}
+	if err := start(f.dir).Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted := start(t.TempDir())
+	if err := restarted.LoadAccepted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repo = db.Records(restarted.Snapshot)
+	checkGraph("restart")
+	checkFilters()
 }
 
 func TestFormulaContractIndexedFailure(t *testing.T) {

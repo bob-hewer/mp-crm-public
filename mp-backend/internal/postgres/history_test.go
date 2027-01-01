@@ -534,3 +534,12 @@ func TestRecordHistoryIncrementalMembership(t *testing.T) {
 	change("links", project, true, one, both)
 	change("links", project, false, both, one)
 }
+
+func TestRecordHistoryHonorsShowInFeed(t *testing.T) {
+	r, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Topic.json": {Data: []byte(`{"fields":{"note":{"type":"short_text","settings":{"showInFeed":false}}}}`)}})
+	row := fCreate(t, r, p, "Topic", map[string]any{"name": "Topic", "note": "Card only"})
+	page, err := r.History(t.Context(), p, records.Ref{Object: "Topic", ID: row.ID}, records.HistoryQuery{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].After["name"] != "Topic" || page.Items[0].After["note"] != nil || row.Values["note"] != "Card only" {
+		t.Fatalf("history and record: %v %+v %+v", err, page, row)
+	}
+}

@@ -146,6 +146,20 @@ func (s *Service) UploadPreparedAttachment(ctx context.Context, src io.Reader, r
 // prepare may inspect the staged bytes and reserve destinations. The path
 // is private to the service and valid only for the lifetime of this call.
 func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, attachment bool, prepare func(context.Context, File, string) error) (File, error) {
+	return s.uploadAs(ctx, purpose, identity.New(), src, attachment, prepare)
+}
+
+// RestoreAttachment retains an immutable file identity shared by records,
+// image variants and history. Reserve must atomically claim a previously
+// unused ID before the first write. Paths and destinations remain local.
+func (s *Service) RestoreAttachment(ctx context.Context, id string, src io.Reader, reserve func(context.Context, File) error) (File, error) {
+	if !identity.Valid(id) || reserve == nil {
+		return File{}, ErrInvalid
+	}
+	return s.uploadAs(ctx, Files, id, src, true, func(ctx context.Context, f File, _ string) error { return reserve(ctx, f) })
+}
+
+func (s *Service) uploadAs(ctx context.Context, purpose, id string, src io.Reader, attachment bool, prepare func(context.Context, File, string) error) (File, error) {
 	if !ValidPurpose(purpose) || src == nil {
 		return File{}, ErrInvalid
 	}
@@ -158,7 +172,7 @@ func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, att
 		return File{}, err
 	}
 	defer os.Remove(path)
-	f := File{ID: identity.New(), Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
+	f := File{ID: id, Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
 	if attachment {
 		// A draft may never be saved, and a direct create may not yet
 		// have an ID or a title. Publish a named path only after binding.

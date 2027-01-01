@@ -5,6 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { TransitionDialog } from './TransitionDialog'
+import { RecordRequestError } from '../records'
 import { Analytics, Board } from './Boards'
 import { withOptionColor } from './RecordColors'
 import { automaticSlot, boardFields, boardPreset, boardTerms, dropPosition, moveCard, readBoard } from './board-model'
@@ -563,4 +565,24 @@ it('formats a system timestamp in the analytics caption but keeps the original i
   fireEvent.click(await screen.findByRole('button', { name: /12\/15\/2026, 03:55.*173/ }))
   await screen.findByText('Acme')
   expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).query).toMatchObject(drilldown)
+})
+
+it('keeps independent transition failures on untouched fields while correcting the first input', async () => {
+  const model = { ...schema, fields: { ...schema.fields,
+    reason: { ...common, type: 'short_text', attributes: [{ ...attribute, key: 'reason' }] } } }
+  function Form() {
+    const [error, setError] = useState<unknown>(new RecordRequestError(400, 'invalid_record', [
+      { field: 'name', code: 'required' }, { field: 'reason', code: 'max_length', params: { maxLength: 10 } },
+    ]))
+    return <TransitionDialog {...props} schema={model} row={{ ...row, object: 'Deal' }} required={['name', 'reason']}
+      title="Review" pending={false} error={error} close={vi.fn()} clear={() => setError(undefined)} submit={vi.fn()} />
+  }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <Form />
+  </QueryClientProvider></I18nProvider>)
+  const [name, reason] = await screen.findAllByRole('textbox')
+  expect(reason).toHaveAccessibleDescription(/10/)
+  await userEvent.type(name, 'A')
+  expect(name).not.toHaveAttribute('aria-invalid', 'true')
+  expect(reason).toHaveAccessibleDescription(/10/)
 })

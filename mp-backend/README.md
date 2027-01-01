@@ -74,7 +74,7 @@ If the development installer stopped, rerun `bash scripts/dev/test-up.sh` after 
 For a standard Compose installation, use the [host backup CLI](../docs/OPERATIONS.md#backup-and-recovery) to manage the pause, create a physical copy and verify an isolated recovery. The backup excludes storage contents. For manual maintenance use the following steps.
 
 1. Run `mpcrm maintenance enter`. Wait for exit code 0 and `applicationState=maintenance` in `mpcrm --output ndjson status`. If the command disconnects, check status and repeat `enter` to confirm. Never start a copy during `draining` or `maintenance_failed`, on an error or while the socket is unavailable.
-2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers. Preserve the private state, custom metadata, database and drafts in Redis. See [session storage recovery](#session-storage-recovery) for restore limitations.
+2. Keep the pause in place for the whole copy. Both reads and writes through this daemon stop. Its workers and data connections are closed. PostgreSQL, Redis and other writers are outside this command's control. Coordinate all independent writers. Preserve the private state, PostgreSQL database and drafts in Redis. Include legacy metadata files for installations awaiting migration. See [session storage recovery](#session-storage-recovery) for restore limitations.
 3. During the copy use only `mpcrm status`. The CLI remains available after a restart with the same state directory. A failed healthcheck is expected while paused. After the copy run `mpcrm maintenance leave` and confirm `ready` and both connection probes.
 
 Commands such as `mpcrm migrate status` and `mpcrm cache clear` can open temporary connections. Keep those actions outside the copy window.
@@ -101,7 +101,7 @@ For direct workflow requests, enter the allowed HTTPS origins in `WORKFLOW_HTTP_
 
 Set or reset the optional upload, session and sign-in limits in the same table. **Save** checks all edits and restarts CRM services when required. The reserved idle threshold alone needs no restart. The new limits apply to new uploads, new sessions and subsequent sign-in failures. Existing files, sessions and active restrictions keep their original policies. Empty limit values in the process or file are invalid. For `HTTP_TRUSTED_PROXY`, [prepare the forwarding route](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy) first.
 
-Rows marked **Installation operator only** are read-only. Select the environment file, private state, control socket, certificate paths, local storage, metadata, HTTP listener and default public route at startup. Prepare compatible files, volumes and permissions before moving any directory. Use `HTTP_TRUSTED_ORIGIN` in CRM to change the effective browser origin without changing the deployed route.
+Rows marked **Installation operator only** are read-only. Select the environment file, private state, control socket, certificate paths, local storage, legacy metadata source, HTTP listener and default public route at startup. Prepare compatible files, volumes and permissions before moving any directory. Use `HTTP_TRUSTED_ORIGIN` in CRM to change the effective browser origin without changing the deployed route.
 
 | Setting | Meaning |
 | --- | --- |
@@ -118,7 +118,7 @@ Rows marked **Installation operator only** are read-only. Select the environment
 | `STORAGE_DIR` | Absolute [local storage path](../docs/architecture/GO_STORAGE.md#installation-and-backup). Compose uses `/data/mpcrm/storage`. |
 | `MP_EXPRESSION_MAX_HOPS` | Optional number of relationship hops in [expression paths](../docs/architecture/CALCULATIONS.md#relationship-depth), whole number 0–2147483647, default `2`. After restart, the deepest active saved path raises the effective limit if needed. |
 | `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB (1–8589934591), default `200`. Applies to new files only. |
-| `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
+| `METADATA_DIR` | Optional directory of legacy sources for [migration](../docs/OPERATIONS.md#catalog-migration). Defaults to `/data/mpcrm/custom/metadata` in development Compose, `mpcrm-data/custom/metadata` in a native checkout and `custom/metadata` under the installation state for standalone or production processes. Keep the original path available until migration finishes. |
 | `SESSION_TTL_MINUTES` | Whole minutes (1–153722867), default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Whole minutes (0–153722867), default `60`. Reserved for future use. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
@@ -176,11 +176,9 @@ If browser IAM returns 503, check the server logs and PostgreSQL connectivity. T
 
 ### Custom files and persistent data
 
-A signed-in administrator can use the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object). Saving publishes object definitions under `./mpcrm-data/custom/metadata/definition/objects/` and [record access policies](../docs/architecture/ACL.md#managing-a-policy) under `./mpcrm-data/custom/metadata/acl/objects/`. Each file belongs to one object. Factory properties with no local change stay inherited. The daemon also needs write access to role and resource ACLs in the instance directory. The [role lifecycle](../docs/architecture/ACL.md#role-templates-creation-and-migration) describes initialization, editing and upgrades.
+A signed-in administrator uses the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object) and [record access policies](../docs/architecture/ACL.md#managing-a-policy). PostgreSQL stores the active catalog, inherited factory definitions, installation overrides and role rules. See the [role lifecycle](../docs/architecture/ACL.md#role-templates-creation-and-migration) and [operator commands](../docs/architecture/GO_CLI.md#metadata). The installer handles [conversion from older files](../docs/OPERATIONS.md#catalog-migration).
 
-The [metadata commands](../docs/architecture/GO_CLI.md#metadata) let a trusted local operator inspect and publish definitions. Avoid editing files during a manager save. After an intentional file edit on a running installation, use `mpcrm metadata apply`. If pending changes block startup, follow the [migration procedure](#migrations-and-maintenance).
-
-Keep the metadata installation marker under `$XDG_STATE_HOME/mpcrm/metadata` (by default `~/.local/state/mpcrm/metadata`) with the corresponding database. Compose stores it on the installation-state volume. Preserve the custom metadata directory with that database and marker. Preserve the complete installation state, including the keys in `filestore` and `webhooks`. A SQL dump alone cannot restore the installation. Keep instance files and secrets out of Git and retain independent backups outside the checkout.
+Keep the installation marker under `$XDG_STATE_HOME/mpcrm/metadata` (by default `~/.local/state/mpcrm/metadata`) with the corresponding database. Compose stores it in private installation state. Preserve the complete state, including the keys in `filestore` and `webhooks`. A SQL dump alone cannot restore the installation. Keep instance files and secrets out of Git and retain [independent backups](../docs/OPERATIONS.md#backup-and-recovery) outside the checkout.
 
 `docker compose down` retains data. **Adding `-v` removes the named volumes, including the databases.** Reuse the same Compose project name to reuse those volumes. Set `COMPOSE_PROJECT_NAME` per checkout if directory names would collide on one Docker host.
 
@@ -207,7 +205,7 @@ mpcrm status
 
 Add the export to your shell profile if needed in new terminals. For a build that stays in the checkout, use `go build -o bin/mpcrm ./cmd` and run `./bin/mpcrm`.
 
-Configure a dedicated PostgreSQL database and Redis service. Use separate private state, metadata and local storage for each installation. For local services set `DB_HOST` and `REDIS_HOST` to `127.0.0.1` and supply their listening ports and credentials. Avoid running two daemons against the same installation. Set `HTTP_ENABLED=true` to serve the APIs on `127.0.0.1:3200`. HTTP is off by default for a native process.
+Configure a dedicated PostgreSQL database and Redis service. Use separate private state and local storage for each installation. For local services set `DB_HOST` and `REDIS_HOST` to `127.0.0.1` and supply their listening ports and credentials. Avoid running two daemons against the same installation. Set `HTTP_ENABLED=true` to serve the APIs on `127.0.0.1:3200`. HTTP is off by default for a native process.
 
 Run `mpcrm start` in the foreground and issue commands in another terminal. Ctrl+C starts an orderly shutdown. To run in the background instead, use the following commands.
 
@@ -257,6 +255,6 @@ The [Compose suite](../scripts/dev/test-go-container.sh) also exercises foregrou
 
 ## Upgrading record keys
 
-Before changing [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), [pause the application](#pausing-for-a-backup), stop independent writers and back up the database, metadata and installation state together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve incompatible definitions explicitly. Schema changes can rebuild indexes even when the effective metadata digest is unchanged. Allow for the required time and disk space.
+Before changing [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), [pause the application](#pausing-for-a-backup), stop independent writers and back up the database and installation state together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve incompatible definitions explicitly. Schema changes can rebuild indexes even when the effective metadata digest is unchanged. Allow for the required time and disk space.
 
 Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. Manager clients write `settings.indexes.fields` and `settings.indexes.groups`. Record clients read the [scoped indexes](../docs/architecture/QUERY_API_GO.md#record-schema-for-editors) in both APIs.

@@ -1,5 +1,5 @@
 import { Tooltip } from '@base-ui/react/tooltip'
-import { useContext, useId, useState, type ComponentPropsWithRef, type ReactElement } from 'react'
+import { useContext, useEffect, useId, useState, type ComponentPropsWithRef, type ReactElement } from 'react'
 import { ControlPortalContext, popupSurface } from './control-portal'
 
 const surfaces = {
@@ -35,6 +35,16 @@ export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pi
   // Explicit activation takes over from hover. Escape must release both.
   if (active && (pinned || managed)) setActive(false)
   const open = (pinned || (!managed && active)) && !!content
+  // The focused control can consume Escape before Base UI sees it.
+  // Close any independently hovered hint on the same keystroke.
+  useEffect(() => {
+    if (!active) return
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.isComposing) setActive(false)
+    }
+    document.addEventListener('keydown', escape, true)
+    return () => document.removeEventListener('keydown', escape, true)
+  }, [active])
   return (
     <Tooltip.Root open={open} disableHoverablePopup={!hoverable} onOpenChange={(next, details) => {
       if (pinned || managed) return

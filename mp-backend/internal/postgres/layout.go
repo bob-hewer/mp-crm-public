@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
@@ -164,7 +163,7 @@ func (t *recordTx) editLayout(object string) error {
 	return nil
 }
 func (r *RecordRepository) PutLayout(ctx context.Context, p iam.Principal, object, key string, input records.Layout) (records.Layout, error) {
-	if input.Version < 0 || len(input.Content) == 0 || len(input.Content) > 1<<20 || !json.Valid(input.Content) || len(input.Fields) > 1000 || input.Fields == nil {
+	if !input.ValidContent() {
 		return records.Layout{}, records.ErrInvalid
 	}
 	var version int64
@@ -175,12 +174,8 @@ func (r *RecordRepository) PutLayout(ctx context.Context, p iam.Principal, objec
 		if input.Revision != t.cat.Digest() {
 			return records.ErrConflict
 		}
-		seen := map[string]bool{}
-		for _, field := range input.Fields {
-			if seen[field] || !records.ReadableField(t.cat, p, object, field) {
-				return records.ErrInvalid
-			}
-			seen[field] = true
+		if !input.ValidFields(t.cat, p, object) {
+			return records.ErrInvalid
 		}
 		var err error
 		if input.Version == 0 {
@@ -217,17 +212,4 @@ func (r *RecordRepository) DeleteLayout(ctx context.Context, p iam.Principal, ob
 		}
 		return t.advancePresentation("live.layout", "")
 	})
-}
-
-func verifyLayoutFields(ctx context.Context, tx pgx.Tx, blocked map[string]map[string]bool) error {
-	for object, fields := range blocked {
-		var used bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+layouts+" WHERE object_key=$1 AND ($2 OR fields && $3::text[]))", object, fields[""], sortedKeys(fields)).Scan(&used); err != nil {
-			return err
-		}
-		if used {
-			return metadata.InvalidSetting("archive_dependency", nil, fmt.Errorf("%w: archive referenced by layout", metadata.ErrInvalidChange))
-		}
-	}
-	return nil
 }

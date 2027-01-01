@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 6,
+  "RevisionVersion": 7,
   "relation": "one",
   "attributes": [
     {
@@ -34,8 +34,7 @@
       "kind": "text",
       "choices": [
         "editable",
-        "read_only",
-        "read_only_after_create"
+        "read_only"
       ]
     },
     "api": {
@@ -78,6 +77,9 @@
       "kind": "conditions"
     },
     "allowCreateRelation": {
+      "kind": "boolean"
+    },
+    "visible": {
       "kind": "boolean"
     }
   }

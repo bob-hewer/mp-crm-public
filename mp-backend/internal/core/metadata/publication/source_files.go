@@ -109,21 +109,7 @@ func versionFile(file string, raw, prior []byte) ([]byte, error) {
 			rev = n + 1
 		}
 	}
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	content := fmt.Appendf(nil, `{"FormatVersion":%d,"RevisionVersion":%d`, format, rev)
-	if len(encoded) > 2 {
-		content = append(content, ',')
-		content = append(content, encoded[1:len(encoded)-1]...)
-	}
-	content = append(content, '}')
-	var formatted bytes.Buffer
-	if err = json.Indent(&formatted, content, "", "  "); err != nil {
-		return nil, err
-	}
-	return append(formatted.Bytes(), '\n'), nil
+	return metadata.CanonicalDocument(body, format, int(rev))
 }
 
 // Finalize normalized and recovered files together. Never advance on a no-op

@@ -72,15 +72,21 @@ function Failure({ dark, error, reload, deleting, autosave, retry, persistent }:
   const { action, b, t, problem, i18n } = useBuilderLabels(dark)
   const items = error instanceof RecordRequestError ? error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  function dependency(issue: RecordRequestError['issues'][number]) {
+    const { location, kind } = issue.params ?? {}
+    if (issue.code !== 'archive_dependency' || typeof location !== 'string' ||
+      typeof kind !== 'string' || !['filter', 'sort', 'layout', 'total', 'relation', 'formula', 'workflow', 'rule'].includes(kind)) return
+    return [issue.object, issue.field, b('dependency.' + kind), location].filter(Boolean).join(' · ')
+  }
   const special = (issue: RecordRequestError['issues'][number]) =>
-    issue.code === 'migration_required' ? b('migrationRequired') :
+    dependency(issue) ?? (issue.code === 'migration_required' ? b('migrationRequired') :
       issue.code === 'reserved_name' && issue.field && reservedFieldKey(issue.field) ? b('reservedField') :
       issue.code === 'reserved_name' && !issue.field ? b('deletedKey') :
-      deleting && issue.code === 'archive_dependency' ? b('deleteBlocked') : undefined
+      deleting && issue.code === 'archive_dependency' ? b('deleteBlocked') : undefined)
   const message = items.length === 1 ? special(items[0]) :
     !items.length && deleting && error instanceof RecordRequestError && error.code === 'invalid_metadata_change' ? b('deleteBlocked') : undefined
   const title = message ?? (error instanceof ImpreciseSource ? b('precisionRisk') : items.length ? b('invalidChange') : problem(error))
-  const description = !message && items.length ? items.map(item => [
+  const description = !message && items.length ? items.map(item => dependency(item) ?? [
     item.object, item.path || item.field, special(item) ?? (Object.hasOwn(messages.en, item.code)
       ? describeIssue(item, labels) : labels('invalid_metadata_change')),
   ].filter(Boolean).join(' · ')).join(' ') : undefined
@@ -241,26 +247,27 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
   item: ObjectSummary; revision: string; close: () => void; reload: () => void; deleting: boolean
 }) {
   const { primary, t, b } = useBuilderLabels(dark)
-  const source = useObjectSource(item.key, revision, csrfToken, true)
+  const source = useObjectSource(item.key, revision, csrfToken, item.instance !== false)
+  const document = item.instance === false ? item.overrideSource : source.data
   const publish = usePublication(item.key, csrfToken, key => { close(); return onPublished(key) })
   const archived = setting(item, 'archived')?.value === true
   const command = b(deleting ? 'deleteObject' : archived ? 'restoreObject' : 'archiveObject')
   const title = command + ' · ' + caption(item)
-  const mismatch = source.data && (source.data.settings?.deleted === true || (source.data.settings?.archived === true) !== archived)
+  const mismatch = document && item.instance !== false && (document.settings?.deleted === true || (document.settings?.archived === true) !== archived)
   const error = source.error ?? publish.error ?? (mismatch && new RecordRequestError(409))
   const busy = publish.isPending
   function submit() {
-    if (busy || !source.data || error) return
-    const settings = { ...source.data.settings }
+    if (busy || !document || error) return
+    const settings = { ...document.settings }
     if (deleting) {
       delete settings.archived
       settings.deleted = true
     } else settings.archived = !archived
-    publish.mutate({ revision, objects: { [item.key]: { ...source.data, settings } } })
+    publish.mutate({ revision, objects: { [item.key]: { ...document, settings } } })
   }
   return <SettingsDialog dark={dark} title={title} busy={busy} explicit onClose={close} cancelLabel={t('cancel')}
     actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: 'danger' } : primary}
-      disabled={!source.data} onClick={submit} />}>
+      disabled={!document} onClick={submit} />}>
     <CrmValue fieldType="text" label={b('key')} value={item.key} />
     {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
     {error && <Failure dark={dark} error={error} deleting={deleting} reload={() => { close(); reload() }} />}
@@ -416,7 +423,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const [accepted, accept] = useState<typeof snapshot>()
   const [published, remember] = useState<{ draft: Publication; body: Publication }>()
   const lastWrite = useRef<{ draft: Publication; body: Publication; snapshot: typeof snapshot }>(undefined)
-  const [reconciling, setReconciling] = useState(false)
+  const [rebase, setRebase] = useState<{ snapshot: typeof snapshot; base: Publication; proposal: Publication }>()
   const [review, setReview] = useState(false)
   const [queuedReview, setQueuedReview] = useState<{ snapshot: typeof snapshot; conflicts: SettingConflict[] }>()
   const [dialogs, setDialogs] = useState(0)
@@ -722,28 +729,30 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function compare() {
     const local = publication()
-    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
-      auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
+    const previous = rebase?.snapshot === snapshot ? rebase : undefined
+    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={previous?.base ?? baseline(local)} proposal={previous?.proposal ?? local}
+      onReview={setReview} reload={reload} retry={(body, base) => {
         attempted.current = snapshot
         lastWrite.current = { draft: local, body, snapshot }
-        setReconciling(true)
+        setRebase({ snapshot, base, proposal: body })
         publish.mutate(body)
       }} />
   }
-  function submit(inBackground = false, reviewed = false) {
+  function submit(inBackground = false, reviewed?: Publication) {
     check(true)
     if (busy || invalid) return
     attempted.current = snapshot
     if (!definitionDirty && placements.size) return tablesPublication.mutateAsync(revision.current)
     const local = publication()
-    const { value: body, conflicts } = pending(local)
+    const { value, conflicts } = pending(local)
+    const body = reviewed ?? value
     if (conflicts.length && !reviewed) {
       setQueuedReview({ snapshot, conflicts })
       return
     }
     setQueuedReview(undefined)
     lastWrite.current = { draft: local, body, snapshot }
-    setReconciling(false)
+    setRebase(undefined)
     if (inBackground) {
       setPlanFailure(undefined)
       setFailedPlanSnapshot(undefined)
@@ -830,8 +839,8 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     </>}
     {checked && (tab !== 'settings' && (!!keyIssue || !!titleIssue || !name.trim()) || problems.some(Boolean)) &&
       <Alert dark={dark} tone="error" title={b('checkFields')} />}
-    {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts}
-      reload={reload} retry={() => submit(prepare && !!background, true)?.catch(() => {})} /> :
+    {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts} value={pending(publication()).value}
+      reload={reload} retry={body => submit(prepare && !!background, body)?.catch(() => {})} /> :
       confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => dismiss(publish.error)}

@@ -45,7 +45,7 @@ The Go backend exposes the following capabilities through its APIs. The links de
 
 | Area | Available capabilities |
 | --- | --- |
-| [Data modeling](docs/architecture/GO_METADATA.md) | Define objects, typed fields, options, relations and indexes. Extend the factory definitions with instance-specific files. |
+| [Data modeling](docs/architecture/GO_METADATA.md) | Define objects, typed fields, options, relations and indexes. Save installation overrides in PostgreSQL. |
 | [Records](docs/architecture/RECORDS.md) | Create and edit records, work on related records in a draft, preview changes and submit a group of edits together. |
 | [Browser editors](docs/architecture/LAYOUTS.md) | Arrange fields and related tables on the card. Write rich descriptions, track checklist items and [preview calculations](docs/architecture/CALCULATIONS.md#live-card-results) while editing. [Check edits](docs/architecture/FIELD_VALUES_GO.md#browser-editor) to a record, a private draft or a relation before saving. |
 | [Queries](docs/architecture/QUERY_API_GO.md) | Select fields, filter, sort and page through records. Read related values, calculations, lookups and rollups. |
@@ -108,7 +108,7 @@ Expect `install` to exit with code 0, the other five services to be healthy and 
 
 Open [http://localhost:3200](http://localhost:3200) with the default settings or use your configured hostname and port. Keep access private while [registering the first administrator](docs/OPERATIONS.md#creating-the-first-administrator). Registration takes you directly to the workspace. No administrator password ships with the application.
 
-Keep this [local test build](docs/DEVELOPMENT.md#reusing-the-test-build) running for everyday work. React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. For startup after a host reboot, configure [automatic restart](docs/DEVELOPMENT.md#automatic-restart). Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, custom files and private state together.
+Keep this [local test build](docs/DEVELOPMENT.md#reusing-the-test-build) running for everyday work. React source changes reload through Vite. Rerun the start command with `--build` after changes to Go code, container scripts or frontend dependencies. For startup after a host reboot, configure [automatic restart](docs/DEVELOPMENT.md#automatic-restart). Stop the project with `bash scripts/dev/test-down.sh`. Its volumes persist. Keep the checkout, project name, storage and private state together.
 
 ### Standalone backend preview
 
@@ -138,7 +138,7 @@ The current Compose project uses [mp-backend](mp-backend/) and [mp-frontend](mp-
 | --- | --- |
 | Backend | [Go 1.27](mp-backend/go.mod), `net/http`, coder/websocket, Cobra and pflag. One `mpcrm` binary runs the daemon and provides a [private Unix socket CLI](docs/architecture/GO_CLI.md#process-control), including `mpcrm start -d` for a native detached start. |
 | Authentication | Argon2id password verification, server-side browser sessions, CSRF checks and dedicated Bearer keys for the [integration API](docs/architecture/INTEGRATIONS.md). |
-| Records and jobs | PostgreSQL 19 with pgx v5 stores records, memberships, history and jobs. [Metadata files](docs/architecture/GO_METADATA.md) define schemas and role policies. Redis 8 with go-redis v9 stores private creation drafts and selected caches. The daemon runs [scheduled work](docs/architecture/GO_JOBS.md) with robfig/cron. |
+| Records and jobs | PostgreSQL 19 with pgx v5 stores records, memberships, history and jobs. The same database holds the [catalog and role policies](docs/architecture/GO_METADATA.md). Redis 8 with go-redis v9 stores private creation drafts and selected caches. The daemon runs [scheduled work](docs/architecture/GO_JOBS.md) with robfig/cron. |
 | Data exchange | Standard CSV support, Excelize for XLSX, decimal arithmetic with shopspring/decimal, OpenAPI 3.1 contracts, WebSocket events and Web Push. |
 | File services | A PostgreSQL catalog and [storage adapters](docs/architecture/STORAGE_ADAPTERS.md) for local files, S3, WebDAV, Google Drive and Yandex Disk. Record images accept JPEG, PNG, GIF and WebP. |
 | Browser | [React 19 and TypeScript 6](mp-frontend/package.json), Vite 8, React Router 8, TanStack Query 5, Lingui 6 and Zod 4. |

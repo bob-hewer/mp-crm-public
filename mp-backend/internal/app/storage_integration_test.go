@@ -234,17 +234,12 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	transfer("GET", "/api/v1/storage/logs/"+receipt.ID, nil, 403)
 	// Publish a local backup policy. Access takes effect on the existing key,
 	// but it still cannot use the scope it was never issued.
-	aclDir := filepath.Join(instance, "acl", "files")
-	if err := os.MkdirAll(aclDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	backupACL := fmt.Sprintf(`{"grants":{"%[1]s/read":{},"%[1]s/create":{}}}`, core.GeneralRoleID)
-	if err := os.WriteFile(filepath.Join(aclDir, "backups.json"), []byte(backupACL), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := catalog.Publish(ctx); err != nil {
-		t.Fatal(err)
-	}
+	var transfers records.Row
+	web.call("POST", web.recordsPath("Role"), map[string]any{"values": map[string]any{"name": "Storage transfer", "key": "storageTransfer", "users": []map[string]string{{"id": key.UserID}}}}, 201, &transfers)
+	web.grantRole("storageTransfer", func(def *core.RoleTemplate) {
+		def.Files["backups"]["read"] = true
+		def.Files["backups"]["create"] = true
+	}, nil)
 	transfer("GET", "/api/v1/storage/backups/"+receipt.ID, nil, 404)
 	transfer("POST", "/api/v1/storage/backups", payload, 403)
 	// Publish a create-only log grant while keeping the existing backup grant.
@@ -256,12 +251,10 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	transfer("POST", basePath+"logs", payload, 403)
 	setLogPolicy := func(grant string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(aclDir, "logs.json"), []byte(fmt.Sprintf(`{"grants":{"%s/%s":{}}}`, core.GeneralRoleID, grant)), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := catalog.Publish(ctx); err != nil {
-			t.Fatal(err)
-		}
+		web.grantRole("storageTransfer", func(def *core.RoleTemplate) {
+			def.Files["logs"]["read"] = grant == "read"
+			def.Files["logs"]["create"] = grant == "create"
+		}, nil)
 	}
 	setLogPolicy("create")
 	// The built-in disk is permanent even when all three purposes have moved.
@@ -280,7 +273,7 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	var backupKey iam.RecordKeyGrant
 	web.call("POST", keys, map[string]any{"name": "Backup client", "scopes": []string{"storage:backups:write", "storage:backups:read"}}, 201, &backupKey)
 	callTransfer(backupKey.Token, "POST", basePath+"backups", payload, 403)
-	role := web.get("Role", core.GeneralRoleID)
+	role := web.get("Role", transfers.ID)
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), role.ID, backupKey.UserID, role.Version), nil, 200, &assigned)
 	var backupFile storage.File
 	if err := json.Unmarshal(callTransfer(backupKey.Token, "POST", basePath+"backups", payload, 201), &backupFile); err != nil {
@@ -340,6 +333,7 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		t.Fatalf("worker acknowledged an incorrect primary: %v", err)
 	}
 	checkStorageAccessRecovery(t, web, remote, transfer)
+	assigned = web.get("Role", core.GeneralRoleID)
 	web.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), nil, 204, nil)
 	transfer("GET", files+"/"+receipt.ID, nil, 403)
 	web.call("DELETE", keys+"/"+key.ID, nil, 204, nil)

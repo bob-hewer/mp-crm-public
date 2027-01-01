@@ -30,9 +30,14 @@ const definition = z.strictObject({
   fields: z.record(z.string(), z.looseObject({ type: z.string(), settings: values.optional() })).optional(),
   relations: values.optional(),
 })
+// A factory override may contain one property without restating the field type.
+// Complete instance definitions are still required on the export boundary.
+const sparseDefinition = definition.extend({
+  fields: z.record(z.string(), z.looseObject({ type: z.string().optional(), settings: values.optional() })).optional(),
+})
 const managerObject = z.object({
   key: objectKey, instance: z.boolean().optional(), open: z.boolean(), addFields: z.boolean(), addRelations: z.boolean(),
-  overrideSource: definition.optional(),
+  overrideSource: sparseDefinition.optional(),
   fields: managerField.array().optional(), properties: property.array().optional(),
 })
 const revision = z.string().regex(/^[0-9a-f]{64}$/)
@@ -73,7 +78,7 @@ export const exported = z.strictObject({
   catalogs: z.record(z.guid(), optionCatalog).optional(),
   objects: z.record(objectKey, definition), records: z.array(z.never()).length(0),
 })
-export type Definition = z.infer<typeof definition>
+export type Definition = z.infer<typeof sparseDefinition>
 export type Manager = z.infer<typeof manager> & {
   optionCatalogs: Record<string, z.infer<typeof optionCatalogs>[string] & { displayName?: string }>
 }
@@ -495,7 +500,7 @@ export function compileFields(source: Definition, label: string | undefined, add
     else if (field.when) config.rules = { ...objectValue(config.rules), required: [{ field: field.when, op: 'eq', value: true }] }
     else if (field.required) config.required = true
     if (field.catalog) config.optionSource = { kind: 'catalog', catalogId: field.catalog }
-    else if (field.type === 'enum' || field.type === 'multi_enum') {
+    else if (field.options.length || field.type === 'enum' || field.type === 'multi_enum') {
       const options = field.options
       config.options = options
       if (field.pipeline) {
@@ -512,7 +517,7 @@ export function compileFields(source: Definition, label: string | undefined, add
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
 }
 
-function boardFieldAvailable({ settings }: FieldDefinition) {
+export function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
 }
@@ -521,7 +526,7 @@ export function canGroupBoard(field: FieldDefinition) {
   return boardFieldAvailable(field) && field.type === 'enum'
 }
 
-function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
+export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
   const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
   if (field?.type === 'currency' && !field.settings?.currency) return ['count']
   if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {
@@ -552,7 +557,7 @@ export function normalizeViewBindings({ settings, fields }: Definition) {
   // Generated fields may be absent from an authored definition. The server
   // also owns the result kind of a computed field.
   const total = typeof settings.kanbanTotalField === 'string' ? fields[settings.kanbanTotalField] : undefined
-  if (total && (!boardFieldAvailable(total) || fieldKinds.some(kind => kind === total.type) && !computed.has(total.type) &&
+  if (total && (!boardFieldAvailable(total) || fieldKinds.some(kind => kind === total.type) && total.type && !computed.has(total.type) &&
       !boardTotalOperations(total).includes(String(settings.kanbanTotalOperation)))) {
     delete settings.kanbanTotalField
     delete settings.kanbanTotalOperation
@@ -563,7 +568,7 @@ export const accessLevel = z.enum(['none', 'own', 'group', 'all'])
 const grantScope = accessLevel.exclude(['none'])
 const levels = z.record(z.string(), accessLevel)
 export const policy = z.looseObject({
-  revision, defaultRoleId: z.guid(), availableScopes: grantScope.array(),
+  revision, defaultRoleId: z.guid(), protectedRoleIds: z.guid().array().optional(), availableScopes: grantScope.array(),
   ownerField: z.string().optional(), groupField: z.string().optional(),
   grants: z.array(z.looseObject({
     roleId: z.guid(), action: z.string(), scope: grantScope, fields: z.string().array().optional(),

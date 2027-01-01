@@ -72,3 +72,10 @@ test('reject invalid descriptors including unused arguments and cycles before re
   } }, context)).toBe('—')
   expect(renderMessage({ key: 'max', params: { value: 'a'.repeat(16384) } }, context)).toBe('—')
 })
+
+test('a pair needs one separator and fits the same 256 steps as on the server', () => {
+  const context = { locale: 'en', factory: { 'crm.listPair': ' and ', pair: '{p}'.repeat(252) } }
+  expect(renderMessage({ key: 'pair', params: { p: ['A', 'B'] } }, context)).toBe('A and B'.repeat(252))
+  context.factory.pair += '{p}'
+  expect(renderMessage({ key: 'pair', params: { p: ['A', 'B'] } }, context)).toBe('—')
+})

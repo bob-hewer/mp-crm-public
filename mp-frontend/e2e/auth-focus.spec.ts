@@ -26,6 +26,11 @@ for (const mode of ['login', 'setup', 'email', 'username'] as const) {
     for (const item of sequence) {
       await page.keyboard.press('Tab')
       await expect(item).toBeFocused()
+      if (login && item === sequence[0]) {
+        const hint = page.getByRole('tooltip')
+        await expect(hint).toBeVisible()
+        await expect(item).toHaveAccessibleDescription(await hint.innerText())
+      }
       if (item === remember) {
         await page.keyboard.press('Space')
         await expect(remember).toBeChecked()

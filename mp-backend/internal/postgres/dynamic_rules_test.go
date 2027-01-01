@@ -315,11 +315,27 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 func TestRelationCreationCondition(t *testing.T) {
 	c := t.Context()
 	r, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Order.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"items":{"type":"relation_many","settings":{"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"review":{"type":"relation","settings":{"allowCreateRelation":false,"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"bill":{"type":"relation"}},"relations":{"items":{"targets":["Item"],"inverseOf":"order"},"review":{"targets":["Item"]},"bill":{"targets":["Bill"]}}}`)},
+		"definition/objects/Order.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"items":{"type":"relation_many","settings":{"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"review":{"type":"relation","settings":{"allowCreateRelation":false,"toggleCreateWhen":[{"field":"closed","op":"eq","value":true}]}},"bill":{"type":"relation"},"approval":{"type":"relation","settings":{"toggleCreateWhen":[{"field":"review.name","op":"eq","value":"OK"}]}}},"relations":{"items":{"targets":["Item"],"inverseOf":"order"},"review":{"targets":["Item"]},"bill":{"targets":["Bill"]},"approval":{"targets":["Item"]}}}`)},
 		"definition/objects/Item.json":  {Data: []byte(`{"fields":{"order":{"type":"relation"}},"relations":{"order":{"targets":["Order"]}}}`)},
 		"definition/objects/Bill.json":  {Data: []byte(`{"settings":{"allowCreateRelation":false},"fields":{}}`)},
 	})
 	type v = map[string]any
+	view, err := r.RecordSchema(c, p, "Order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"items", "review"} {
+		field := view.Fields[name]
+		if !field.ConditionalCreation || len(field.Rules["allowCreateRelation"]) != 1 || len(field.CreateTargets) != 1 {
+			t.Fatalf("missing local creation rule or target for %s: %+v", name, field)
+		}
+	}
+	if len(view.Fields["bill"].CreateTargets) != 0 || len(view.Fields["approval"].Rules) != 0 || !view.Fields["approval"].ConditionalCreation {
+		t.Fatal("target prohibition or remote condition disclosed")
+	}
+	if !view.Fields["review"].PreviewRules || view.Fields["closed"].PreviewRules || view.Fields["name"].PreviewRules {
+		t.Fatal("only a change to the source relation needs server evaluation")
+	}
 	order := fCreate(t, r, p, "Order", v{"name": "order", "closed": false})
 	for _, closed := range []bool{false, true, false} {
 		states, err := r.DraftRuleStates(c, p, records.Node{Object: "Order", ID: records.NewID(), Values: v{"name": "draft", "closed": closed}}, nil)
@@ -396,9 +412,11 @@ func TestRelatedCreationBetweenPeers(t *testing.T) {
 	}
 }
 
-func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
+func TestDynamicEditabilityInvertsBaseWithinChannel(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "conditional":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "hidden":{"type":"short_text","settings":{"hidden":true,"visible":false,"rules":{"visible":[{"field":"name","op":"contains","value":"QA"}]}}},
  "manual":{"type":"short_text","settings":{"editability":"editable","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
  "initial":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
@@ -409,7 +427,13 @@ func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
 		check := func(states map[string]records.RuleState, create bool) {
 			t.Helper()
 			enabled := name == "Sample" || name == "Sample again"
-			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": false, "external": false} {
+			if visible := states["conditional"].Visible; visible == nil || *visible == enabled {
+				t.Fatalf("%s visibility: %v", name, visible)
+			}
+			if visible := states["hidden"].Visible; visible != nil && *visible {
+				t.Fatal("condition disclosed a globally hidden field")
+			}
+			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": !enabled, "external": false} {
 				if got := states[key].Editable; got == nil || *got != want {
 					t.Fatalf("%s create=%t %s: got %v, want %t", name, create, key, got, want)
 				}
@@ -429,5 +453,57 @@ func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(saved.RuleStates, false)
+	}
+}
+
+func TestDynamicEditabilityWriteChannels(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "initial":{"type":"short_text","settings":{"editability":"read_only_after_create"}},
+ "manual":{"type":"short_text","settings":{"rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
+ "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}},
+ "external":{"type":"short_text","settings":{"editability":"api_only","rules":{"editable":[{"field":"name","op":"eq","value":"QA"}]}}}
+ }}`)}})
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": api.SubjectID}}})
+	var grants []records.RoleGrant
+	for _, action := range []string{"read", "create", "update"} {
+		grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+	}
+	if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	for _, actor := range []iam.Principal{admin, api} {
+		created := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Empty"})
+		if _, err := repo.Update(ctx, actor, "Proposal", created.ID, records.Change{Version: created.Version, Values: map[string]any{"initial": "forbidden"}}); err == nil {
+			t.Fatal("modified a creation-only value after saving an empty field")
+		}
+		filled := fCreate(t, repo, actor, "Proposal", map[string]any{"name": "Filled", "initial": "allowed"})
+		if filled.Values["initial"] != "allowed" {
+			t.Fatal("create rejected initial field")
+		}
+
+		for _, name := range []string{"Normal", "QA"} {
+			for field, editable := range map[string]bool{"manual": name != "QA", "locked": name == "QA", "external": actor.KeyID != "" && name != "QA"} {
+				row, err := repo.Create(ctx, actor, "Proposal", records.Change{Values: map[string]any{"name": name, field: "value"}})
+				if field == "external" && actor.KeyID == "" {
+					if !errors.Is(err, records.ErrForbidden) {
+						t.Fatal("manual API-only write", err)
+					}
+				} else if !editable {
+					expectDynamicIssue(t, err, field, "not_editable")
+				} else if err != nil || row.Values[field] != "value" {
+					t.Fatalf("%s %s API=%t: %v, %v", field, name, actor.KeyID != "", row.Values, err)
+				}
+			}
+		}
 	}
 }

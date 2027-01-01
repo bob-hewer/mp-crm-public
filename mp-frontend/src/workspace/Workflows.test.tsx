@@ -1136,3 +1136,30 @@ it('publishes a historical copy atomically without withdrawing the current versi
   }]]))
   expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible()
 })
+
+it('reconciles explicit withdrawal after a lost response and saves the confirmed revision', async () => {
+  let stopped = false
+  const saves: number[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json(stopped
+      ? { revision: 6, published: 0, previousVersion: 4, workingVersion: 3, definition }
+      : { revision: 5, published: 4, workingVersion: 3, definition })
+    if (path === 'GET actions') return Response.json({ items: [] })
+    if (path === 'POST admin/workflows/review/publish') {
+      stopped = true
+      throw new TypeError('lost')
+    }
+    if (path === 'PUT admin/workflows/review') {
+      const body = JSON.parse(String(init.body))
+      saves.push(body.revision)
+      return Response.json({ revision: 7, published: 0, definition: body.definition })
+    }
+    throw new Error(path)
+  }, '/crm/workflows/review')
+  await click('Unpublish')
+  await click('Confirm')
+  await screen.findByText(/New runs disabled/)
+  fill('Seconds', '89')
+  await click('Save')
+  await waitFor(() => expect(saves).toEqual([6]))
+})

@@ -24,7 +24,7 @@ import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
 import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { mergeSettings } from './merge-settings'
-import { PreferenceFeedback, PreferenceComparison } from './PreferenceFeedback'
+import { PreferenceFeedback, PreferenceComparison, PreferenceReview } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
@@ -64,8 +64,8 @@ function FirstDayField({ dark, value, change }: {
 
 type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string; calendarTiming: CalendarTiming }
 
-function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }: {
-  recovered?: Partial<SharedDefaults>; clear: () => void
+function WorkspaceDefaults({ base, appearance, pending, save, recovered, initial, clear }: {
+  recovered?: Partial<SharedDefaults>; initial?: Partial<SharedDefaults>; clear: () => void
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
 }) {
   const { dark, locale } = appearance
@@ -74,8 +74,12 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }
   // Pin only the settings actually edited. Unrelated remote changes stay
   // visible and are preserved when the user confirms the new revision.
   const [{ patch, original }, setEdit] = useState<{ patch: Partial<SharedDefaults>; original: Partial<SharedDefaults> }>({
-    patch: recovered ?? {}, original: {},
+    patch: recovered ?? {},
+    // Independent edits start from the effective value, even when the
+    // server omits the default from its sparse preferences document.
+    original: recovered ? { ...Object.fromEntries(Object.entries(base).filter(([key]) => Object.hasOwn(recovered, key))), ...initial } : {},
   })
+  const [review, ask] = useState(!!initial)
   const draft = { ...base, ...patch }
   const { conflicts } = mergeSettings({ ...base, ...original }, draft, base)
   const invalid = incompatibleDefaults(draft, patch)
@@ -97,10 +101,10 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }
     if (recovered) clear()
     setEdit({ patch: {}, original: {} })
   }
-  const submit = () => {
-    if (invalid.length) return
+  function submit(next: Partial<SharedDefaults>) {
+    ask(false)
     discard()
-    save(patch)
+    if (Object.keys(next).length) save(next)
   }
   const label = (id: string) => i18n._('settings.' + id)
   const currencies = currencyLabels(locale)
@@ -149,9 +153,11 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }
     {conflicts.length > 0 ? <SaveFeedback dark={dark} tone="error" title={label('workspaceConflict')}
       description={<PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={draft} />}>
       <ButtonControl label={label('discard')} appearance={action} onClick={discard} />
-      {!invalid.length && <ButtonControl label={label('retry')} appearance={action} onClick={submit} />}
-    </SaveFeedback> : <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
-      disabled={!dirty || pending} onClick={submit} />}
+    </SaveFeedback> : null}
+    {review && conflicts.length > 0 && !invalid.length && <PreferenceReview key={JSON.stringify(conflicts)}
+      dark={dark} locale={locale} conflicts={conflicts} patch={patch} apply={submit} cancel={() => ask(false)} />}
+    <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
+      disabled={!dirty || pending || !!invalid.length} onClick={() => conflicts.length ? ask(true) : submit(patch)} />
   </section>
 }
 
@@ -193,7 +199,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   // A deleted override must fall through to the current workspace default.
   // A 409 can leave a default outside the other editor's new selection.
   // Return the merged edit to the form instead of retrying a hidden value.
-  const recovered = general && workspace.draft?.failure?.reason instanceof LocaleConflict ? workspace.draft.patch : undefined
+  const failure = workspace.draft?.failure
+  const recovered = general && (failure?.reason instanceof LocaleConflict || failure?.conflicts) ? workspace.draft?.patch : undefined
   const clear = () => { workspace.discard(); save.reset() }
   const overrides = recovered ? data[layer].values : editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
   const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
@@ -228,7 +235,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
-          {data.canManage && <WorkspaceDefaults key={recovered ? 'review' : 'edit'} recovered={recovered} clear={clear}
+          {data.canManage && <WorkspaceDefaults key={recovered ? 'review' : 'edit'} recovered={recovered} initial={failure?.original} clear={clear}
             appearance={appearance} pending={!recovered && workspace.pending} save={edit}
             base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
               firstDayOfWeek: defaults.firstDayOfWeek, calendarTiming: defaults.calendarTiming,

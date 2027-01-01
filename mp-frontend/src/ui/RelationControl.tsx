@@ -135,7 +135,7 @@ export function EditableRelation({ binding, initialValue, fallback, ...props }: 
     if (!binding.parent) return { [binding.id]: next?.id ?? null }
     if (!binding.type || (next && !next.object)) throw new Error('A polymorphic relation requires the object key')
     return { [binding.id]: next?.id ?? null, [binding.type]: next?.object ?? null }
-  }, row => readRelation(row, binding, fallback), undefined, { field: binding.key })
+  }, row => readRelation(row, binding, fallback), undefined, { field: binding.key, display: value => value?.label ?? '' })
   useRelationProjection(binding, value, props.records)
   if (value === undefined) return null
   return <RelationControl {...props} value={value} readOnly={props.readOnly || !binding.editable} onValueChange={onValueChange} />
@@ -204,7 +204,7 @@ export function EditableRelationCollection({
   target?: string
   fallback: string
   initialValues: RelationValue[]
-  onCommitted?: () => Promise<void>
+  onCommitted?: (version: number) => Promise<void>
 }) {
   const { polymorphic } = props
   const key = identityFor(polymorphic)
@@ -249,7 +249,7 @@ export function EditableRelationCollection({
         })
         : save.changeMembers(field, changes)
       return write.then(async saved => {
-        if (saved) await onCommitted?.()
+        if (saved) await onCommitted?.(saved.version)
         return saved
       })
     },

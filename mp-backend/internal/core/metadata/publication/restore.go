@@ -143,6 +143,14 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	}
 	plan.SetPresentation(view)
 	if !apply {
+		// The rollback-only preview must exercise the same SQL bindings as apply.
+		if src.database {
+			docs, err := src.versionChanges(&changes)
+			if err != nil {
+				return "", err
+			}
+			next = src.acceptedCatalog(next, docs)
+		}
 		return base, s.db.PublishRestore(ctx, next, base, p, plan, false)
 	}
 	var writeErr error

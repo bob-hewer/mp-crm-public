@@ -96,7 +96,7 @@ func (t *recordTx) currentStage(ref records.Ref) (pipelines.State, metadata.RowS
 	d := t.decisions[ref.Object]
 	plan := t.baseSelection(ref.Object)
 	needed := d.RequiredScopes("read") | d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate")
-	scope := t.scopeExpr(ref.Object, d, needed, &plan.args)
+	scope := t.scopeMask(ref.Object, d, needed, &plan.args, &plan)
 	selector := addArg(&plan.args, m.Key) + "::text"
 	if m.Selector != "" {
 		if !records.ReadableField(t.cat, t.actor, ref.Object, m.Selector) {

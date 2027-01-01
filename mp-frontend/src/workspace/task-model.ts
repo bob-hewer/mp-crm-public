@@ -30,16 +30,6 @@ export async function refreshTaskViews(client: QueryClient, throwOnError = false
   if (failure) throw failure.reason
 }
 
-// A committed delta can advance both endpoints. Read their pages before
-// asking for version-bound grants, even when the socket is delayed.
-export async function refreshTaskLinks(client: QueryClient, throwOnError = false) {
-  try {
-    await refreshTaskViews(client, throwOnError)
-  } finally {
-    await client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] }, { throwOnError })
-  }
-}
-
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
 export const taskSections = {

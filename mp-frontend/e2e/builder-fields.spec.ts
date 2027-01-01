@@ -964,7 +964,11 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
       return route.fulfill({ json: { revision: versions[++saves] } })
     }
     return route.fulfill({ json: {
-      revision: versions[saves], fieldTypes: types, relationTargets: Object.keys(objects),
+      revision: versions[saves], relationTargets: Object.keys(objects), fieldTypes: [
+        ...types, ...(Object.values(objects).some(doc => Object.values(doc.fields!).some(f => f.type === 'short_text')) ?
+          [{ key: 'short_text', instanceOpen: true,
+            composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }] : []),
+      ],
       objects: Object.entries(objects).map(([key, doc]) => ({
         key, open: true, instance: true, addFields: true, addRelations: true,
         properties: Object.entries(doc.settings!).map(([name, value]) => ({ path: '/settings/' + name, editable: true, value })),
@@ -975,7 +979,14 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/relation', editable: true, value: doc.relations?.[key] },
             { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
             { path: '/settings/toggleCreateWhen', editable: true, value: field.settings?.toggleCreateWhen },
+            ...(field.type === 'short_text' ? [
+              { path: '/settings/defaultValue', editable: true },
+              { path: '/settings/formula', editable: true },
+            ] : []),
             { path: '/settings/required', editable: true },
+            { path: '/settings/visible', editable: true },
+            { path: '/settings/hidden', editable: true },
+            { path: '/settings/editability', editable: true, declaration: { choices: ['editable', 'read_only', 'api_only'] } },
             { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, required: {}, editable: {}, validation: {} } } } },
             { path: '/settings/filters', editable: true },
           ],
@@ -1005,6 +1016,10 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
 }
 
 test('published conditions follow unsaved required changes in English', async ({ page }) => {
+  const duplicateKeys: string[] = []
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().includes('same key')) duplicateKeys.push(message.text())
+  })
   await relationBuilder(page, { Invoice: { settings: { label: 'Invoice', pluralLabel: 'Invoices' },
     fields: { memo: { type: 'short_text', settings: { label: 'Memo' } } } } })
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
@@ -1014,17 +1029,43 @@ test('published conditions follow unsaved required changes in English', async ({
   await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('cell', { name: 'Memo', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Memo' })
+  await expect(dialog.getByRole('textbox', { name: 'Default value' })).toBeVisible()
+  expect(duplicateKeys).toEqual([])
   const conditions = dialog.getByRole('button', { name: 'Conditions and validation' })
   await conditions.click()
+  await expect(dialog.getByRole('heading', { name: 'Saving prohibited if' })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Hidden if' })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Read-only if' })).toBeVisible()
   await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
+  const visible = dialog.getByRole('switch', { name: 'Visible by default' })
+  await visible.click({ timeout: 3000 })
+  await expect(dialog.getByRole('heading', { name: 'Visible if' })).toBeVisible()
+  const hidden = dialog.getByRole('switch', { name: 'Hidden globally' })
+  await hidden.click()
+  await expect(visible).toBeDisabled()
+  await expect(dialog.getByText('Hidden takes priority over this rule.')).toBeVisible()
+  await hidden.click()
+  await visible.click()
+  await expect(dialog.getByRole('heading', { name: 'Hidden if' })).toBeVisible()
+  const readOnly = dialog.getByRole('switch', { name: 'Read-only', exact: true })
+  const api = dialog.getByRole('switch', { name: 'API only', exact: true })
+  await readOnly.click({ timeout: 2500 })
+  await expect(dialog.getByRole('heading', { name: 'Editable if' })).toBeVisible()
+  await expect(api).toBeDisabled()
+  await readOnly.click()
+  await api.click()
+  await expect(readOnly).toBeDisabled()
+  await expect(readOnly).not.toBeChecked()
+  await expect(dialog.getByRole('heading', { name: 'Read-only if' })).toBeVisible()
+  await api.click()
+  await expect(readOnly).toBeEnabled()
   const required = dialog.getByRole('switch', { name: 'Required', exact: true })
   await required.click()
   await expect(dialog.getByRole('heading', { name: 'Optional if' })).toBeVisible()
   await required.click()
   await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
   await conditions.click()
+  expect(duplicateKeys).toEqual([])
 })
 
 test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
@@ -1132,6 +1173,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(field.getByRole('heading', { name: 'Создание запрещено, если' })).toBeVisible()
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
   await expect(field.getByRole('heading', { name: 'Скрыто, если' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Сохранение запрещено, если' })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Только чтение, если' })).toBeVisible()
   const required = field.getByRole('switch', { name: 'Обязательное поле' })
   await expect(field.getByRole('heading', { name: 'Обязательное, если', exact: true })).toBeVisible()
@@ -1534,13 +1576,12 @@ for (const again of [false, true]) {
     await name.fill('Purchase')
     delayed.resolve()
     stale.resolve()
-    const conflict = page.getByRole('alert')
+    const conflict = page.getByRole('dialog')
     await expect(conflict).toContainText('Sale')
     await expect(conflict).toContainText('Purchase')
-    await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
-    await expect(name).toHaveValue('Purchase')
+    await expect(page.getByRole('textbox', { name: 'Singular name', includeHidden: true })).toHaveValue('Purchase')
     expect(writes).toHaveLength(1)
-    await conflict.getByRole('button', { name: 'Retry' }).click()
+    await conflict.getByRole('button', { name: 'Replace with mine' }).click()
     await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
     expect(writes).toHaveLength(2)
     expect(source.settings).toMatchObject({ label: 'Purchase', historyEnabled: false })
@@ -1591,15 +1632,22 @@ test('two object editors merge independent choices and require review before rep
   await expect.poll(() => source.settings?.label).toBe('Sale')
   const name = page.getByRole('textbox', { name: 'Singular name' })
   await name.fill('Purchase')
-  const conflict = page.getByRole('alert')
+  const conflict = page.getByRole('dialog')
   await expect(conflict).toContainText('Sale')
   await expect(conflict).toContainText('Purchase')
-  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await conflict.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL('/crm/settings/Deal')
   await expect(name).toHaveValue('Purchase')
   await expect(page.getByText('Changes saved', { exact: true })).toHaveCount(0)
   expect(source.settings?.label).toBe('Sale')
-  await conflict.getByRole('button', { name: 'Retry' }).click()
+  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click()
+  await expect(conflict).toContainText('Sale')
+  await other.getByRole('textbox', { name: 'Singular name' }).fill('New deal')
+  await expect.poll(() => source.settings?.label).toBe('New deal')
+  await conflict.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect(conflict).toContainText('New deal')
+  await expect(conflict).toContainText('Purchase')
+  await conflict.getByRole('button', { name: 'Replace with mine' }).click()
   await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
   expect(source.settings).toEqual({ label: 'Purchase', historyEnabled: false, showNavigation: false })
   await other.reload()
@@ -1755,7 +1803,7 @@ test('object and field access publish role rows together and keep a failed draft
     .map<Policy['grants'][number]>(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
   const editorRead = grant(editors, 'all')
   const initial = [...defaults, editorRead, grant(sales, 'own')]
-  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }
+  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, protectedRoleIds: [general], grants: initial }
   const writes: Policy[] = []
   await page.route('**/admin/metadata', route => {
     expect(route.request().method()).toBe('GET')
@@ -2002,4 +2050,57 @@ test('a new departure after correcting the name follows only the last destinatio
   await expect(page).toHaveURL('/crm/settings/Deal')
   await expect(name).toHaveValue('Quote')
   expect(writes()).toBe(1)
+})
+
+for (const entry of ['object', 'field']) test(entry + ' matrix resolves a stale permission without losing other edits', async ({ page }) => {
+  const fixed = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const roleId = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
+  const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
+  const item = savedDealEntry(definition)
+  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read'] })) }]
+  const read = { roleId, action: 'read', scope: 'all' } as const
+  const remote = { roleId: fixed, action: 'read', scope: 'all' } as const
+  let acl: Policy = { revision, defaultRoleId: fixed, protectedRoleIds: [fixed], availableScopes: ['all', 'own'], grants: [read] }
+  const writes: Policy[] = []
+  await page.route('**/admin/metadata', route => route.fulfill({ json: {
+    revision: acl.revision, objects, fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: fixed, version: 1, values: { name: 'Protected' } }, { id: roleId, version: 1, values: { name: 'Sales' } },
+  ] } }))
+  await page.route('**/admin/acl/Deal', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: acl })
+    const body: Policy = route.request().postDataJSON()
+    if (body.revision !== acl.revision) return route.fulfill({ status: 409, json: { error: 'acl_conflict' } })
+    writes.push(body)
+    acl = { ...body, revision: 'c'.repeat(64) }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/settings/Deal')
+  if (entry === 'field') {
+    await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+    await page.getByRole('row', { name: /Cost/ }).click()
+  }
+  await page.getByRole('tab', { name: 'Access', exact: true }).click()
+  const choice = page.getByRole('combobox', { name: entry === 'field' ? 'Read · Sales · Cost' : 'Read · Sales', exact: true })
+  await choice.click()
+  await page.getByRole('option', { name: 'Own' }).click()
+  acl = { ...acl, revision: 'b'.repeat(64), grants: entry === 'field' ?
+    [remote, { ...read, fieldAccess: { cost: 'none', margin: 'own' } }] : [remote] }
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  const review = page.getByRole('dialog', { name: /Sales/ })
+  await expect(review).toContainText('Own')
+  await expect(review).toContainText('No')
+  await review.getByRole('button', { name: 'Cancel' }).click()
+  await expect(choice).toHaveText('Own')
+  expect(writes).toHaveLength(0)
+  await save.click()
+  await review.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].grants).toEqual(expect.arrayContaining([remote, entry === 'field' ?
+    { ...read, fieldAccess: { cost: 'own', margin: 'own' } } : { ...read, scope: 'own' }]))
 })

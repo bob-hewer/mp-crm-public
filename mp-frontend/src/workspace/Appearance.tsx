@@ -7,7 +7,7 @@ import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
 import { ThemeReview, type useEntryPreferences } from '../entry-preferences'
 import { editThemeValues, ThemeRequestError, type ThemePatch, type ThemeSnapshot } from '../theme'
-import { PreferenceComparison } from './PreferenceFeedback'
+import { PreferenceReview } from './PreferenceFeedback'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
@@ -96,20 +96,21 @@ export function Appearance({ general, appearance, accent }: Props) {
     changeMode(undefined)
   }
   const review = issue?.error instanceof ThemeReview ? issue.error : undefined
-  async function recover(reapply: boolean) {
+  async function recover(reapply: boolean, replacement?: ThemePatch) {
     if (!issue) return
-    // A second conflict must compare with the version the user reviewed.
     const saved = await apply(!reapply ? { layer: 'personal', patch: {} } : review ?
-      { ...issue.edit, base: review.current, refresh: false } : { ...issue.edit, refresh: true })
-    if (saved && issue.edit.patch === patch) close()
+      { ...issue.edit, patch: replacement ?? review.patch, base: review.current, refresh: false } : { ...issue.edit, refresh: true })
+    if (saved && patch) close()
   }
   const conflict = issue?.error instanceof ThemeRequestError && issue.error.status === 409
-  const error = issue && <SaveFeedback dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')}
-    description={review && <PreferenceComparison dark={dark} locale={locale} conflicts={review.conflicts} patch={issue.edit.patch} />}>
-    <ButtonControl label={label('discard')} appearance={action} disabled={saving} onClick={() => void recover(false)} />
-    {!!Object.keys(issue.edit.patch).length && <ButtonControl label={label('retry')} appearance={action}
-      disabled={saving} onClick={() => void recover(true)} />}
-  </SaveFeedback>
+  const error = issue && (review ? <PreferenceReview key={JSON.stringify([review.current.theme.revision, review.current.personal.revision])}
+    dark={dark} locale={locale} conflicts={review.conflicts} patch={review.patch}
+    cancel={appearance.dismissIssue} apply={patch => void recover(true, patch)} /> :
+    <SaveFeedback dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')}>
+      <ButtonControl label={label('discard')} appearance={action} disabled={saving} onClick={() => void recover(false)} />
+      {!!Object.keys(issue.edit.patch).length && <ButtonControl label={label('retry')} appearance={action}
+        disabled={saving} onClick={() => void recover(true)} />}
+    </SaveFeedback>)
   if (!base) return error ?? null
   const values = draft?.values ?? base.values
   function update(key: string, value: ThemePatch[string]) {

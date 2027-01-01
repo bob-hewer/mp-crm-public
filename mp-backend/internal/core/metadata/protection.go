@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"mpcrm/internal/core/records/identity"
 )
 
 func readPolicy(file string, factory, doc document) (ManagerProtection, error) {
@@ -48,6 +50,16 @@ func prepareProtection(d *Definitions) error {
 				return fmt.Errorf("unknown protection object %s", key)
 			}
 			err = validateNode(p, "object", FieldType{})
+			for id, record := range p.Records {
+				if !identity.Valid(id) {
+					return fmt.Errorf("invalid protected record %s/%s", key, id)
+				}
+				for _, field := range record.EditableFields {
+					if _, exists := o.Fields[field]; !exists {
+						return fmt.Errorf("unknown editable field %s/%s", key, field)
+					}
+				}
+			}
 			for _, k := range slices.Sorted(maps.Keys(p.Fields)) {
 				if err != nil {
 					break
@@ -92,13 +104,16 @@ func prepareProtection(d *Definitions) error {
 }
 
 func validateNode(p ManagerProtection, kind string, ft FieldType) error {
+	if p.CatalogEditable && (kind != "field" || !p.Visible || ft.Settings["optionSource"].Kind == "") {
+		return errors.New("catalog editing requires a visible choice field")
+	}
 	if p.Open && !p.Visible {
 		return errors.New("hidden metadata cannot be opened")
 	}
 	if (p.AddFields || p.AddRelations) && (!p.Open || kind != "object") || p.AddRelations && !p.AddFields {
 		return errors.New("adding fields and their bindings requires an open object")
 	}
-	if kind != "object" && (len(p.Fields) > 0 || p.ObjectUse != nil) {
+	if kind != "object" && (len(p.Records) > 0 || len(p.Fields) > 0 || p.ObjectUse != nil) {
 		return errors.New("fields and objectUse require an object")
 	}
 	if kind == "object" && (p.Use != nil || len(p.Attributes) > 0) {

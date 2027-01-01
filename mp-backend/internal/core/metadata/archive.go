@@ -1,9 +1,11 @@
 package metadata
 
 import (
-	"fmt"
 	"maps"
 	"slices"
+	"strings"
+
+	"mpcrm/internal/core/expressions/formula"
 )
 
 func (o Object) Archived() bool { return string(o.Settings["archived"]) == "true" }
@@ -40,17 +42,17 @@ func (c *Catalog) validateArchives() error {
 			}
 			f := o.Fields[field]
 			if o.Inactive() {
-				return archiveDependency(object, o.inactivePath())
+				return archiveDependency(object, o.inactivePath(), "relation", object+" · "+field)
 			}
 			if f.Inactive() {
 				binding, _ := c.RelationBinding(object, field)
 				if binding.Reversed || binding.InverseField != "" || binding.inverses != nil || o.Relations[field].CascadeDelete {
-					return archiveDependency(object, SourcePointer("fields", field, "settings", "archived"))
+					return archiveDependency(object, SourcePointer("fields", field), "relation", object+" · "+field)
 				}
 			}
 			for _, target := range o.Relations[field].Targets {
 				if other := c.definitions.Objects[target]; other.Inactive() {
-					return archiveDependency(target, other.inactivePath())
+					return archiveDependency(target, other.inactivePath(), "relation", object+" · "+field)
 				}
 			}
 		}
@@ -58,8 +60,37 @@ func (c *Catalog) validateArchives() error {
 	return nil
 }
 
-func archiveDependency(object, path string) error {
-	return AtObjectSource(object, AtSourcePath(path, InvalidSetting("archive_dependency", nil, fmt.Errorf("%w: archive requires an independent member", ErrInvalidChange))))
+func archiveDependency(object, path, kind, location string) error {
+	return AtObjectSource(object, AtSourcePath(path, InvalidSetting("archive_dependency", map[string]any{"kind": kind, "location": location}, ErrInvalidChange)))
+}
+
+// InactiveReference annotates a failed binding with the retired member.
+// Follow parsed relation hops and physical attributes even when no longer
+// available for a calculation or a filter in the candidate catalog.
+func (c *Catalog) InactiveReference(object, path, kind, location string) error {
+	parts, _, _, valid := formula.PathParts(path)
+	if !valid {
+		return nil
+	}
+	for _, segment := range parts {
+		key, target, typed := strings.Cut(segment, ":")
+		owner := c.definitions.Objects[object]
+		if owner.Inactive() {
+			return archiveDependency(object, owner.inactivePath(), kind, location)
+		}
+		if a, ok := c.attribute(object, key); ok {
+			key = a.Field
+		}
+		if owner.Fields[key].Inactive() {
+			return archiveDependency(object, SourcePointer("fields", key), kind, location)
+		}
+		if !typed {
+			b, _ := c.RelationBinding(object, key)
+			target = b.TargetObject
+		}
+		object = target
+	}
+	return nil
 }
 
 // Remove inactive members from the record index only after compiling their

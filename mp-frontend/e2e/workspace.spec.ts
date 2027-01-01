@@ -86,7 +86,8 @@ test('settings and administration keep a single workspace inset when switching p
   await navigate('Data transfer')
   await expectStart(area.getByText(/^Choose a configuration JSON/), 'Import')
   await area.getByRole('tab', { name: 'Export', exact: true }).click()
-  await expectStart(area.getByText(/^Choose definitions/), 'Export')
+  await expectStart(area.locator('[data-field-type]').filter({ has: page.getByRole('combobox', { name: 'Transfer mode' }) }), 'Export')
+  await expect(area.getByText(/^Choose up to 200 definitions and 200 records/)).toBeVisible()
   await area.getByRole('tab', { name: 'Operation history' }).click()
   await expectStart(area.getByRole('table', { name: 'Operation history' }), 'Operation history')
   await navigate('System')
@@ -4568,8 +4569,13 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-for (const concurrent of [false, true]) test(concurrent
-  ? 'a related table highlights a concurrent change in the same live update as its own save'
+for (const concurrent of [false, true, 'minimal', 'early', 'late', 'conflict'] as const) test(concurrent === 'early' || concurrent === 'late'
+  ? 'a related table receives a minimal receipt with ' + concurrent + ' revocation'
+  : concurrent === 'conflict'
+  ? 'a related table reconciles a conflicting response before its socket update'
+  : concurrent === 'minimal'
+  ? 'a minimal receipt closes a related table cell after a lost response'
+  : concurrent ? 'a related table highlights a concurrent change in the same live update as its own save'
   : 'a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
@@ -4588,7 +4594,13 @@ for (const concurrent of [false, true]) test(concurrent
   const response = new Promise<void>(resolve => { acknowledge = resolve })
   let cursor = 1
   let patches = 0
+  let reads = 0
   let totals = 0
+  let key: string | undefined
+  const revoke = () => {
+    members[0] = { name: 'Restricted', canOpen: false }
+    publish()
+  }
   await page.route('**/api/web/records/Person/capabilities', route => {
     expect(route.request().postDataJSON()).toEqual({ ids: [person] })
     return route.fulfill({ json: { revision: 'r', items: [{ id: person, version: row.version, actions }] } })
@@ -4596,9 +4608,31 @@ for (const concurrent of [false, true]) test(concurrent
   await page.route('**/api/web/records/Person/' + person + '*', async route => {
     if (route.request().method() === 'PATCH') {
       patches++
-      expect(route.request().postDataJSON()).toEqual({ version: 7, values: { hours: patches === 1 ? 3 : 4 } })
+      expect(route.request().postDataJSON()).toEqual({ version: concurrent === 'conflict' && patches === 3 ? 8 : 7,
+        values: { hours: patches === 1 ? 3 : 4 } })
+      if (concurrent === 'conflict' && patches === 2) {
+        row.values.hours = 12
+        row.version++
+        return route.fulfill({ status: 409, json: { error: 'record_version_conflict', current: row } })
+      }
       if (patches === 1) return route.fulfill({ status: 400, json: { error: 'invalid_record',
         issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
+      if (concurrent === 'minimal' || concurrent === 'early' || concurrent === 'late') {
+        if (patches === 2) {
+          key = route.request().headers()['idempotency-key']
+          row.values.hours = 4
+          row.version++
+          return route.abort()
+        }
+        expect(key).toBeTruthy()
+        expect(route.request().headers()['idempotency-key']).toBe(key)
+        expect(route.request().headers().prefer).toBe('return=minimal')
+        if (concurrent === 'early') {
+          revoke()
+          await expect(input).toHaveCount(0)
+        }
+        return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
+      }
       row.values.hours = 4
       row.version++
       cursor++
@@ -4606,6 +4640,7 @@ for (const concurrent of [false, true]) test(concurrent
       await response
       return route.fulfill({ json: saved })
     }
+    reads++
     expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('mentor.name')
     return route.fulfill({ json: { ...row, relatedValues: { 'mentor.name': cursor === 1 ? 'Alex' : 'Boris' } } })
   })
@@ -4650,6 +4685,33 @@ for (const concurrent of [false, true]) test(concurrent
   expect(await page.getByRole('alert').count()).toBe(1)
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
+  if (concurrent === 'conflict') {
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('12')
+    await dialog.getByRole('button', { name: 'Replace with mine' }).click()
+    acknowledge()
+    await expect(input).toHaveCount(0)
+    await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+    expect(patches).toBe(3)
+    return
+  }
+  if (concurrent === 'early' || concurrent === 'late') {
+    await expect(page.getByText(/Changes saved/)).toBeVisible()
+    if (concurrent === 'late') revoke()
+    await expect(input).toHaveCount(0)
+    await expect(table.getByText('Anna')).toHaveCount(0)
+    await expect(page.getByText(/data has changed/i)).toHaveCount(0)
+    if (concurrent === 'early') expect(reads).toBe(1)
+    expect(patches).toBe(3)
+    return
+  }
+  if (concurrent === 'minimal') {
+    await expect(page.getByText(/Changes saved/)).toBeVisible()
+    await expect(input).toHaveCount(0)
+    await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+    expect(patches).toBe(3)
+    return
+  }
   // The hint arrives before the PATCH response. Its refreshed projection can
   // already include another writer's change to the very same member.
   const expected = concurrent ? '5' : '4'
@@ -6655,4 +6717,77 @@ test('retires a revoked card once and leaves the list subscribed', async ({ page
   await expect(page.getByText(/Record unavailable/)).toBeVisible()
   await expect(page.getByRole('region', { name: 'Record' })).toHaveCount(0)
   expect(reads).toBe(1)
+})
+
+for (const mode of ['new', 'saved']) test('card conditions flip from the base while typing in a ' + mode + ' record', async ({ page }) => {
+  await orderCardModes(page, { createCard: 'panel' })
+  const when = (value: string) => [{ field: 'name', op: 'eq', value }]
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: {
+    name: fields.name,
+    memo: { ...fields.name, settings: { label: 'Memo' }, attributes: [{ ...fields.name.attributes[0], key: 'memo' }],
+      rules: { visible: when('Hide'), editable: when('Lock'), required: when('Need') } },
+    inverse: { ...fields.name, settings: { label: 'Inverse', visible: false, editability: 'read_only' },
+      attributes: [{ ...fields.name.attributes[0], key: 'inverse' }], rules: { visible: when('Lock'), editable: when('Lock') } },
+  } } }))
+  if (mode === 'new') {
+    await page.goto('/crm/Order')
+    await page.getByRole('button', { name: 'New record' }).click()
+  } else {
+    Object.assign(currentOrder().values, { memo: 'North', inverse: 'Original' })
+    Object.assign(currentOrder(), { ruleStates: { memo: { editable: true, visible: true }, inverse: { editable: false, visible: false } } })
+    await page.goto('/crm/Order/record/' + id)
+  }
+  const panel = page.locator('[data-record-panel]')
+  const gate = panel.getByRole('textbox', { name: 'Subject' })
+  const memo = panel.getByRole('textbox', { name: 'Memo' })
+  const inverse = panel.getByRole('textbox', { name: 'Inverse' })
+  await expect(memo).toBeEditable()
+  const commands: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PATCH' || request.url().endsWith('/validate')) commands.push(request.url())
+  })
+  await gate.fill('Lock')
+  await expect(memo).toHaveCount(0)
+  await expect(panel.getByText('Memo', { exact: true })).toBeVisible()
+  await expect(inverse).toBeEditable()
+  await expect(gate).toBeFocused()
+  await gate.fill('Hide')
+  await expect(panel.getByText('Memo', { exact: true })).toHaveCount(0)
+  await expect(inverse).toHaveCount(0)
+  await gate.fill('Need')
+  await expect(memo).toHaveAttribute('required', '')
+  await gate.fill('Open')
+  await expect(memo).not.toHaveAttribute('required')
+  await expect(memo).toBeEditable()
+  await expect(inverse).toHaveCount(0)
+  await expect(gate).toBeFocused()
+  await gate.fill('Lock')
+  await expect(inverse).toBeEditable()
+  await page.keyboard.press('Escape')
+  await expect(memo).toBeEditable()
+  await expect(inverse).toHaveCount(0)
+  expect(commands).toEqual([])
+})
+
+for (const draft of [true, false]) test('unsaved input can permit related creation on a ' + (draft ? 'draft' : 'saved card'), async ({ page }) => {
+  const { card, create } = await memberForm(page, draft)
+  const people = { ...peopleField, conditionalCreation: true, createTargets: ['Person'],
+    settings: { ...peopleField.settings, allowCreateRelation: false },
+    rules: { allowCreateRelation: [{ field: 'name', op: 'eq', value: 'Ready' }] } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, people } } }))
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name },
+  } }))
+  const source = { id, values: { name: 'Waiting', people: [] }, ruleStates: { people: { allowCreateRelation: false } } }
+  if (draft) await page.route('**/api/web/records/Order/drafts/' + id, route => route.fulfill({ json: { ...source, revision: 1 } }))
+  else await liveCard(page, () => ({ ...source, version: 1 }))
+  await page.goto('/crm/Order/' + (draft ? 'draft/' : 'record/') + id)
+  const title = card.getByRole('textbox', { name: 'Subject' })
+  await expect(title).toHaveValue('Waiting')
+  await expect(create).toHaveCount(0)
+  await title.fill('Ready')
+  await expect(create).toBeEnabled()
+  await expect(title).toBeFocused()
+  await title.press('Escape')
+  await expect(create).toHaveCount(0)
 })

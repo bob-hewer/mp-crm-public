@@ -17,6 +17,13 @@ func addArg(args *[]any, value any) string {
 // Build predicates only from the published relation binding. Values are bound
 // parameters. Group membership is resolved once per object in this transaction.
 func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes metadata.RowScopes, args *[]any) string {
+	return t.scopeMask(object, d, scopes, args, nil)
+}
+
+// A SELECT can use the same row decision in the projection, filter, count,
+// sort and seek predicates. Bind one group source in that SELECT. Standalone
+// predicates (e.g. an UPDATE condition) use a correlated existence check.
+func (t *recordTx) scopeMask(object string, d metadata.RecordAccess, scopes metadata.RowScopes, args *[]any, source *selection) string {
 	parts := []string{fmt.Sprint(metadata.ScopeAll)}
 	if scopes&metadata.ScopeOwn != 0 {
 		subject := addArg(args, t.actor.SubjectID) + "::uuid"
@@ -27,24 +34,12 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", owner, metadata.ScopeOwn))
 	}
 	if scopes&metadata.ScopeGroup != 0 && len(d.Groups) > 0 {
-		b, ok := t.cat.RelationBinding(object, d.GroupField)
-		if ok && b.TargetObject == "Group" {
-			var condition string
-			switch {
-			case b.OwnerCardinality == "one" && !b.Reversed:
-				condition = "o." + attr(b.OwnerField+"Id") + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid)"
-			case b.OwnerCardinality == "many":
-				anchor, group := "source_id", "target_id"
-				if b.Reversed {
-					anchor, group = group, anchor
-				}
-				condition = "EXISTS(SELECT FROM " + edgeTable(b.OwnerObject, b.OwnerField) + " gm WHERE gm." + anchor + "=o.id AND gm." + group + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid))"
-			}
-			if condition != "" {
-				parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", condition, metadata.ScopeGroup))
-			}
+		condition := t.groupPredicate(object, d, args, source)
+		if condition != "" {
+			parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", condition, metadata.ScopeGroup))
 		}
 	}
+
 	if object == "TaskList" {
 		personal := "o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o")
 		subject := addArg(args, t.actor.SubjectID) + "::uuid"
@@ -63,11 +58,54 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 	}
 	return expr
 }
+
+func (t *recordTx) groupPredicate(object string, d metadata.RecordAccess, args *[]any, source *selection) string {
+	const matched = "row_group.member_id IS NOT NULL"
+	if source != nil && source.groupJoined {
+		return matched
+	}
+	b, ok := t.cat.RelationBinding(object, d.GroupField)
+	if !ok || b.TargetObject != "Group" {
+		return ""
+	}
+	var key, members string
+	switch {
+	case b.OwnerCardinality == "one" && !b.Reversed:
+		key = "o." + attr(b.OwnerField+"Id")
+		groups := "unnest(" + addArg(args, d.Groups) + "::text[])::uuid"
+		if source == nil {
+			return key + " IN (SELECT " + groups + ")"
+		}
+		members = "SELECT DISTINCT " + groups + " AS member_id"
+	case b.OwnerCardinality == "many":
+		anchor, group := "source_id", "target_id"
+		if b.Reversed {
+			anchor, group = group, anchor
+		}
+		key = "o.id"
+		edges := " FROM " + edgeTable(b.OwnerObject, b.OwnerField) + " gm WHERE gm." + group + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid)"
+		if source == nil {
+			return "EXISTS(SELECT" + edges + " AND gm." + anchor + "=o.id)"
+		}
+		// A record shared with two of the actor's groups must count only once.
+		members = "SELECT DISTINCT gm." + anchor + " AS member_id" + edges
+	default:
+		return ""
+	}
+	source.tables += " LEFT JOIN (" + members + ") row_group ON row_group.member_id=" + key
+	source.groupJoined = true
+	return matched
+}
+
 func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
+	return t.sourceFilter(object, d, action, args, nil)
+}
+
+func (t *recordTx) sourceFilter(object string, d metadata.RecordAccess, action string, args *[]any, source *selection) string {
 	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) && !reservationObject(object) {
 		return "TRUE"
 	}
-	mask := t.scopeExpr(object, d, d.Scopes(action), args)
+	mask := t.scopeMask(object, d, d.Scopes(action), args, source)
 	if object == "TaskList" && action != "read" && action != "read_feed" {
 		// Lifecycle commands filter the selection in SQL without a per-row
 		// Permits call. A guest must never delete or restore the owner's list.
@@ -143,11 +181,9 @@ func fieldScopes(object string, d metadata.RecordAccess, action string) metadata
 }
 
 func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
-	// The standard role is immutable. Assigning it to users and groups
-	// remains a normal administrative relationship edit.
-	if ref.Object == "Role" && ref.ID == metadata.GeneralRoleID && action == "update" {
+	if action == "update" {
 		for _, field := range fields {
-			if field != "users" && field != "groups" {
+			if !t.cat.RecordFieldEditable(ref.Object, ref.ID, field) {
 				return records.ErrForbidden
 			}
 		}

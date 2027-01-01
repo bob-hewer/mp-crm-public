@@ -82,11 +82,12 @@ func (t *recordTx) personalSelection(table string, category records.Notification
 			return "", nil, err
 		}
 		d := t.decisions[object]
-		scope := t.scopeFilter(object, d, "read", &args)
+		source := selection{}
+		scope := t.sourceFilter(object, d, "read", &args, &source)
 		if table == recordInbox {
-			scope += " AND " + t.scopeFilter(object, d, "read_feed", &args)
+			scope += " AND " + t.sourceFilter(object, d, "read_feed", &args, &source)
 		}
-		filters = append(filters, "(i.object_key="+addArg(&args, object)+" AND EXISTS (SELECT FROM "+objectTable(object)+" o WHERE o.id=x.record_id AND "+scope+"))")
+		filters = append(filters, "(i.object_key="+addArg(&args, object)+" AND EXISTS (SELECT FROM "+objectTable(object)+" o"+source.tables+" WHERE o.id=x.record_id AND "+scope+"))")
 	}
 	return from + " AND (" + strings.Join(filters, " OR ") + ")", args, nil
 }

@@ -12,7 +12,7 @@ import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
 import {
-  computed, initialValues, invalidFileLimits, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
+  computed, generated, initialValues, invalidFileLimits, localField, objectValue, setting, withSetting, type DraftField, type FieldSummary, type Manager, type ObjectSummary, type Settings,
 } from './builder-model'
 
 export type FieldParameters = {
@@ -93,7 +93,7 @@ function DefaultValue({ dark, csrfToken, object, settings, update, type, optionV
     }} />
 }
 
-const commonFlags = ['protected', 'hidden', 'showInFeed']
+const commonFlags = ['protected', 'hidden', 'visible', 'showInFeed']
 
 // Keep authored presentation settings when switching field types. A default,
 // formula, constraint or option binding may have a different value contract.
@@ -121,12 +121,19 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
   const formula = !stage && can('formula') && !computed.has(type) && !descriptor?.composition?.collection
   const help = typeof settings.description === 'string' ? settings.description : ''
   const enabled = settings.descriptionEnabled === true || settings.descriptionEnabled == null && !!help.trim()
-  const automatic = formula && objectValue(settings.formula).enabled === true
-  const modes = setting(field, 'editability')?.declaration?.choices
+  const automatic = generated.has(type) || objectValue(settings.formula ?? setting(field, 'formula')?.value).enabled === true
+  const editing = setting(field, 'editability')
+  const modes = editing?.declaration?.choices
+  const mode = automatic ? 'read_only' : settings.editability ?? editing?.value
+  function restriction(value: 'read_only' | 'api_only') {
+    return <Toggle dark={dark} label={b(value)} checked={mode === value}
+      disabled={!editing?.editable || automatic || !modes?.includes(value) || mode === (value === 'read_only' ? 'api_only' : 'read_only')}
+      change={checked => write('editability', checked ? value : 'editable')} />
+  }
   const grid = 'grid min-w-0 grid-cols-1 items-end gap-2.5 empty:hidden @min-[26rem]:grid-cols-2'
   function flag(key: string) {
     if (!can(key)) return null
-    return <Toggle label={b(key)} dark={dark} checked={(settings[key] ?? setting(field, key)?.value) === true}
+    return <Toggle label={b(key)} dark={dark} checked={(settings[key] ?? setting(field, key)?.value ?? (key === 'showInFeed')) === true}
       change={value => write(key, value)} />
   }
   function pair(left: ReactNode, right: ReactNode) {
@@ -147,14 +154,13 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
           value={help} change={v => write('description', v)} />}
       </>}
       {pair(!stage && !automatic && (creating ? draftRequired : flag('required')), flag('protected'))}
-      {pair(flag('hidden'), flag('showInFeed'))}
-      {pair(
-        can('editability') && modes?.length ? <Choice dark={dark} label={b('editability')} items={['$default', ...modes]}
-          value={String(settings.editability ?? '$default')} display={mode => b(mode === '$default' ? 'automatic' : mode)}
-          change={v => write('editability', v === '$default' ? undefined : v)} /> : null,
-        !automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />,
-      )}
-      {formula && <BuilderCalculation key={type} {...props} />}
+      {pair(flag('hidden'), can('visible') && <Toggle dark={dark} label={b('visible')}
+        disabled={(settings.hidden ?? setting(field, 'hidden')?.value) === true}
+        checked={(settings.visible ?? setting(field, 'visible')?.value) !== false} change={value => write('visible', value)} />)}
+      {pair(flag('showInFeed'), null)}
+      {editing && pair(restriction('read_only'), restriction('api_only'))}
+      {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={`default:${type}`} {...props} />}
+      {formula && <BuilderCalculation key={`formula:${type}`} {...props} />}
     </>}
   </>
 }
@@ -215,6 +221,20 @@ export function BuilderParameters(props: FieldParameters) {
         const value = settings[key] ?? setting(field, key)?.value
         const checked = (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
         return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
+      })}
+      {['api', 'query', 'presentation'].map(group => {
+        const prefix = '/settings/' + group + '/'
+        const members = can(group) ? Object.keys(declaredMembers(field, group)) :
+          field.properties?.filter(p => p.editable && p.path.startsWith(prefix)).map(p => p.path.slice(prefix.length))
+        if (!members?.length) return null
+        const explicit = objectValue(settings[group])
+        const effective = objectValue(setting(field, group)?.value)
+        return <fieldset key={group} className="col-span-full grid min-w-0 gap-2 @min-[26rem]:grid-cols-2">
+          <legend className="mb-2 font-semibold">{b(group)}</legend>
+          {members.map(member => <Toggle key={member} dark={dark} label={b(group + '.' + member)}
+            checked={(explicit[member] ?? effective[member] ?? setting(field, group + '/' + member)?.value) !== false}
+            change={value => write(group, { ...explicit, [member]: value })} />)}
+        </fieldset>
       })}
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
         <Toggle dark={dark} label={b('workflowService.publishExternal')} checked={service.publishExternal === true}

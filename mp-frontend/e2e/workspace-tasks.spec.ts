@@ -2460,6 +2460,7 @@ test('the task calendar uses the imported date and priority fields without remov
 
 test('the task menu creates a private list, separates CRM actions and applies the week setting', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  iam.canManageTheme = true
   const lists: { id: string; version: number; values: { name: string; private: boolean } }[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
@@ -2471,7 +2472,12 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await page.route('**/api/web/records/TaskList/schema', route => route.fulfill({ json: {
     ...shared, object: 'TaskList', fields: { name: field('name'), private: field('private', 'boolean') },
   } }))
-  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: lists } }))
+  let refresh!: () => void
+  const pending = new Promise<void>(resolve => { refresh = resolve })
+  await page.route('**/api/web/records/TaskList/query', async route => {
+    if (lists.length) await pending
+    return route.fulfill({ json: { items: lists } })
+  })
   await page.route('**/api/web/records/TaskList/capabilities', route => route.fulfill({ json: { revision: 'r',
     items: lists.map(({ id, version }) => ({ id, version, actions: [...actions, 'delete'] })),
   } }))
@@ -2517,6 +2523,9 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await label.press('Enter')
   await expect(page).toHaveURL('/crm/tasks/' + list)
   expect(lists).toHaveLength(1)
+  refresh()
+  await expect(group('Personal').getByRole('button', { name: 'Research', exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/tasks/' + list)
   await page.reload()
   await expect(group('Personal').getByRole('button', { name: 'Research', exact: true })).toBeVisible()
   await page.route('**/api/web/records/TaskList/' + list + '/lifecycle-preview', route => {
@@ -2897,6 +2906,8 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   iam.state = 'authenticated'
   const path = '/api/web/records'
   const values: Record<string, unknown> = {}
+  const checks: string[][] = []
+  const other = { id: previous, version: 1, values: { name: 'Reference', status: 'open' } }
   let version = 0
   let deltas = 0
   let unavailable: 'page' | 'rights' | undefined = 'page'
@@ -2954,8 +2965,10 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
         version = 1
         return send(projected())
       case 'POST ' + path + '/Task/capabilities':
+        checks.push(req.postDataJSON().ids)
         if (unavailable === 'rights') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
-        return send({ revision: 'r', items: [{ id: task, version, actions }] })
+        return send({ revision: 'r', items: [{ id: task, version, actions }, { ...other, actions }]
+          .filter(row => req.postDataJSON().ids.includes(row.id)) })
       case 'POST ' + path + '/Task/query':
         if (req.postDataJSON().id === task) {
           expect(req.postDataJSON().limit).toBe(1)
@@ -2969,7 +2982,7 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
         if (version === 2 && unavailable === 'page') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
         expect(req.postDataJSON()).toMatchObject({ scope: 'list', id: list })
         expect(req.postDataJSON().fields).not.toContain('outcome')
-        return send({ items: version ? [projected()] : [], total: version ? 1 : 0 })
+        return send({ items: version ? [projected(), other] : [], total: version ? 2 : 0 })
       case 'POST ' + path + '/Task/' + task + '/relations/predecessors/delta':
         deltas++
         expect(key).toBeTruthy()
@@ -3039,6 +3052,7 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   await retry.click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(deltas).toBe(1)
+  const before = checks.length
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Complete task' }).click()
   await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')
@@ -3050,7 +3064,9 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   await button('Save').click()
   await expect(created.getByRole('checkbox', { name: 'Reopen task · Send designs' })).toBeChecked()
   await expect(created.locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'line-through')
+  await expect(created.getByRole('checkbox', { name: 'Reopen task · Send designs' })).toBeEnabled()
   expect(version).toBe(3)
+  expect(checks.slice(before)).toEqual([[task]])
 })
 
 test('task list drops save the server order and parent together and survive a reload', async ({ page, iam }) => {
@@ -3285,14 +3301,17 @@ test('closing a card after a dependency delta refreshes both tasks before the fi
   const linked = { id: previous, name: done.values.name, canOpen: true }
   const hidden = { name: 'Restricted task', canOpen: false }
   const row = { id: task, version: 8, values: { name: 'Delivery', status: 'open', predecessors: [hidden, linked] } }
+  const untouched = { id: member, version: 1, values: { name: 'Unrelated', status: 'open' } }
+  const checks: string[][] = []
   await liveTaskCard(page, row, schema.fields)
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: {
-    items: route.request().postDataJSON().scope === 'all' ? [row, done] : [],
+    items: route.request().postDataJSON().scope === 'all' ? [row, done, untouched] : [],
   } }))
   let authorized = false
   await page.route('**/api/web/records/Task/capabilities', async route => {
     const { ids } = route.request().postDataJSON()
-    const items = [row, done].filter(item => ids.includes(item.id)).map(({ id, version }) => ({ id, version, actions }))
+    checks.push(ids)
+    const items = [row, done, untouched].filter(item => ids.includes(item.id)).map(({ id, version }) => ({ id, version, actions }))
     if (ids.includes(previous) && done.version === 4) authorized = true
     return route.fulfill({ json: { revision: 'r', items } })
   })
@@ -3312,11 +3331,14 @@ test('closing a card after a dependency delta refreshes both tasks before the fi
     return route.fulfill({ json: { items: [done] } })
   })
   await page.goto('/crm/tasks/all')
+  await expect(page.getByRole('button', { name: 'Task actions · Delivery' })).toBeVisible()
   await page.getByRole('button', { name: 'Delivery', exact: true }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await card.locator('[data-placement=predecessors] .tag-frame').last().hover()
   await card.getByRole('button', { name: 'Remove Approved' }).click()
   await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => authorized).toBe(true)
+  expect(checks).toEqual([[task, previous, member], [task, previous]])
   await page.getByRole('checkbox', { name: 'Reopen task · Approved' }).click()
   await expect.poll(() => writes).toEqual([{ authorized: true, changes: [{ id: previous, version: 4, values: { status: 'open' } }] }])
 })
@@ -3591,6 +3613,7 @@ test('task card writes only the selected real priority and the changed schedule 
   const row = { version: 3, id: task, values: { name: 'Delivery', status: 'open', priority: 'p1', deadline: null,
     start: '2026-03-20T08:30:15Z', end: '2026-03-20T09:30:15Z', duration: 3600 },
     ruleStates: { priority: { optionKeys: ['p1', 'p2'] } } }
+  let recovered = false
   const refresh = await liveTaskCard(page, row, fields)
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
     const req = route.request()
@@ -3598,12 +3621,20 @@ test('task card writes only the selected real priority and the changed schedule 
     switch (req.method() + ' ' + new URL(req.url()).pathname.slice('/api/web/records'.length)) {
       case 'GET /Task/schema': return reply({ ...schema, schedule, fields })
       case 'POST /Task/capabilities': return reply({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case 'GET /Task/' + task:
+        if (row.version === 4) recovered = true
+        return reply(row)
       case 'PATCH /Task/' + task: {
         const { version, values } = req.postDataJSON()
         expect(version).toBe(row.version)
         expect(req.headers()['idempotency-key']).toBeTruthy()
-        expect(values).toEqual(version === 3 ? { priority: 'p2' } : { end: '2026-03-20T10:30:25Z', duration: 7210 })
+        expect(values).toEqual(version <= 4 ? { priority: 'p2' } : { end: '2026-03-20T10:30:25Z', duration: 7210 })
         row.version++
+        if (version === 3) {
+          row.values.name = 'Renamed by a colleague'
+          return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+        }
+        expect(recovered).toBe(true)
         Object.assign(row.values, values)
         refresh()
         return reply(row)
@@ -3625,9 +3656,10 @@ test('task card writes only the selected real priority and the changed schedule 
   await duration.press('Control+a')
   await duration.pressSequentially('00020010')
   await duration.press('Enter')
-  await expect.poll(() => row.version).toBe(5)
+  await expect.poll(() => row.version).toBe(6)
+  expect(row.values.name).toBe('Renamed by a colleague')
   await page.route('**/api/web/tasks/preview', route => {
-    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 5, values: { status: 'completed' } }] })
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 6, values: { status: 'completed' } }] })
     return route.fulfill({ status: 422, json: { error: 'validation', issues: [{ code: 'task_outcome', field: 'outcome' }] } })
   })
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
@@ -5441,6 +5473,7 @@ test('shared task folders use the published order and disappear with the last ac
   }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: false, aclRevision: 1,
+    adminActions: { tasks: ['read'] },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
@@ -5460,15 +5493,17 @@ test('shared task folders use the published order and disappear with the last ac
     { id: task, version: 1, values: { name: 'Empty', position: 1 } },
   ]
   await page.route('**/api/web/records/TaskFolder/query', route => route.fulfill({ json: { items: folders } }))
-  await page.goto('/crm/tasks/all')
+  await page.goto('/crm/tasks/' + list)
   const group = page.locator('[data-shell=menu]').getByRole('group', { name: 'Shared', exact: true })
   const lists = group.getByRole('button', { name: /^(Empty|Travel|Studio|Rehearsals)$/ })
   await expect(lists).toHaveText(['Empty', 'Travel', 'Studio', 'Rehearsals'])
   await expect.poll(() => !!resync).toBe(true)
+  await expect(page).toHaveURL('/crm/tasks/' + list)
   items.shift()
   folders.shift()
   resync!()
   await expect(lists).toHaveText(['Empty', 'Travel'])
+  await expect(page).toHaveURL('/crm/tasks/all')
 })
 
 for (const status of [503, 403]) test('a list reader sees task types after a shared board returns ' + status, async ({ page, iam }) => {
@@ -5540,6 +5575,8 @@ for (const status of [503, 403]) test('a list reader sees task types after a sha
 test('a type editor can change a CRM board type without publishing the list draft or rebinding any tasks', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const type = { id: task, version: 5, values: { name: 'Draft', boardId: member, personMode: 'wip', requireOutcome: true } }
+  const other = { id: previous, version: 1, values: { name: 'Review' } }
+  const checks: string[][] = []
   const writes: unknown[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', serviceOnly: true, navigation: false, actions: ['read'] },
@@ -5559,14 +5596,23 @@ test('a type editor can change a CRM board type without publishing the list draf
       name: field('name'), board: relation('board', 'TaskBoard'), requireOutcome: field('requireOutcome', 'boolean'),
       personMode: { ...field('personMode', 'enum'), settings: { options: ['none', 'wip', 'booking'] } },
     } } })
-    if (key === 'query') return route.fulfill({ json: { items: [{ ...type, ruleStates: { requireOutcome: { editable: false } } }] } })
-    if (key === 'capabilities') return route.fulfill({ json: { revision: 'r', items: [
-      { id: type.id, version: type.version, actions: ['read', 'update'] },
-    ] } })
+    if (key === 'query') return route.fulfill({ json: { items: [{ ...type, ruleStates: { requireOutcome: { editable: false } } }, other] } })
+    if (key === 'capabilities') {
+      const { ids } = route.request().postDataJSON()
+      checks.push(ids)
+      if (checks.length === 1) return route.fulfill({ status: 503 })
+      return route.fulfill({ json: { revision: 'r', items: [type, other].filter(row => ids.includes(row.id))
+        .map(({ id, version }) => ({ id, version, actions: ['read', 'update'] })) } })
+    }
     expect(key).toBe(task)
     expect(route.request().method()).toBe('PATCH')
     writes.push(route.request().postDataJSON())
     if (writes.length === 1) return route.fulfill({ status: 422, json: { error: 'INVALID', issues: [{ code: 'task_outcome' }] } })
+    if (writes.length === 2) {
+      type.version++
+      type.values.name = 'Published concurrently'
+      return route.fulfill({ status: 409, json: { error: 'record_version_conflict', current: type } })
+    }
     Object.assign(type.values, route.request().postDataJSON().values)
     type.version++
     return route.fulfill({ json: type })
@@ -5578,6 +5624,9 @@ test('a type editor can change a CRM board type without publishing the list draf
   await dialog.getByRole('button', { name: 'Choose color' }).click()
   await page.getByRole('button', { name: 'teal', exact: true }).click()
   await dialog.getByRole('tab', { name: 'Task types' }).click()
+  await dialog.getByText(/Retry/).click()
+  await expect(dialog.getByRole('button', { name: 'More · Review' })).toBeVisible()
+  expect(checks).toEqual([[task, previous], [task, previous]])
   await expect(dialog.getByRole('button', { name: 'More · Draft' })).toBeVisible()
   await dialog.getByRole('button', { name: 'More · Draft' }).click()
   await expect(page.getByRole('menuitem')).toHaveText(['Edit'])
@@ -5594,10 +5643,14 @@ test('a type editor can change a CRM board type without publishing the list draf
   await expect(dialog.getByRole('alert')).toBeVisible()
   await expect(name).toHaveValue('Compose')
   await save.click()
-  await expect(dialog.getByRole('listitem')).toContainText('Compose')
-  await expect(dialog.getByRole('listitem')).toContainText('Sales')
+  const conflict = page.getByRole('dialog', { name: 'Name', exact: true })
+  await expect(conflict).toContainText('Published concurrently')
+  await expect(conflict).toContainText('Compose')
+  await conflict.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect(dialog.getByRole('listitem').first()).toContainText('Compose')
+  await expect(dialog.getByRole('listitem').first()).toContainText('Sales')
   const patch = { version: 5, values: { name: 'Compose', personMode: 'booking' } }
-  expect(writes).toEqual([patch, patch])
+  expect(writes).toEqual([patch, patch, { ...patch, version: 6 }])
   await dialog.getByRole('tab', { name: 'List', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Choose color' })).toHaveAccessibleDescription('teal')
   await expect(page).toHaveURL('/crm/tasks/crm-Deal')

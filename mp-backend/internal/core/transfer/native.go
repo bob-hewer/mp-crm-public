@@ -20,26 +20,36 @@ const NativeMaxBytes = 16 << 20
 // Package describes logical objects and writable inputs. The source server's
 // private file paths, ACLs, database identities and revision headers stay there.
 type Package struct {
-	Format   string                     `json:"format"`
-	Version  int                        `json:"version"`
-	Objects  map[string]json.RawMessage `json:"objects"`
-	Catalogs map[string]json.RawMessage `json:"catalogs,omitempty"`
-	Records  []records.Node             `json:"records"`
+	Settings map[string]ObjectSettings    `json:"settings,omitempty"`
+	Messages map[string]map[string]string `json:"messages,omitempty"`
+	Roles    map[string]PortableRole      `json:"roles,omitempty"`
+	Format   string                       `json:"format"`
+	Version  int                          `json:"version"`
+	Objects  map[string]json.RawMessage   `json:"objects"`
+	Catalogs map[string]json.RawMessage   `json:"catalogs,omitempty"`
+	Records  []records.Node               `json:"records"`
 }
 
 type ExportRequest struct {
-	Objects []string            `json:"objects,omitempty"`
-	Records map[string][]string `json:"records,omitempty"`
+	IncludeMessages  bool                `json:"includeMessages,omitempty"`
+	Mode             string              `json:"mode,omitempty"`
+	Roles            []string            `json:"roles,omitempty"`
+	IncludeResources bool                `json:"includeResources,omitempty"`
+	Objects          []string            `json:"objects,omitempty"`
+	Records          map[string][]string `json:"records,omitempty"`
 }
 
 type NativeImport struct {
-	Package      Package           `json:"package"`
-	Objects      []string          `json:"objects,omitempty"`
-	Records      []string          `json:"records,omitempty"`
-	Decisions    map[string]string `json:"decisions,omitempty"`
-	Replacements map[string]string `json:"replacements,omitempty"`
-	KeepExisting []string          `json:"keepExisting,omitempty"`
-	Digest       string            `json:"digest,omitempty"`
+	IncludeMessages *bool                 `json:"includeMessages,omitempty"`
+	Roles           map[string]RoleChoice `json:"roles,omitempty"`
+	Choices         Choices               `json:"choices"`
+	Package         Package               `json:"package"`
+	Objects         []string              `json:"objects,omitempty"`
+	Records         []string              `json:"records,omitempty"`
+	Decisions       map[string]string     `json:"decisions,omitempty"`
+	Replacements    map[string]string     `json:"replacements,omitempty"`
+	KeepExisting    []string              `json:"keepExisting,omitempty"`
+	Digest          string                `json:"digest,omitempty"`
 }
 
 type Conflict struct {
@@ -49,6 +59,9 @@ type Conflict struct {
 }
 
 type NativeReview struct {
+	Differences     []Difference                        `json:"differences,omitempty"`
+	Losses          *Losses                             `json:"losses,omitempty"`
+	Settings        []string                            `json:"settings,omitempty"`
 	CreationChanges []metadata.CreationChange           `json:"creationChanges,omitempty"`
 	Revision        string                              `json:"revision"`
 	Digest          string                              `json:"digest,omitempty"`
@@ -73,7 +86,7 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 	if current == nil {
 		return Package{}, records.ErrUnavailable
 	}
-	if len(request.Objects)+len(request.Records) == 0 || len(request.Objects) > records.MaxRequestRecords {
+	if !request.IncludeMessages && len(request.Objects)+len(request.Records) == 0 && (len(request.Roles) == 0 || !request.IncludeResources) || len(request.Objects) > records.MaxRequestRecords {
 		return Package{}, records.ErrInvalid
 	}
 	ids := map[string]bool{}
@@ -96,14 +109,59 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 	pack := Package{Format: nativeFormat, Version: 1, Objects: map[string]json.RawMessage{}, Records: []records.Node{}}
 	files := current.SourceFiles()
 	var catalogs map[string]metadata.OptionCatalog
-	for _, key := range request.Objects {
-		if !current.InstanceObject(key) || !current.ObjectAccess(key).Open {
+	keys := slices.Clone(request.Objects)
+	if request.Mode == "selective" {
+		selected := map[string]bool{}
+		for _, key := range keys {
+			if selected[key] {
+				return Package{}, records.ErrInvalid
+			}
+			selected[key] = true
+		}
+		for i := 0; i < len(keys); i++ {
+			if len(keys) > records.MaxRequestRecords {
+				return Package{}, records.ErrInvalid
+			}
+			fields, _ := current.RecordFields(keys[i])
+			for _, field := range fields {
+				for _, related := range current.RelationTargets(keys[i], field) {
+					if !selected[related] && current.InstanceObject(related) {
+						selected[related] = true
+						keys = append(keys, related)
+					}
+				}
+			}
+		}
+		store, ok := repo.(SettingsRepository)
+		if !ok {
+			return Package{}, records.ErrUnavailable
+		}
+		pack.Settings, err = store.TransferSettings(ctx, p, current.Digest(), keys)
+		if err != nil {
+			return Package{}, err
+		}
+		for object, settings := range pack.Settings {
+			for _, f := range settings.Workflows {
+				if err := f.Validate(object); err != nil {
+					return Package{}, err
+				}
+			}
+		}
+	}
+	if request.IncludeMessages {
+		pack.Messages = current.MessageOverrides()
+		if len(pack.Messages)+len(request.Objects)+len(request.Records) == 0 && (len(request.Roles) == 0 || !request.IncludeResources) {
+			return Package{}, &records.FieldError{Path: "/includeMessages", Code: "empty_messages"}
+		}
+	}
+	for _, key := range keys {
+		if (!current.InstanceObject(key) && request.Mode != "selective") || !current.ObjectAccess(key).Open {
 			return Package{}, metadata.ErrChangeForbidden
 		}
 		if pack.Objects[key] != nil {
 			return Package{}, records.ErrInvalid
 		}
-		doc, err := sourceObject(files, key)
+		doc, err := sourceObject(current, files, key)
 		if err != nil {
 			return Package{}, err
 		}
@@ -113,8 +171,21 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 		}
 		pack.Objects[key] = raw
 		fields, _ := doc["fields"].(map[string]any)
+		var referenced []string
 		for _, field := range fields {
-			id := fieldCatalogID(field)
+			referenced = append(referenced, fieldCatalogID(field))
+		}
+		if request.Mode == "selective" {
+			// Factory fields need not occur in the installation's object
+			// delta. An edited list has a separate source of its own.
+			names, _ := current.RecordFields(key)
+			for _, field := range names {
+				if id := current.OptionSource(key, field); current.IsFactoryCatalog(id) && current.FactoryCatalogEditable(id) {
+					referenced = append(referenced, id)
+				}
+			}
+		}
+		for _, id := range referenced {
 			// A local priority override must participate in the ordinary
 			// conflict check even though the destination has the same UUID.
 			if id == "" || pack.Catalogs[id] != nil || current.IsFactoryCatalog(id) && files[metadata.CatalogDirectory+"/"+id+".json"] == nil {
@@ -142,6 +213,9 @@ func Export(ctx context.Context, p access.Principal, request ExportRequest, publ
 			}
 			pack.Records = append(pack.Records, node)
 		}
+	}
+	if err := pack.exportRoles(ctx, p, repo, current, request); err != nil {
+		return Package{}, err
 	}
 	if raw, err := json.Marshal(pack); err != nil || len(raw) > NativeMaxBytes {
 		return Package{}, records.ErrInvalid
@@ -190,7 +264,7 @@ func (in NativeImport) selected() (map[string]json.RawMessage, []records.Node, e
 			delete(ids, row.ID)
 		}
 	}
-	if len(ids) > 0 || len(rows)+len(objects) == 0 {
+	if len(ids) > 0 || len(rows)+len(objects) == 0 && len(pack.Roles) == 0 && len(pack.Messages) == 0 {
 		return nil, nil, &records.FieldError{Path: "/records", Code: "incompatible_mapping"}
 	}
 	return objects, rows, nil
@@ -207,12 +281,15 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 		return empty, err
 	}
 	out := NativeReview{Revision: c.Digest(), Objects: []string{}, Conflicts: []Conflict{}, Dependencies: map[string][]string{}, External: map[string]string{}, Matches: map[string][]records.DuplicateMatch{}}
-	changes, err := out.mergeObjects(c, objects, in.KeepExisting, in.Package.Catalogs)
+	changes, err := out.mergeSelected(c, objects, in.KeepExisting, in.Package.Catalogs, in.Choices)
 	if err != nil {
 		return empty, err
 	}
 	if len(out.Conflicts) > 0 {
 		return in.unresolved(out)
+	}
+	if err = in.messages(c, &changes, &out); err != nil {
+		return empty, err
 	}
 	candidate := c
 	if !changes.empty() {
@@ -236,6 +313,20 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 			out.Catalogs = slices.Sorted(maps.Keys(changes.Catalogs))
 		}
 	}
+	changes.Roles, err = in.roleChanges(ctx, p, repo, candidate, objects, &out)
+	if err != nil {
+		return empty, err
+	}
+	if len(changes.Roles) > 0 {
+		candidate, err = publisher.PreviewImport(ctx, out.Revision, changes)
+		if err != nil {
+			return empty, err
+		}
+	}
+	changes.Settings, err = in.settings(ctx, p, repo, candidate, objects, &out)
+	if err != nil {
+		return empty, err
+	}
 	importedRows, external, err := in.resolve(candidate, rows, &out)
 	if err != nil {
 		return empty, err
@@ -248,10 +339,17 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	if err != nil {
 		return empty, err
 	}
+	resolved, err := in.reconcileRows(ctx, p, repo, candidate, check, importedRows, &out)
+	if err != nil {
+		return empty, err
+	}
 	// A repeated source identity can also be the UUID of an existing
 	// record. Only compare rows still destined for creation to one another.
 	var inserting []records.Node
 	for _, row := range check.Rows {
+		if resolved[row.ID] {
+			continue
+		}
 		hits := check.Matches[row.ID]
 		if len(hits) > 0 {
 			out.Matches[row.ID] = hits
@@ -322,7 +420,15 @@ func (in NativeImport) Process(ctx context.Context, p access.Principal, publishe
 	in.Digest = ""
 	// The actor and all observed match versions belong to this exact selection.
 	// ImportMatches is repeated inside the committing transaction.
-	raw, err := json.Marshal([]any{p.SubjectID, in, out})
+	// Workflow revisions are local preconditions, excluded from the
+	// portable payload. Bind them to this confirmation separately.
+	versions := map[string][2]int64{}
+	for object, settings := range changes.Settings {
+		for key, flow := range settings.Workflows {
+			versions[object+"/"+key] = [2]int64{flow.Revision, flow.Active}
+		}
+	}
+	raw, err := json.Marshal([]any{p.SubjectID, in, out, changes.Settings, versions, check.Matches})
 	if err != nil {
 		return empty, err
 	}

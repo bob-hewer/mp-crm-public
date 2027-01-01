@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "attributes": [
     {
       "role": "value",
@@ -29,8 +29,7 @@
       "choices": [
         "editable",
         "read_only",
-        "api_only",
-        "read_only_after_create"
+        "api_only"
       ]
     },
     "minLength": {
@@ -111,6 +110,9 @@
     },
     "defaultCountry": {
       "kind": "text"
+    },
+    "visible": {
+      "kind": "boolean"
     }
   }
 }

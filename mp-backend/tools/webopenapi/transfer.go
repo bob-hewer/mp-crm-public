@@ -12,7 +12,7 @@ const configurationPath = "/admin/configuration/"
 func transferEndpoints() []endpoint {
 	return []endpoint{
 		{"GET", configurationPath + "history", "List this administrator's configuration transfers, newest first", "200", ""},
-		{"POST", configurationPath + "export", "Export selected definitions and records as a portable configuration", "200", "ConfigurationExport"},
+		{"POST", configurationPath + "export", "Export a selection or an encrypted system package", "200", "ConfigurationExport"},
 		{"POST", configurationPath + "preview", "Inspect dependencies, duplicates and conflicts without applying changes", "200", "ConfigurationPreview"},
 		{"POST", configurationPath + "apply", "Apply the confirmed configuration and record selection atomically", "200", "ConfigurationApply"},
 		{"POST", transferPath + "sections", "List selectable v1 section names without compiling definitions", "200", "LegacyArchive"},
@@ -95,26 +95,49 @@ func configurationSchemas(s map[string]obj) {
 		"startedAt": timestamp, "finishedAt": timestamp, "objects": count, "catalogs": count, "records": count,
 		"warnings": count, "error": obj{"type": "string", "description": "Public failure code, without record or validation details."},
 	}, "id", "kind", "state", "startedAt", "objects", "catalogs", "records", "warnings")
+	str := obj{"type": "string"}
+	flag := obj{"type": "boolean"}
+	password := obj{"type": "string", "writeOnly": true, "description": "12–256 UTF-8 bytes. Required for full transfer only."}
+	full := obj{"const": "full"}
 	s["ConfigurationExport"] = object(obj{"objects": selection(key), "records": dictionary(key, ids),
+		"mode": obj{"enum": []string{"selective", "full"}}, "password": password, "roles": selection(id), "includeResources": flag, "includeMessages": flag,
 		"sourceOnly": obj{"const": true, "description": "Read one complete definition in the object editor without recording an export."}})
 	s["ConfigurationExport"]["if"] = obj{"required": []string{"sourceOnly"}}
 	s["ConfigurationExport"]["then"] = obj{"required": []string{"objects"}, "properties": obj{"objects": obj{"minItems": 1, "maxItems": 1}, "records": false}}
-	s["ConfigurationExport"]["description"] = "Select at least one definition or record. Up to 200 record UUIDs in total. The request is limited to 1 MiB."
+	s["ConfigurationExport"]["oneOf"] = []any{object(obj{"mode": full, "password": password}, "mode", "password"), obj{"properties": obj{"mode": obj{"const": "selective"}, "password": false}}}
+	s["ConfigurationExport"]["description"] = "Select definitions, records, roles or interface translations. Mode selective includes related definitions, shared settings and automations. Full mode requires only mode and password. The request is limited to 1 MiB."
 	s["ConfigurationExport"]["minProperties"] = 1
 	s["ConfigurationRow"] = object(obj{"object": key, "id": id, "values": obj{"type": "object"}}, "object", "id", "values")
 	definitions := dictionary(key, obj{"type": "object"})
 	definitions["maxProperties"] = records.MaxRequestRecords
-	s["ConfigurationPackage"] = object(obj{
+	s["SystemPackage"] = object(obj{"format": obj{"const": "mpcrm.system"}, "version": obj{"const": 1}, "archive": obj{"type": "string", "contentEncoding": "base64", "description": "Authenticated encrypted CRM snapshot. Package limit 300 MiB."}}, "format", "version", "archive")
+	s["ConfigurationPackage"] = obj{"oneOf": []any{ref("SystemPackage"), ref("SelectivePackage")}}
+	s["TransferPermission"] = object(obj{"fields": list(str), "grants": list(obj{"type": "object"}), "section": obj{"type": "object"}, "allowed": flag})
+	s["TransferRole"] = object(obj{"key": str, "name": str, "permissions": dictionary(str, ref("TransferPermission"))}, "key", "name", "permissions")
+	s["TransferSettings"] = object(obj{
+		"layouts":   dictionary(str, object(obj{"version": count, "revision": str, "fields": list(str), "content": obj{}}, "fields", "content")),
+		"views":     dictionary(id, ref("SavedView")),
+		"workflows": dictionary(str, object(obj{"draft": ref("WorkflowDefinition"), "published": ref("WorkflowDefinition")}, "draft")),
+	})
+	s["SelectivePackage"] = object(obj{
+		"settings": dictionary(key, ref("TransferSettings")), "messages": dictionary(str, dictionary(str, str)), "roles": dictionary(id, ref("TransferRole")),
 		"format": obj{"const": "mpcrm.configuration"}, "version": obj{"const": 1},
 		"catalogs": dictionary(id, ref("OptionCatalog")), "objects": definitions, "records": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("ConfigurationRow")},
 	}, "format", "version", "objects", "records")
-	s["ConfigurationPackage"]["description"] = "Portable logical definitions and writable record values, up to 16 MiB."
+	s["SelectivePackage"]["description"] = "Portable logical definitions and writable record values, up to 16 MiB."
+	s["TransferRoleChoice"] = object(obj{
+		"action": obj{"enum": []string{"create", "merge", "skip"}}, "key": str, "name": str, "target": id,
+		"permissions": list(str), "fields": dictionary(str, list(str)),
+	}, "action")
+	s["TransferDifference"] = object(obj{"path": str, "label": str, "kind": obj{"enum": []string{"catalog", "role", "object", "field", "record", "setting"}}, "children": list(ref("TransferDifference"))}, "path", "label", "kind")
 	preview := obj{
+		"mode": full, "password": password, "includeMessages": flag, "roles": dictionary(id, ref("TransferRoleChoice")),
+		"choices": dictionary(obj{"type": "string", "pattern": "^/"}, obj{"enum": []string{"keep", "replace"}}),
 		"package": ref("ConfigurationPackage"), "objects": selection(key), "records": selection(id), "keepExisting": selection(key),
 		"replacements": dictionary(id, id), "decisions": dictionary(id, obj{"oneOf": []any{id, obj{"const": "create"}}}),
 	}
 	s["ConfigurationPreview"] = object(preview, "package")
-	s["ConfigurationPreview"]["description"] = "Omit both selectors to inspect all entries. With either selector, only explicit entries are selected. keepExisting preserves local settings for named objects. Map external IDs in replacements and source IDs to a matching UUID or create in decisions. Allow up to 1 MiB in addition to the package."
+	s["ConfigurationPreview"]["description"] = "Supply the password for an encrypted system package. For selective import, send choices (even empty) for inherited decisions, with replace as the default. Omit both selectors to inspect all entries. With either selector, only explicit entries are selected. keepExisting preserves local settings for named objects. Map external IDs in replacements and source IDs to a matching UUID or create in decisions. Allow up to 1 MiB in addition to the package."
 	apply := maps.Clone(preview)
 	apply["digest"] = digest
 	s["ConfigurationApply"] = object(apply, "package", "digest")
@@ -129,6 +152,8 @@ func configurationSchemas(s map[string]obj) {
 		"unique": obj{"type": "boolean"}, "groupId": ref("IndexGroupId"),
 	}, "id", "version", "fields", "unique")
 	s["ConfigurationReview"] = object(obj{
+		"differences": list(ref("TransferDifference")), "settings": list(str),
+		"losses":   object(obj{"objects": list(key), "fields": list(str), "records": dictionary(key, list(id))}, "objects", "fields", "records"),
 		"revision": digest, "digest": digest, "objects": list(key), "catalogs": list(id), "records": obj{"type": "integer", "minimum": 0},
 		"creationChanges": list(object(obj{"object": key, "field": obj{"type": "string"}, "targets": list(key)}, "object", "field", "targets")),
 		"dependencies":    dictionary(key, list(key)), "external": dictionary(id, key),

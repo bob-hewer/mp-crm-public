@@ -2,7 +2,8 @@ package metadata
 
 // ACLView pairs an editable policy with the publication it was read from.
 type ACLView struct {
-	Revision string `json:"revision"`
+	ProtectedRoleIDs []string `json:"protectedRoleIds"`
+	Revision         string   `json:"revision"`
 	ObjectACL
 }
 

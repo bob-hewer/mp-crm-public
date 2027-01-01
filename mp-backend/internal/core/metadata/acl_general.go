@@ -187,6 +187,13 @@ func (c *Catalog) definitionPolicy(key string, def RoleTemplate) (ObjectACL, err
 // exceptions. Ownership bindings and all custom roles belong to the object.
 // The raw loader keeps historic policies intact for migration and verification.
 func (c *Catalog) WithFactoryGeneral(p ObjectACL) ObjectACL {
+	if !slices.Contains(c.ProtectedRoleIDs(), GeneralRoleID) {
+		return p
+	}
+	return c.initialGeneral(p)
+}
+
+func (c *Catalog) initialGeneral(p ObjectACL) ObjectACL {
 	p.Grants = slices.DeleteFunc(slices.Clone(p.Grants), func(g RoleGrant) bool { return g.RoleID == GeneralRoleID })
 	for _, g := range c.factoryACLDefaults.Grants {
 		if g.RoleID == GeneralRoleID {
@@ -199,6 +206,9 @@ func (c *Catalog) WithFactoryGeneral(p ObjectACL) ObjectACL {
 // HasFactoryGeneral detects stale accepted policies even if the installation
 // already records the latest factory baseline in the role definition.
 func (c *Catalog) HasFactoryGeneral() bool {
+	if !slices.Contains(c.ProtectedRoleIDs(), GeneralRoleID) {
+		return true
+	}
 	want := c.WithFactoryGeneral(ObjectACL{}).Grants
 	roles := map[string]bool{GeneralRoleID: true}
 	for object := range c.definitions.Objects {
@@ -223,7 +233,7 @@ func (c *Catalog) newObjectPolicy(object string, defs map[string]RoleTemplate) (
 			return ObjectACL{}, ErrInvalidChange
 		}
 	}
-	return c.WithFactoryGeneral(result), nil
+	return c.initialGeneral(result), nil
 }
 
 func (c *Catalog) NewObjectPolicy(object string, defs map[string]RoleTemplate) (json.RawMessage, error) {

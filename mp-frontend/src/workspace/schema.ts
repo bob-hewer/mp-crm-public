@@ -55,10 +55,17 @@ const scheduleParts = z.object({
 })
 export type ScheduleParts = z.infer<typeof scheduleParts>
 
+export const conditions = z.record(z.string(), z.json()).array()
+export const optionRules = z.object({
+  input: z.enum(['current', 'persisted']).optional(), conditions, optionKeys: z.string().array(),
+}).array()
 const field = z.object({
+  optionRules: optionRules.optional(),
+  rules: z.object({ visible: conditions.optional(), editable: conditions.optional(), required: conditions.optional(),
+    allowCreateRelation: conditions.optional() }).optional(),
   componentOnly: z.boolean().optional(), schedule: scheduleParts.optional(),
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
-  calculated: z.boolean().optional(),
+  calculated: z.boolean().optional(), previewRules: z.boolean().optional(),
   program: z.object({ result: z.string() }).optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
   conditionalCreation: z.boolean().optional(), inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),

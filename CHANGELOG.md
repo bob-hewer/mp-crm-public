@@ -4,6 +4,28 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+### Added
+
+- Administrators can [transfer selected configuration and permissions](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations with different roles. An [encrypted system package](docs/OPERATIONS.md#transfer-a-system) also carries accounts, history and attachments. Review affected records and keep individual local values before replacement.
+- Administrators can edit the [factory settings](docs/architecture/GO_METADATA.md#factory-protection) allowed by the installed release and reset individual overrides to their factory values.
+
+### Changed
+
+- The standard upgrade [moves definitions, translations and permission rules into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). Keep the original mounts and a [complete backup](docs/OPERATIONS.md#backup-and-recovery) through the upgrade. After verifying startup, the installer retires the imported files. Save further changes through the administration tools. Manual file publication is no longer available.
+- Record cards, table cells, object settings, role permissions and preferences merge independent edits and let the later editor choose between conflicting values.
+- [Field conditions](docs/architecture/FIELD_VALUES_GO.md#dynamic-rules) show the effect of a match as you change the defaults. **Read-only** and **API only** are mutually exclusive. Upgrades and imports preserve creation-only restrictions and existing conditions, including when the first saved value was empty.
+- Archiving a field removes its placements from cards, saved views and related tables. If a formula or automation still uses the field, the editor identifies where to change it.
+
+### Fixed
+
+- [Field help](docs/architecture/GO_METADATA.md#field-help) appears on keyboard focus without an extra Tab stop. Escape dismisses hints without discarding input. Validation messages take priority.
+- The browser and server count list separators consistently in long translated messages.
+- Group-scoped lists share one membership check per SQL source across filters, ordering and pagination. Closing a parent card after deleting a linked record skips the duplicate history entry.
+- Lists, menus and editors reuse permissions for unchanged rows. A single retry restores all missing task type permissions after a failed request.
+- A lost response to an automation launch or a booking replacement can be confirmed without repeating the action. The workspace confirms a saved edit even after losing access to the record.
+- Personal error history keeps authorized import and webhook delivery explanations across reloads. Copied worksheet errors use the row number shown on screen.
+- Transitions and approvals explain independent input errors together. Webhook addresses and worksheet headers show validation errors beside the input. API v1 diagnostics omit internal captions.
+
 ## 0.1.0-alpha.7
 
 ### Upgrade requirements
@@ -290,7 +312,7 @@ This is the first MP CRM pre-release with the Go server and React client in one 
 - The Go API can return [avatar and cover descriptors](docs/architecture/GO_IMAGES.md#record-images-in-collections) for records and links. Each object supports one active `image` field. The gallery can display its preview when the field is visible and included in the compact layout.
 - Go record reads expose [navigation per linked record](docs/architecture/RECORDS.md#relation-labels-and-navigation). A readable relation name now shows the target title even without target read access. Review source name grants before switching installations. Clients must handle items with a name and `canOpen: false` but no ID. Regenerate pending record exports if their projection has changed.
 - General and newly created roles now have [materialized permissions](docs/architecture/ACL.md#role-templates-creation-and-migration). New objects receive explicit role entries. Template upgrades preserve permissions customized on existing objects.
-- Go metadata files carry [format and edit versions](docs/architecture/GO_METADATA.md#file-versions-and-manual-recovery). Object ACL saves reject stale edits.
+- Go metadata files carry [format and edit versions](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). Object ACL saves reject stale edits.
 - In the Go record APIs, creators and assigned users both own a record. Group access includes owned records and any record sharing a group with the caller. A user without groups can create and read their own records with group-level grants.
 - Making a CRM field required no longer forces existing records to be backfilled. Saving another field remains possible. Go migrations index both directions of ordinary record relationships.
 - Go roles now require a unique key on creation. ACL files group permissions by this key. Fields and attributes can inherit their parent access or restrict it to owned records, group records or no records. Existing role assignments and ACL files remain usable.

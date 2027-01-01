@@ -419,8 +419,6 @@ test('a shared theme draft keeps untouched fields on its original version until 
   await expect(language).toContainText('Русский')
   const save = page.getByRole('button', { name: 'Save appearance' })
   await save.click()
-  await expect(page.getByRole('alert')).toContainText('changed on the server')
-  await page.getByRole('button', { name: 'Apply to latest version' }).click()
   await expect(language).toContainText('English')
   expect(writes).toEqual([7, 8])
   expect(shared()).toEqual({ mode: 'light', locale: 'en' })
@@ -435,13 +433,11 @@ test('refreshing the personal language does not replace the base of an unsaved s
   iam.state = 'authenticated'
   const { shared, writes } = await refreshDuringThemeEdit(page, { mode: 'dark', locale: 'ru' })
   await page.getByRole('button', { name: 'Save appearance' }).click()
-  const alert = page.getByRole('alert')
-  await expect(alert).toContainText('changed on the server')
-  await page.getByRole('button', { name: 'Apply to latest version' }).click()
-  await expect(alert).toContainText('Dark theme')
-  await expect(alert).toContainText('Light theme')
+  const review = page.getByRole('dialog')
+  await expect(review).toContainText('Dark theme')
+  await expect(review).toContainText('Light theme')
   expect(writes).toEqual([7])
-  await page.getByRole('button', { name: 'Reload from server' }).click()
+  await review.getByRole('button', { name: 'Keep current' }).click()
   await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toContainText('Dark theme')
   expect(shared().mode).toBe('dark')
 })
@@ -466,19 +462,14 @@ test('shared appearance compares a conflicting choice and retries only the revie
   await page.getByRole('option', { name: 'Light' }).click()
   theme = { ...theme, revision: 8, values: { mode: 'dark', 'other.key': 2 } }
   await page.getByRole('button', { name: 'Save appearance' }).click()
-  const alert = page.getByRole('alert')
-  const retry = page.getByRole('button', { name: 'Apply to latest version' })
-  await retry.click()
-  await expect(alert).toContainText('Dark')
-  await expect(alert).toContainText('Light')
+  const review = page.getByRole('dialog')
+  await expect(review).toContainText('Dark')
+  await expect(review).toContainText('Light')
   expect(writes).toEqual([7])
   theme = { ...theme, revision: 9, values: { mode: 'dark', 'other.key': 3 } }
-  await retry.click()
-  await expect.poll(() => writes).toEqual([7, 8])
-  await expect(alert).toContainText('changed on the server')
-  await retry.click()
-  await expect(alert).toHaveCount(0)
-  expect(writes).toEqual([7, 8, 9])
+  await review.getByRole('button', { name: 'Replace with mine' }).click()
+  await expect.poll(() => writes).toEqual([7, 8, 9])
+  await expect(review).toHaveCount(0)
   expect(theme.values).toEqual({ mode: 'light', 'other.key': 3 })
 })
 
@@ -627,11 +618,10 @@ test('a conflicting CRM time zone is reviewed before retrying with the current p
   await shared.fill('Tokyo')
   await page.getByRole('option', { name: 'Asia/Tokyo' }).click()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
-  await expect(conflict).toContainText('На сервере · Europe/Moscow')
-  await expect(conflict).toContainText('Ваше значение · Asia/Tokyo')
-  await expect(shared).toHaveValue('Asia/Tokyo')
-  await conflict.getByRole('button', { name: 'Применить к новой версии' }).click()
+  const conflict = page.getByRole('dialog')
+  await expect(conflict).toContainText('Europe/Moscow')
+  await expect(conflict).toContainText('Asia/Tokyo')
+  await conflict.getByRole('button', { name: 'Заменить своим' }).click()
   await expect(page.getByText('Настройки сохранены')).toBeVisible()
   expect(workspace.revision).toBe(3)
   await page.reload()
@@ -928,6 +918,10 @@ test('preserves personal input across workspace conflicts, discards on request a
   await width.click()
   await page.getByRole('option', { name: '420' }).click()
   const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
+  const review = page.getByRole('dialog', { name: 'Ширина колонки канбана' })
+  await expect(review).toContainText('440')
+  await expect(review).toContainText('420')
+  await review.getByRole('button', { name: 'Отмена' }).click()
   await expect(conflict).toBeVisible()
   await expect(conflict).toContainText('На сервере · 440')
   await (await openUserMenu(page)).getByRole('link', { name: 'Профиль' }).click()
@@ -936,13 +930,13 @@ test('preserves personal input across workspace conflicts, discards on request a
   await expect(width).toContainText('420')
   expect(writes).toBe(1)
   await page.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await review.getByRole('button', { name: 'Заменить своим' }).click()
   await expect(conflict).toHaveCount(0)
   await expect(width).toContainText('420')
   expect(values).toEqual({ notifications, 'other.value': 'changed', kanbanColumnWidth: 420, taskDayStart: '07:00' })
   await page.getByRole('button', { name: /Сбросить.*Ширина колонки/ }).click()
-  await expect(conflict).toBeVisible()
-  await expect(width).toContainText('280')
-  await page.getByRole('button', { name: 'Загрузить с сервера' }).click()
+  await expect(review).toContainText('460')
+  await review.getByRole('button', { name: 'Оставить текущее' }).click()
   await expect(width).toContainText('460')
   expect(writes).toBe(3)
   const reset = page.getByRole('button', { name: 'Сбросить интерфейс и регион' })
@@ -1176,13 +1170,13 @@ test('an incompatible theme in another tab requires review before replacing its 
   await page.getByRole('radio', { name: 'Тёмная тема' }).click()
   await expect(page.getByText('Настройки сохранены')).toBeVisible()
   await tab.getByRole('radio', { name: 'Как в системе' }).click()
-  const conflict = tab.getByRole('alert')
-  await expect(conflict).toContainText('На сервере · Тёмная тема')
-  await expect(conflict).toContainText('Ваше значение · Как в системе')
-  await expect(tab.getByRole('radio', { name: 'Как в системе' })).toBeChecked()
+  const conflict = tab.getByRole('dialog')
+  await expect(conflict).toContainText('Тёмная тема')
+  await expect(conflict).toContainText('Как в системе')
   expect(personal.values.mode).toBe('dark')
   expect(writes).toBe(2)
-  await conflict.getByRole('button', { name: 'Применить к новой версии' }).click()
+  await conflict.getByRole('button', { name: 'Заменить своим' }).click()
+  await expect(tab.getByRole('radio', { name: 'Как в системе' })).toBeChecked()
   await expect(tab.getByText('Настройки сохранены')).toBeVisible()
   expect(personal.values.mode).toBe('system')
   expect(writes).toBe(3)
@@ -1407,4 +1401,65 @@ test('enhanced focus follows the account across reloads and can be switched off'
   await page.keyboard.press('Space')
   await expect(toggle).toHaveCSS('outline-width', '1px')
   await expect.poll(() => iam.preferences).toEqual({ mode: 'dark' })
+})
+
+test('keeping a concurrent time zone saves only the independent change and cancellation writes nothing', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 1, values: { timeZone: 'UTC' } }
+  const writes: unknown[] = []
+  await page.route('**/api/web/{admin/,}workspace', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON()
+      if (workspace.revision !== body.revision) return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+      writes.push(body)
+      workspace = { ...body, revision: body.revision + 1 }
+    }
+    return route.fulfill({ json: { workspace, personal: { revision: 0, values: {} }, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const zone = page.getByRole('combobox', { name: 'Часовой пояс CRM' })
+  await zone.fill('Tokyo')
+  await page.getByRole('option', { name: 'Asia/Tokyo' }).click()
+  await page.getByRole('combobox', { name: 'Отображение телефона' }).click()
+  await page.getByRole('option', { name: 'Без разделителей' }).click()
+  workspace = { ...workspace, revision: 2, values: { timeZone: 'Europe/Moscow' } }
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await save.click()
+  const review = page.getByRole('dialog')
+  await expect(review).toContainText('Europe/Moscow')
+  await expect(review).toContainText('Asia/Tokyo')
+  await review.getByRole('button', { name: 'Отмена' }).click()
+  expect(writes).toHaveLength(0)
+  await expect(zone).toHaveValue('Asia/Tokyo')
+  await expect(zone).toBeEditable()
+  await save.click()
+  await review.getByRole('button', { name: 'Оставить текущее' }).click()
+  await expect.poll(() => writes).toEqual([{ formatVersion: 1, revision: 2, values: { timeZone: 'Europe/Moscow', displayFormat: 'compact' } }])
+  await expect(zone).toHaveValue('Europe/Moscow')
+})
+
+test('an identical preference in another session needs no duplicate write or question', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let writes = 0
+  const personal = { revision: 1, values: { kanbanColumnWidth: 360 } }
+  await page.route('**/api/web/workspace{,/preferences}', route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      if (writes === 1) {
+        personal.revision++
+        personal.values.kanbanColumnWidth = 420
+        return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+      }
+    }
+    return route.fulfill({ json: { workspace: { revision: 1, formatVersion: 1, values: {} }, personal, canManage: false } })
+  })
+  await page.goto('/crm/preferences')
+  const width = page.getByRole('combobox', { name: 'Ширина колонки канбана' })
+  await width.click()
+  await page.getByRole('option', { name: '420' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  await expect(width).toContainText('420')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(writes).toBe(1)
 })

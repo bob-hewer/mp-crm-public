@@ -30,7 +30,7 @@ export function filterCatalog<T extends FieldSummary>(items: T[], query: string,
 }
 
 export function canArchive(item: ObjectSummary) {
-  return item.open && item.instance !== false && setting(item, 'archived')?.editable === true
+  return item.open && (item.instance !== false || !!item.overrideSource) && setting(item, 'archived')?.editable === true
 }
 
 export function canDelete(item: ObjectSummary) {

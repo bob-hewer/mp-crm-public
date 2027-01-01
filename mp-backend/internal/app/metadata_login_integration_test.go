@@ -44,6 +44,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	var accounts *postgres.AccountRepository
 	var publish func(context.Context) error
+	var readSource func(string) ([]byte, error)
 	start := func(first bool) (string, func()) {
 		t.Helper()
 		db, err := postgres.Open(ctx, dbCfg)
@@ -53,7 +54,19 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		store := databaseCatalogService(root, state, db)
 		publish = store.Publish
-		if err := store.Publish(ctx); err != nil {
+		readSource = func(name string) ([]byte, error) {
+			_, docs, err := db.CatalogSourceFiles(ctx)
+			if err == nil && docs[name] == nil {
+				return nil, os.ErrNotExist
+			}
+			return docs[name], err
+		}
+		if first {
+			err = store.Publish(ctx)
+		} else {
+			err = store.LoadAccepted(ctx)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		repo := db.SessionRepository()
@@ -190,15 +203,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if view.Revision != saved.Revision || !hasObject(view, "ProjectSite") {
 		t.Fatal("GET did not load the committed snapshot")
 	}
-	path := filepath.Join(root, "definition", "objects", "ProjectSite.json")
+	path := "definition/objects/ProjectSite.json"
 	readSpec := func() {
 		t.Helper()
-		data, err := os.ReadFile(path)
+		data, err := readSource(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		testmetadata.AssertSource(t, data, 1, []byte(spec))
-		source, err := os.ReadFile(filepath.Join(filepath.Dir(path), "ProjectCaption.json"))
+		source, err := readSource("definition/objects/ProjectCaption.json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +270,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)
 	call("POST", manager, session.CSRFToken, save(initial.Revision, "ProjectSite", `{}`), 409, nil)
 	readSpec()
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "User.json")); !os.IsNotExist(err) {
+	if _, err := readSource("definition/objects/User.json"); !os.IsNotExist(err) {
 		t.Fatal("protected edit created a User override", err)
 	}
 	if got := getView(); got.Revision != saved.Revision {
@@ -382,16 +395,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 	}
 	checkOrderPresentation()
-	// A GET is served from the accepted catalog even when an operator has
-	// started editing an instance file but has not explicitly applied it.
-	if err = os.WriteFile(path, []byte("{"), 0660); err != nil {
+	// A stale legacy file cannot affect requests or startup.
+	if err = os.MkdirAll(filepath.Join(root, filepath.Dir(path)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, path), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if got := getView(); got.Revision != saved.Revision || !hasObject(got, "ProjectSite") {
-		t.Fatal("GET reparsed an unpublished source")
-	}
-	if err = os.WriteFile(path, []byte(spec), 0660); err != nil {
-		t.Fatal(err)
+		t.Fatal("stale file replaced catalog")
 	}
 
 	// Rebuild the HTTP surface, SQL pool, catalog and session manager. The
@@ -428,7 +440,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	file, versions := siteStorage()
 	const colored = `{"settings":{"color":"emerald"},"fields":{"title":{"type":"short_text"}}}`
 	call("POST", manager, who.CSRFToken, save(restored.Revision, "ProjectSite", colored), 200, &saved)
-	source, err := os.ReadFile(path)
+	source, err := readSource(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +498,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("GET", "/api/web/admin/environment", "", nil, 403, nil)
 	call("PUT", "/api/web/admin/environment", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
+	if _, err := readSource("definition/objects/UnpublishedByMember.json"); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
 	// Share the published catalog and accounts, but give each scenario its
@@ -889,15 +901,10 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		if read().Revision != before.Revision {
 			t.Fatal("a role edit changed object defaults")
 		}
-		// An independent resource override can disagree with the installed role.
-		// Show the active grant and let the editor revoke it in the same session.
-		override := filepath.Join(root, "acl/admin/crm.json")
-		if err := os.WriteFile(override, []byte(`{"workspaceMember":{"read":{}}}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := publish(ctx); err != nil {
-			t.Fatal(err)
-		}
+		// Another editor grants module access. The stale edit must not undo it.
+		other := read()
+		other.Definition.Admin["crm"]["read"] = true
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(other.RoleView), 204, nil)
 		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{"revision": before.Revision, "definition": before.Definition,
 			"policies": map[string]any{"Task": []metadata.RoleGrant{}}}), 409, nil)
 		base := read()
@@ -1227,7 +1234,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		testBrowserTimeZones(t, admin, member, credentials, memberLogin)
 	})
 	run("delegated administrative settings", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
-		testDelegatedSettings(t, admin, member, publish, root)
+		testDelegatedSettings(t, admin, member, publish)
 	})
 	// Keep the extra pipeline object out of earlier role and schema publications.
 	run("kanban stage and catalog publication", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
@@ -1383,10 +1390,7 @@ func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
 			t.Fatalf("inconsistent active publication: digest %q, err %v", digest, err)
 		}
 		for path, rev := range map[string]int{admin: wantAdminRevision, files: 1} {
-			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			b := c.SourceFiles()[path]
 			var header struct{ FormatVersion, RevisionVersion int }
 			if err = json.Unmarshal(b, &header); err != nil || header.FormatVersion != 1 || header.RevisionVersion != rev || !bytes.Equal(b, sources[path]) {
 				t.Fatalf("source %s: header %+v, want revision %d, cached bytes match %t, err %v", path, header, rev, bytes.Equal(b, sources[path]), err)
@@ -1401,11 +1405,10 @@ func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
 	write(files, `{"general":{"read":{}}}`)
 	run(1, false)
 	write(admin, `{"general":{"read":{},"update":{}}}`)
-	run(2, true)
-	// Restart again with a damaged file. The accepted bytes for this resource
-	// are available even after all publisher instances were closed.
+	run(1, false)
+	// Neither a manual change nor a damaged legacy source can expand access.
 	write(files, "{broken")
-	run(2, true)
+	run(1, false)
 }
 
 func checkActivitySettings(t *testing.T, view metadata.ManagerView) {

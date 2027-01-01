@@ -99,3 +99,9 @@ func readValue(dec *json.Decoder, depth, maxDepth int) (any, error) {
 		return token, nil
 	}
 }
+
+// ReadValue consumes a single nested document from a streaming decoder.
+// The caller owns envelope framing and selects UseNumber before the first token.
+func ReadValue(dec *json.Decoder, maxDepth int) (any, error) {
+	return readValue(dec, 0, maxDepth)
+}

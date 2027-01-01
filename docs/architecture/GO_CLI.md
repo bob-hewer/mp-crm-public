@@ -15,7 +15,7 @@ Examples use the executable directly. In the [development stack](../../mp-backen
 | [Remove disposable cache entries](#cache-clear) | `cache clear` | Manual maintenance only |
 | [Check data services](#connection-probes) | `postgres status`, `redis status` | `ready` |
 | [Inspect jobs and files](#jobs-and-storage) | `jobs status`, `storage status` | `ready` |
-| [Read and publish definitions](#metadata) | `metadata status`, `metadata view`, `metadata save`, `metadata apply`, `metadata purge` | `ready` |
+| [Read and publish definitions](#metadata) | `metadata status`, `metadata view`, `metadata save`, `metadata purge` | `ready` |
 | [Reset address restrictions](#iam-unblock-ip) | `iam unblock-ip` | `ready` |
 | [Test command streaming](#echo) | `echo` | `ready` |
 
@@ -130,7 +130,7 @@ The [host backup CLI](../OPERATIONS.md#backup-and-recovery) coordinates these co
 
 ### Cache clear
 
-`mpcrm cache clear` is available only in `maintenance`. It opens a temporary Redis connection and removes this installation's disposable session and preference cache keys in batches. The result gives actual removal counts in `data.sessions` and `data.preferences`. A failure can leave partial progress. Check status and repeat the command while paused.
+`mpcrm cache clear` is available only in `maintenance`. It opens a temporary Redis connection and removes this installation's disposable session, preference and compiled catalog cache keys in batches. The result gives actual removal counts in `data.sessions`, `data.preferences` and `data.catalogs`. A failure can leave partial progress. Check status and repeat the command while paused.
 
 The operation preserves durable logins, drafts, draft command receipts and other installations' keys. Normal expiry continues. Use a separate cache maintenance window. The following sequence stops at the first failed command.
 
@@ -173,7 +173,6 @@ mpcrm --output ndjson storage status backups
 | `mpcrm metadata status` | Print the active publication digest. |
 | `mpcrm metadata view` | Print the manager snapshot as JSON, including `revision`, `objects`, `fieldTypes` and `relationTargets`. |
 | `mpcrm metadata save <publication> <object-documents-json>` | Publish one nonempty JSON map of object keys to complete installation documents at the expected digest. |
-| `mpcrm metadata apply` | Validate and publish compatible changes from files in the daemon's metadata directory. |
 | `mpcrm metadata purge <publication> <object> [field] --confirm` | Permanently remove a qualifying archived object or field and reserve the retired name. |
 
 All except `view` print a digest and return `data.revision`. `view` writes the JSON document to stdout. In NDJSON mode concatenate the `text` of stdout `output` frames in order before decoding the document. Its successful `result` has no `data`.
@@ -188,7 +187,7 @@ revision=$(mpcrm metadata status) &&
 
 A stale digest rejects the change. Review the current version and reconcile the edits before resubmitting. The [publication contract](GO_METADATA.md#saving-an-object) describes validation, protection and concurrency. Keep credentials and unrelated private data out of command arguments.
 
-Use `mpcrm metadata apply` after an intentional file edit on a running installation. If an unpublished change prevents startup, use [migration](#migrate). A failed publication can require inspecting the daemon log for details.
+Saving commits the catalog and its record schema together in PostgreSQL. The [installation migration](../OPERATIONS.md#catalog-migration) handles older file-based installations. On failure inspect the daemon log for the affected definition before retrying.
 
 **Purge is irreversible through the application.** Review [eligibility and permanent removal](GO_METADATA.md#permanent-removal-by-the-operator) and verify the exact digest before using `--confirm`. Omitting the field selects the entire object. A missing confirmation fails on the daemon.
 

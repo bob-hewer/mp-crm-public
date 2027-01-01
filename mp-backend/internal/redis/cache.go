@@ -8,6 +8,7 @@ import (
 // CacheClearResult counts keys actually unlinked, including completed batches
 // if an operator cancels the command. A retry can safely finish the sweep.
 type CacheClearResult struct {
+	Catalogs    int64 `json:"catalogs"`
 	Sessions    int64 `json:"sessions"`
 	Preferences int64 `json:"preferences"`
 }
@@ -25,6 +26,9 @@ func (s *Service) ClearCache(ctx context.Context, namespace string) (CacheClearR
 	if err == nil {
 		result.Preferences, err = s.clearPrefix(ctx, preferenceCachePrefix(namespace))
 	}
+	if err == nil {
+		result.Catalogs, err = s.clearPrefix(ctx, catalogCachePrefix(namespace))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
@@ -39,7 +43,7 @@ func (s *Service) clearPrefix(ctx context.Context, prefix string) (int64, error)
 	var cursor uint64
 	var count int64
 	for {
-		// Both prefix constructors escape Redis glob metacharacters. A page
+		// All prefix constructors escape Redis glob metacharacters. A page
 		// may be empty even when there are more matching keys to visit.
 		keys, next, err := s.sessionClient.Scan(ctx, cursor, prefix+"*", batch).Result()
 		if err != nil {

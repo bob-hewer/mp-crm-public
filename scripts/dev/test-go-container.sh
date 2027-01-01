@@ -62,9 +62,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$fixture"
 cd "$root"
 cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh \
-    mp-backend/internal/api/v1/openapi.json mp-backend/internal/app/testdata/{legacy-v1.zip,quote.json} \
+    mp-backend/internal/postgres/catalog_schema.sql mp-backend/internal/api/v1/openapi.json mp-backend/internal/app/testdata/{legacy-v1.zip,quote.json} \
     mp-backend/internal/core/expressions/testdata/filter-cases.json mp-backend/internal/migrations/testdata/cbbaedc_model.json \
-    mp-backend/tools/webopenapi/drafts.json "$fixture"
+    mp-backend/tools/webopenapi/drafts.json mp-backend/resources/testdata/editor-inventory.json "$fixture"
 if [[ $fresh_only == false ]]; then
     # Mount the historical transfer fixtures only for the offline test run.
     examples=mp-backend/internal/core/transfer/testdata/legacy-entities
@@ -98,7 +98,7 @@ if [[ $fresh_only == false ]]; then
     # suite adds this initialization step. The fresh path uses the stock SQL.
     printf '\nCREATE DATABASE fixture_process OWNER fixture_user;\n' >>deploy/go-dev/10-crm-owner.sql
     printf 'CREATE DATABASE fixture_sessions OWNER fixture_user;\n' >>deploy/go-dev/10-crm-owner.sql
-    mkdir -p mpcrm-data/custom/metadata
+    mkdir -p mpcrm-data/custom
 fi
 mkdir -p mp-frontend/public
 printf 'public fixture\n' >mp-frontend/public/probe.txt
@@ -337,25 +337,18 @@ data_identity=$(data_processes)
 as_crm() { "${compose[@]}" exec -T --user crm server "$@"; }
 as_crm test -w /var/lib/mpcrm/statehome/mpcrm/metadata || fail "metadata marker directory is not writable by the daemon"
 [[ $(server stat -c %a:%U /data/mpcrm/storage) == 700:crm ]] || fail "local storage must be private to crm"
-config_root=/data/mpcrm/custom
-container_group=$(server stat -c %g /data/mpcrm)
-for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/definition"; do
-    [[ $(server stat -c '%a:%g' "$directory") == "2755:$container_group" ]] ||
-        fail "incorrect host group or permissions on $directory"
-    as_crm sh -ec 'test -r "$1" && test -x "$1" && test ! -w "$1"' sh "$directory" ||
-        fail "unexpected daemon access to $directory"
-done
-for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/definition/catalogs" "$config_root/metadata/acl" "$config_root/metadata/acl/objects" "$config_root/metadata/acl/admin" "$config_root/metadata/acl/files"; do
-    [[ $(server stat -c '%a:%u:%g' "$directory") == "2770:$(as_crm id -u):$container_group" ]] ||
-        fail "$directory must be writable by crm and the host group"
-done
+check_catalog() {
+    [[ ! -e mpcrm-data/custom/metadata ]] || fail "unexpected metadata directory on host"
+    as_crm test ! -e /data/mpcrm/custom/metadata || fail "unexpected metadata directory in container"
+    [[ $(sql fixture-pg-password -c 'SELECT digest FROM mpcrm_metadata.catalog_revision WHERE singleton') == "$1" ]] ||
+        fail "stored catalog does not match the active revision"
+}
 revision=$(as_crm mpcrm metadata status)
+check_catalog "$revision"
 saved=$(as_crm mpcrm metadata save "$revision" '{"ContainerSave":{"fields":{"name":{"type":"short_text"}}}}')
 [[ $saved != "$revision" && $(as_crm mpcrm metadata status) == "$saved" ]] ||
     fail "explicit object Save did not publish its revision"
-saved_object=mpcrm-data/custom/metadata/definition/objects/ContainerSave.json
-[[ -w $saved_object && $(stat -c %g "$saved_object") == "$(stat -c %g mpcrm-data)" ]] ||
-    fail "host group cannot edit a saved object document"
+check_catalog "$saved"
 if [[ $fresh_only == true ]]; then
     check_install_report "$revision"
     [[ $(grep -Fxc 'Applying installation migrations through mpcrm migrate --start.' "$temporary/install.log") == 1 ]] || fail "expected one migration through the CLI"
@@ -388,7 +381,8 @@ if [[ $fresh_only == true ]]; then
     restarted_state=$(installation_state)
     [[ $server_image == "$first_image" && $restarted_state == "$first_state" ]] ||
         fail "installed revision, keys or storage identity changed"
-    [[ -s $saved_object && $(as_crm mpcrm metadata status) == "$saved" ]] || fail "metadata revision was lost"
+    [[ $(as_crm mpcrm metadata status) == "$saved" ]] || fail "metadata revision was lost"
+    check_catalog "$saved"
     check_data
     check_storage
     check_browser restart
@@ -408,7 +402,7 @@ if [[ $fresh_only == true ]]; then
     echo "Go fresh installation and restart checks passed."
     exit 0
 fi
-[[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":1}' ]] || fail "server cannot read host metadata"
+[[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":1}' ]] || fail "server cannot read neighbouring host file"
 printf '{"revision":2}\n' >"$metadata"
 
 # Install is a one-shot service. Exercise its configured mount with a disposable
@@ -433,7 +427,8 @@ for file in installer/test-plan installer/test-rollback files/test-file backups/
     [[ -w mpcrm-data/$file ]] || fail "host cannot edit $file"
 done
 check_custom() {
-    [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":2}' ]] || fail "metadata edit not visible"
+    check_catalog "$saved"
+    [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":2}' ]] || fail "neighbouring host file changed"
     [[ $(cat mpcrm-data/installer/test-plan) == forward && $(cat mpcrm-data/installer/test-rollback) == reverse ]] || fail "installer artifacts changed"
     [[ $(cat mpcrm-data/files/test-file) == upload && $(cat mpcrm-data/backups/test-backup) == archive ]] || fail "host-accessible artifacts changed"
     as_crm sh -ec '
