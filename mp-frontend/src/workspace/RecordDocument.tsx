@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import type { RecordProjection } from '../records'
-import { useFieldDraft } from '../ui/field-edit'
+import { request, type RecordProjection } from '../records'
+import { editableRoot } from '../ui/rich-text-value'
+import { useFieldDraft, useRecordEditor } from '../ui/field-edit'
 import type { FieldControl } from '../ui/CrmField'
 import { lazy, Suspense } from 'react'
 import type { RichTextValue } from '../ui/RichTextControl'
@@ -11,21 +12,28 @@ const RichTextControl = lazy(async () => ({ default: (await import('../ui/RichTe
 
 const empty: RichTextValue = { schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] } }
 
-// The shared editor has no link or mention extension. Never feed an existing
-// document through a narrower Tiptap schema that would strip those nodes.
-function supportedNode(node: unknown): boolean {
-  if (!node || typeof node !== 'object' || !('type' in node) || node.type === 'mention') return false
-  if ('marks' in node && (!Array.isArray(node.marks) || node.marks.some(mark => mark.type === 'link'))) return false
-  return !('content' in node) || Array.isArray(node.content) && node.content.every(supportedNode)
-}
-
 export function editableDocument(value: unknown): value is RichTextValue {
   return !!value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion === 1 &&
-    'doc' in value && supportedNode(value.doc)
+    'doc' in value && !!value.doc && typeof value.doc === 'object' && editableRoot(value.doc)
 }
 
-export function RecordDocument({ field, name, row, mode, onChange, control, cardDescription }: RecordInputProps & { control: FieldControl }) {
+export function RecordDocument({ field, name, row, mode, onChange, control, cardDescription, csrfToken, onInvalid }: RecordInputProps & { control: FieldControl }) {
   const { t } = useInputLabels()
+  const record = useRecordEditor()
+  async function upload(file: File, signal: AbortSignal) {
+    const query = new URLSearchParams({ object: row.object, field: name, name: file.name })
+    if (mode !== 'createMember') query.set(mode === 'create' ? 'draftId' : 'recordId', row.id)
+    const receipt = await request('attachments?' + query, { method: 'POST', body: file, csrfToken }, signal)
+    return z.object({ id: z.guid() }).parse(receipt).id
+  }
+  function pending() {
+    const release = record?.track('command')
+    onInvalid?.(name, t('mediaUploading'))
+    return () => {
+      release?.()
+      onInvalid?.(name, undefined)
+    }
+  }
   const key = field.attributes[0].key
   function read(source: RecordProjection) {
     const value = source.values[key]
@@ -35,6 +43,7 @@ export function RecordDocument({ field, name, row, mode, onChange, control, card
   const [value, change] = useFieldDraft(() => read(row), encode, read, undefined,
     { field: name, local: mode !== 'saved' ? { row, onChange: next => onChange?.(encode(next)) } : undefined })
   return <Suspense fallback={<div className={cardDescription ? 'h-(--description-min)' : 'min-h-control-md'} aria-busy="true" />}>
-    <RichTextControl {...control} cardDescription={cardDescription} t={t} value={value} onValueChange={change} />
+    <RichTextControl {...control} cardDescription={cardDescription} t={t} upload={mode === 'admin' ? undefined : upload}
+      onUploading={pending} value={value} onValueChange={change} />
   </Suspense>
 }

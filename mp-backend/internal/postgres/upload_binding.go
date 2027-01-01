@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 )
@@ -26,6 +27,28 @@ func (g *recordGraph) bindFiles(preview bool) error {
 			var ids []string
 			var image any
 			switch kind.Component {
+			case "rich_text":
+				if value != nil {
+					doc, err := document.Parse(value)
+					if err != nil {
+						return fieldIssue(endpoint{n.ref, key}, "invalid_document")
+					}
+					ids = doc.FileIDs()
+				}
+				// Plain descriptions require no file grants. Clearing a document
+				// with bound media must still check grants and release all claims.
+				if len(ids) == 0 {
+					if n.create {
+						continue
+					}
+					var bound bool
+					if err := g.t.QueryRow(g.t.ctx, "SELECT EXISTS(SELECT FROM "+recordUploads+" WHERE bound_to=$1 AND field_key=$2)", n.ref.ID, key).Scan(&bound); err != nil {
+						return err
+					}
+					if !bound {
+						continue
+					}
+				}
 			case "attachments":
 				if list, ok := value.([]any); ok {
 					for _, x := range list {
@@ -191,6 +214,10 @@ func (t *recordTx) includesUpload(field, id string, row records.Row) bool {
 	case []any:
 		return slices.Contains(raw, any(id))
 	case map[string]any:
+		if _, ok := raw["schemaVersion"]; ok {
+			doc, err := document.Parse(raw)
+			return err == nil && slices.Contains(doc.FileIDs(), id)
+		}
 		b, _ := json.Marshal(raw)
 		var v storage.ImageValue
 		return json.Unmarshal(b, &v) == nil && slices.Contains(imageIDs(&v), id)

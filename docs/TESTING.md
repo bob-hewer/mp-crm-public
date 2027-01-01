@@ -770,6 +770,8 @@ pnpm test:e2e
 
 [Playwright](../mp-frontend/playwright.config.ts) runs Chromium. Choose the target before interpreting the result.
 
+P1 [rich text interactions](../mp-frontend/e2e/rich-text.spec.ts) cover draft edits, moving blocks, tables, code, clipboard round trips in both themes, failed uploads and browser-only video embeds. Run [editor components](../mp-frontend/src/ui/RichTextControl.test.tsx), the fixed description case in `workspace.spec.ts`, `go test ./internal/core/document` and the PostgreSQL cases `TestDocumentHistory` and `TestSearchDocumentsUpgradeAndRestore`. For P0 attachment authorization and transfer run `TestPortableDocument` in `./internal/core/transfer` and `TestStorageAdministratorAndScopedTransfers` and `TestSystemTransferAttachments` in `./internal/app` with isolated services. Check playback, seeking and reload with actual uploaded files on an authenticated task and record.
+
 | Target | Coverage |
 | --- | --- |
 | `PLAYWRIGHT_BASE_URL` unset | Playwright starts Vite at `http://127.0.0.1:4173`. Leave this port free. The local fixtures exercise controls, CRM fields, editors, record views, feedback and the workspace without a running Storybook or Go server. |

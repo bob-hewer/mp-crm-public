@@ -2,6 +2,12 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Added
+
+- [Task descriptions and rich text fields](docs/architecture/FIELD_VALUES_GO.md#versioned-documents) support columns, tables, inline images and players, YouTube and language-aware code editing.
+
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.
