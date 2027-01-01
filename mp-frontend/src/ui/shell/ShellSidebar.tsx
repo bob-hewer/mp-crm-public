@@ -150,7 +150,7 @@ export function ShellSidebar({
                 ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>
                 {group.editor ?? group.label}
                 {group.disclosure && <Button aria-label={group.label} aria-expanded={group.disclosure.expanded}
-                  className="absolute inset-y-0 -start-3 end-8 flex cursor-pointer items-center"
+                  className="absolute inset-y-0 -start-2.5 end-8 flex cursor-pointer items-center"
                   onClick={group.disclosure.toggle}>
                   <IconChevronDown aria-hidden className={`size-icon-sm opacity-0 group-hover/section:opacity-100 ${group.disclosure.expanded ? '' : '-rotate-90'}`} />
                 </Button>}
