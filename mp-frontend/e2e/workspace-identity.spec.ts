@@ -5,8 +5,7 @@ import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
-test('a role card assigns a specific member and publishes a revision-bound resource permission', async ({ page, iam }) => {
-  iam.state = 'authenticated'
+async function assignRoleMember(page: Page) {
   const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
   const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const revision = '4'.repeat(64)
@@ -132,6 +131,13 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const permissions = card.getByRole('button', { name: 'Configure', exact: true })
   await expect(permissions).toHaveText('Configure')
   await expect(permissions.locator('svg')).toBeVisible()
+  const more = card.getByRole('button', { name: 'Record actions', exact: true })
+  return { id, card, dialog, permissions, more, published: () => published }
+}
+
+test('a role card assigns a member and keeps Configure visible when the member group collapses', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { id, card, dialog, permissions, more, published } = await assignRoleMember(page)
   await permissions.click()
   await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
   await page.setViewportSize({ width: 2048, height: 990 })
@@ -154,14 +160,20 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await dialog.getByRole('button', { name: 'Back' }).click()
   await expect(card).toBeVisible()
   await expect(page).toHaveURL('/crm/Role/record/' + id)
-  // The member group collapses before Configure. Wait for each layout
-  // before clicking, since the inline button stays mounted for measurement.
   await page.setViewportSize({ width: 440, height: 420 })
-  const more = card.getByRole('button', { name: 'Record actions', exact: true })
   await expect(card.getByRole('button', { name: 'Members and groups' })).toBeHidden()
   await expect(more).toBeInViewport({ ratio: 1 })
   await expect(permissions).toBeInViewport({ ratio: 1 })
+  await permissions.click()
+  await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
+  expect(published()).toBe(false)
+})
+
+test('a narrow role card publishes revision-bound permissions through the action menu', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { card, dialog, permissions, more, published } = await assignRoleMember(page)
   await page.setViewportSize({ width: 390, height: 420 })
+  // The inline button stays mounted for measurement after moving into the menu.
   await expect(permissions).toBeHidden()
   await expect(more).toBeInViewport({ ratio: 1 })
   await more.click()
@@ -290,11 +302,11 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await page.keyboard.press('Escape')
   await expect(prompt).toBeHidden()
   await expect(dialog.getByRole('switch')).not.toBeChecked()
-  expect(published).toBe(false)
+  expect(published()).toBe(false)
   await save.click()
   await expect(dialog).toHaveCount(0)
   await expect(card).toBeVisible()
-  expect(published).toBe(true)
+  expect(published()).toBe(true)
 })
 
 async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSnapshot['adminActions']>) {

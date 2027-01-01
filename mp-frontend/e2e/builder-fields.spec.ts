@@ -1252,7 +1252,7 @@ test('configures a relation from both objects, retaining manual captions and end
   })
 })
 
-test('configures polymorphic creation once for all targets and keeps the reverse direction independent', async ({ page }) => {
+async function enablePolymorphicCreation(page: Page) {
   const parent = (key: string, label: string): Definition => ({
     settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreateRelation: false } } },
     relations: { [key]: { targets: ['Item'], inverseOf: 'owner' } },
@@ -1266,7 +1266,7 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   const { dialog, left, creation, cascade, apply, saves } = await relationBuilder(page, objects)
   const create = left.getByRole('switch', { name: creation })
   const remove = left.getByRole('switch', { name: cascade })
-  async function open(object: string) {
+  async function open(object: 'Item' | 'Order' | 'Project') {
     await page.goto('/crm/settings/' + object)
     await page.getByRole('tab', { name: 'Связи', exact: true }).click()
     await page.getByRole('cell', { name: object === 'Item' ? 'Родитель' : 'Позиции', exact: true }).click()
@@ -1281,10 +1281,19 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   await expect.poll(saves).toBe(1)
   expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreateRelation: true })
   expect(objects.Project.fields?.items.settings?.allowCreateRelation).toBe(false)
+  return { open, create, remove, apply, saves, objects }
+}
+
+test('configures polymorphic creation once for all targets', async ({ page }) => {
+  const { open, create } = await enablePolymorphicCreation(page)
   await open('Order')
   await expect(create).toBeChecked()
   await open('Project')
   await expect(create).toBeChecked()
+})
+
+test('keeps reverse creation and cascade independent of polymorphic creation', async ({ page }) => {
+  const { open, create, remove, apply, saves, objects } = await enablePolymorphicCreation(page)
   await open('Item')
   await expect(create).not.toBeChecked()
   await expect(remove).not.toBeChecked()
@@ -1303,6 +1312,7 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   await expect.poll(saves).toBe(3)
   expect(objects.Order.fields?.lines.settings?.allowCreateRelation).toBe(false)
   expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: false })
+  expect(objects.Item.fields?.owner.settings?.allowCreateRelation).toBe(true)
 })
 
 async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
