@@ -2,18 +2,6 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
-## Unreleased
-
-### Added
-
-- Configure [workflow assignments](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) with task templates, formatted descriptions and reminders. Answer from a task card or its checkbox in Inbox. Deleting a waiting task requires confirmation and permission to cancel the run.
-- [Task descriptions and rich text fields](docs/architecture/FIELD_VALUES_GO.md#versioned-documents) support columns, tables, inline images and players, YouTube and language-aware code editing.
-
-### Changed
-
-- The [task list](docs/architecture/RECORD_VIEWS.md#task-list-sections) opens with completed work folded. A hierarchy keeps a branch together, while a flat list separates each task by its own status.
-- Clicking a tag in CRM narrows the current table. **Show all** opens matching records across objects. In Tasks, tags and saved smart filters now open directly from the sidebar across all accessible lists.
-
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.
@@ -23,9 +11,13 @@ This pre-release is intended for functional testing on an isolated installation.
 - Upgrade from alpha.3 through alpha.7 with the original Compose project and mounts. Before starting, take a [complete backup](docs/OPERATIONS.md#backup-and-recovery) and copy the file stores separately. **This upgrade is one-way.** To recover an older version, restore the pre-upgrade backup and matching file stores in a separate installation.
 - The installer moves [definitions, translations and permissions into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). It retires the original files after verification. Make subsequent changes through the administration tools. Manual file publication is no longer available.
 - Review the migration report for polymorphic relations that used `disabledCreateTargets`. A field’s creation setting now applies to all its target types. To block creation of a target through every relation, disable **In relations** on that object.
+- The upgrade links pending workflow questions to tasks for recipients with task access. Existing Inbox links and published templates continue to work. Update the client, server and proxy together for the new document blocks.
 
 ### Added
 
+- Configure [workflow assignments](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) with task templates, formatted descriptions, tags and reminders. Answer from the card or its checkbox. Deleting a pending task requires confirmation and permission to cancel the run and its unfinished branches.
+- [Rich text fields](docs/architecture/FIELD_VALUES_GO.md#versioned-documents) support two to four columns, tables, inline images, audio and video players, YouTube embeds and Monaco code blocks. External media load in the browser.
+- Create and manage tags and smart filters from the task sidebar. A tag opens matching tasks across all accessible lists.
 - Tasks support [multiple reminders](docs/architecture/GO_TASKS.md#recurrence-and-reminders) before the scheduled time, at a specific instant or in a daily digest. Existing single reminders carry over.
 - Administrators can configure creation in lists and relations separately, set conditions for creating linked records and prevent deletion or archiving when a rule matches.
 - Administrators can [transfer selected configuration and permissions](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations with different roles. An [encrypted system package](docs/OPERATIONS.md#transfer-a-system) also carries accounts, history and attachments. Review affected records and keep individual local values before replacement.
@@ -33,6 +25,9 @@ This pre-release is intended for functional testing on an isolated installation.
 
 ### Changed
 
+- Clicking a CRM tag narrows the current table while preserving the active search and filters. **Show all** opens matching records across CRM objects.
+- The [task list](docs/architecture/RECORD_VIEWS.md#task-list-sections) opens with completed work folded. A hierarchy keeps each branch with its root. A flat list groups each task by its own status.
+- Switching between workflow assignments and ordinary tasks reuses one side panel.
 - The refreshed CRM interface brings personal accent colors, consistent controls, animated action menus and a more compact quick task form. Actions collapse to icons when space runs out.
 - A browser tab shares one [WebSocket connection](docs/architecture/LIVE_UPDATES.md) across the workspace, tables and cards. When a connection is unavailable, users can open and edit records over HTTP. Idle cards no longer reread their data on every heartbeat.
 - Scheduled repeats create the next task when the previous one is completed or becomes overdue. A series based on actual completion waits for that event. The next task keeps its planned dates, and its reminders run independently.
