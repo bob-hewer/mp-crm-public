@@ -681,13 +681,11 @@ test('the empty storage catalog creates independent S3 connections without assig
   await expect(page.getByRole('list', { name: 'Connections' }).getByRole('listitem')).toHaveCount(2)
 })
 
-test('Yandex Disk signs in, creates a nested folder and restores the original account after revocation', async ({ page, iam, baseURL }) => {
-  iam.state = 'authenticated'
-  iam.canManageTheme = true
+async function yandexDisk(page: Page, baseURL: string | undefined, initial: 'new' | 'revoked') {
   const disk = { id: crypto.randomUUID(), name: 'Studio', type: 'yandex_disk', oauth: true }
   const callback = baseURL + '/api/web/admin/storage/oauth/yandex_disk/callback'
   let attempt = 0
-  let saved = false
+  let saved = initial === 'revoked'
   let reachable = false
   let configured = true
   await page.route('https://oauth.yandex.ru/**', route => route.fulfill({ contentType: 'text/html',
@@ -729,7 +727,7 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     expect(path).toBe('oauth/save')
     if (saved) {
       expect(body).toEqual({ draftId })
-      if (attempt === 2) return route.fulfill({ status: 409, json: { error: 'storage_conflict' } })
+      if (attempt === 1) return route.fulfill({ status: 409, json: { error: 'storage_conflict' } })
       reachable = true
     } else {
       expect(body).toEqual({ draftId, name: 'Studio', folder: 'Office/Archive' })
@@ -738,7 +736,6 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     return route.fulfill({ status: 204 })
   })
   await page.goto('/crm/storage-connections')
-  await page.getByRole('button', { name: 'Connect Yandex Disk' }).click()
   const dialog = page.getByRole('dialog', { name: /Yandex Disk/ })
   const signIn = async () => {
     await expect(dialog.getByLabel('Access token')).toHaveCount(0)
@@ -751,6 +748,15 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
   }
+  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
+  return { dialog, row, signIn, attempts: () => attempt, isSaved: () => saved, disableOAuth: () => { configured = false } }
+}
+
+test('Yandex Disk saves a new connection with a nested folder across reload', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const { dialog, row, signIn, attempts, isSaved } = await yandexDisk(page, baseURL, 'new')
+  await page.getByRole('button', { name: 'Connect Yandex Disk' }).click()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
   await signIn()
   await dialog.getByRole('button', { name: 'Office' }).click()
@@ -759,12 +765,19 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   await dialog.getByRole('button', { name: 'Archive' }).click()
   await dialog.getByRole('button', { name: 'Use this folder' }).click()
   await expect(dialog).toContainText('Office/Archive')
-  expect(saved).toBe(false)
+  expect(isSaved()).toBe(false)
   await dialog.getByRole('button', { name: 'Save' }).click()
-  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
   await expect(row).toHaveCount(1)
   await page.reload()
   await expect(page.getByRole('button', { name: 'Add another account Yandex Disk' })).toBeVisible()
+  await expect(row).toHaveCount(1)
+  expect(attempts()).toBe(1)
+})
+
+test('Yandex Disk requires the original account after revocation', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const { dialog, row, signIn, attempts, disableOAuth } = await yandexDisk(page, baseURL, 'revoked')
   await row.getByRole('button', { name: 'Check' }).click()
   await expect(row).toContainText('expired or was revoked')
   await row.getByRole('button', { name: 'Replace credentials' }).click()
@@ -776,12 +789,12 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   await expect(dialog).toHaveCount(0)
   await row.getByRole('button', { name: 'Check' }).click()
   await expect(row).toContainText('Check passed')
-  configured = false
+  disableOAuth()
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(row).toContainText('configure Yandex OAuth')
   await expect(row.getByRole('button', { name: 'Replace credentials' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /account Yandex Disk/ })).toHaveCount(0)
-  expect(attempt).toBe(3)
+  expect(attempts()).toBe(2)
 })
 
 test('Google Drive returns to the same setup and needs a folder and explicit save', async ({ page, iam, baseURL }) => {
@@ -903,7 +916,8 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await expect(page.getByRole('combobox', { name: 'Replica' })).toContainText('NAS')
   expect(resumes).toBe(2)
   expect(writes).toEqual([{ draftId: 'pending', name: 'Studio', folder: 'chosen' }])
-  await page.goto('/crm/storage-connections')
+  await page.getByRole('button', { name: 'Storage connections' }).click()
+  await expect(page).toHaveURL('/crm/storage-connections')
   const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
   await row.getByRole('button', { name: 'Replace credentials' }).click()
   await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
