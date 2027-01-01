@@ -7077,3 +7077,22 @@ test('task sidebar keeps independent smart filters and versioned tags without a 
   await expect(filters.getByText('Mine', { exact: true })).toBeVisible()
   expect(items[1]).toMatchObject({ name: 'Mine', smartFilter: true, scope: 'personal' })
 })
+
+test('the workflow answer dialog inherits the dark theme from the task card', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark' }
+  const row = { id: task, version: 1, values: { name: 'Dispatch', status: 'open' }, workflowTask: { runId: previous } }
+  await liveTaskCard(page, row, schema.fields)
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: task, version: row.version, actions }],
+  } }))
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: [{
+    id: previous, taskId: task, object: 'Order', process: 'delivery', status: 'waiting', node: 'ask', waitRevision: 2,
+    task: { title: 'Delivery instructions' }, form: { place: { kind: 'text', required: true, label: 'Location' } },
+  }] } }))
+  await page.goto('/crm/Task/record/' + task)
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delivery instructions' })
+  await expect(dialog).toHaveCSS('color-scheme', 'dark')
+  await dialog.getByRole('textbox', { name: /Location/ }).fill('Entrance 4')
+})

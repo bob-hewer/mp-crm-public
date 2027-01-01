@@ -615,7 +615,6 @@ function WorkspaceContent({ session, appearance }: Props) {
     <RightsRevision value={preferences.read.data?.aclRevision}>
     <PatchConfirmed value={() => confirmPatch(true)}><RetireCard value={retireCard}>
     <FieldSet usage="admin" locale={locale}>
-    <AssignmentAnswers {...screen}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
@@ -641,6 +640,7 @@ function WorkspaceContent({ session, appearance }: Props) {
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
+      <AssignmentAnswers {...screen}>
       {receipt && <Alert dark={dark} tone="success" title={t('patchConfirmed')}
         dismiss={{ label: t('close'), onClick: () => confirmPatch(false) }} />}
       {recovered && recovered === state?.recovery && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
@@ -810,6 +810,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
         })}</AnimatePresence>}
       </div>
+      </AssignmentAnswers>
     </ShellLayout>
     </TagCatalogAdmin>
     </TagSearchContext>
@@ -818,7 +819,6 @@ function WorkspaceContent({ session, appearance }: Props) {
     </SettingLocation>
     </CardSectionsProvider>
     </WorkspaceLayouts>
-    </AssignmentAnswers>
     </FieldSet>
     </RetireCard></PatchConfirmed>
     </RightsRevision>
