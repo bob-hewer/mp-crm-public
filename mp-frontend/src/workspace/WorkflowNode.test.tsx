@@ -14,6 +14,8 @@ const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
 const field = { create: true, update: true, type: 'short_text', multiple: false,
   attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] }
 const task = { object: 'Task', revision: 'r', maxHops: 2, tagField: 'tags', fields: {
+  description: { ...field, type: 'rich_text', settings: { label: 'Description' },
+    attributes: [{ key: 'description', role: 'value', kind: 'json', sortable: false }] },
   tags: { ...field, type: 'multi_enum', multiple: true, settings: { options: [
     { key: 'ce32bf90', label: 'New customer', active: true }, { key: 'e331c427', label: 'VIP', active: true },
     { key: 'dc4336ad', label: 'Former', active: false },
@@ -172,17 +174,25 @@ it('hydrates a restore command exclusively from the trash and assigns the displa
 it('can route move conflicts to a specific reviewer without changing the task assignee', async () => {
   const { saved } = mount({ kind: 'command', commands: [{ object: 'Task', op: 'update',
     values: { boardId: { json: 'null' } } }] }, path => {
+    if (path === 'tags') return Response.json({ items: [], version: 1 })
+    if (path === 'expressions/functions') return Response.json({ functions: [] })
     expect(path).toBe('records/User/query')
     return Response.json({ items: [{ id: record, version: 1, values: { name: 'Alex' } }] })
   })
+  expect(screen.queryByRole('combobox', { name: 'Who resolves move conflicts' })).toBeNull()
+  await click('button', 'Task template')
   await click('combobox', 'Who resolves move conflicts')
   await click('option', 'Choose a user')
   await click('combobox', 'Request recipient')
   await click('option', 'Alex')
+  expect(saved().commands?.[0].moveResponsible).toBeUndefined()
+  await click('button', 'Apply')
   expect(saved().commands?.[0].moveResponsible).toEqual({ literal: record })
   expect(saved().commands?.[0].values).toEqual({ boardId: { literal: null } })
+  await click('button', 'Task template')
   await click('combobox', 'Who resolves move conflicts')
   await click('option', 'Task assignee or author')
+  await click('button', 'Apply')
   expect(saved().commands?.[0].moveResponsible).toBeUndefined()
 })
 
@@ -519,4 +529,15 @@ it('batches selected records independently of the HTTP rate limit', async () => 
   await click('combobox', 'Request body')
   await click('option', 'No body')
   expect(saved().http).toEqual({ bodyMode: 'none', rateLimit: { requests: 1, period: 'second' } })
+})
+
+it('enables block editing and saves text-only substitutions in the task template', async () => {
+  const { saved } = mount({ kind: 'approval', delivery: 'inline' }, path => Response.json(path === 'tags' ? { version: 1, items: [] } : { functions: [] }))
+  await click('button', 'Task template')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Task template' }))
+  await dialog.findByRole('textbox', { name: 'Description' }, { timeout: 3000 })
+  expect(dialog.getByLabelText('Move block')).toBeInTheDocument()
+  fill('Task title', 'For {context.actor}')
+  await click('button', 'Apply')
+  expect(saved().task).toEqual({ title: 'For {context.actor}', template: true, fields: {} })
 })

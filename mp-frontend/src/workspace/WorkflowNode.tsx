@@ -149,16 +149,9 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, delivery, ch
       {command.op === 'update' && schema.revision && <WorkflowServiceField key={command.object} dark={dark}
         csrfToken={csrfToken} object={command.object} revision={schema.revision}
         created={key => patchValues({ ...command.values, [key]: { json: 'null' } })} />}
-      {single && movesTask(command) && <>
-        <Choice dark={dark} label={w('valueMoveMode')} items={['task', 'inline']} value={delivery ?? 'task'}
-          display={key => w(key === 'inline' ? 'valueAskNow' : 'deliveryTask')}
-          change={key => change({ ...command, moveResponsible: undefined }, key === 'inline' ? 'inline' : 'task')} />
-        {delivery !== 'inline' && <Choice dark={dark} label={w('moveConflict')} items={['moveDefault', 'moveSelected']} display={w}
-          value={command.moveResponsible ? 'moveSelected' : 'moveDefault'}
-          change={choice => edit({ moveResponsible: choice === 'moveSelected' ? { literal: '' } : undefined })} />}
-        {delivery !== 'inline' && command.moveResponsible && <RecordBinding dark={dark} csrfToken={csrfToken} object="User" label={w('moveResponsible')}
-          value={command.moveResponsible} change={moveResponsible => edit({ moveResponsible })} />}
-      </>}
+      {single && movesTask(command) && <Choice dark={dark} label={w('valueMoveMode')} items={['task', 'inline']} value={delivery ?? 'task'}
+        display={key => w(key === 'inline' ? 'valueAskNow' : 'deliveryTask')}
+        change={key => change({ ...command, moveResponsible: undefined }, key === 'inline' ? 'inline' : 'task')} />}
     </>}
   </div>
 }

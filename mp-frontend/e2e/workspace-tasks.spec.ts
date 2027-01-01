@@ -4632,6 +4632,10 @@ test('Inbox opens the assigned workflow task after reload and preserves a deferr
   await form.getByRole('button', { name: 'Accept' }).click()
   await expect(page.getByText('Answer sent', { exact: true })).toBeVisible()
   await expect(assigned).toHaveCount(0)
+  const completed = page.getByRole('button', { name: 'Completed', exact: true })
+  await expect(completed).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('Call client', { exact: true })).toBeHidden()
+  await completed.click()
   await expect(page.getByText('Call client', { exact: true })).toBeVisible()
   expect(answers).toBe(1)
 })
@@ -6808,11 +6812,12 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
 
 for (const personal of [true, false]) test(`full task entry retains its ${personal ? 'personal' : 'shared'} list and opens as a list card`, async ({ page, iam }) => {
   iam.state = 'authenticated'
+  const row = { id: task, version: 1, values: { name: '' } }
+  await liveTaskCard(page, row, schema.fields)
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions, createCard: 'panel', createBoardCard: 'dialog' },
     { object: 'TaskList', navigation: false, serviceOnly: true, actions: ['read'] },
   ] } }))
-  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
     items: [{ id: list, version: 1, values: { name: 'Studio', private: personal } }],
   } }))
@@ -6823,7 +6828,7 @@ for (const personal of [true, false]) test(`full task entry retains its ${person
   await page.route('**/api/web/tasks/query', route => {
     const selection = route.request().postDataJSON()
     const matches = selection.scope === 'list' && selection.id === draft.values.listId
-    return route.fulfill({ json: { items: saved && matches ? [{ id: task, version: 1, values: draft.values }] : [] } })
+    return route.fulfill({ json: { items: saved && matches ? [row] : [] } })
   })
   await page.route('**/api/web/records/Task/layouts/{compact,create}', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Task/drafts', route => route.fulfill({ json: draft }))
@@ -6836,8 +6841,9 @@ for (const personal of [true, false]) test(`full task entry retains its ${person
     return route.fulfill({ json: draft })
   })
   await page.route('**/api/web/records/Task/drafts/' + task + '/save', route => {
+    Object.assign(row.values, draft.values)
     saved = true
-    return route.fulfill({ json: { id: task, version: 1, values: draft.values } })
+    return route.fulfill({ json: row })
   })
   const path = '/crm/tasks/' + list
   await page.goto(path)
@@ -6848,6 +6854,8 @@ for (const personal of [true, false]) test(`full task entry retains its ${person
   await title.fill('Tour preparation')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => saved).toBe(true)
+  await expect(page).toHaveURL('/crm/Task/record/' + task)
+  await expect(title).toHaveValue('Tour preparation')
   await page.goto(path)
   await expect(page.getByRole('button', { name: 'Tour preparation', exact: true })).toBeVisible()
 })

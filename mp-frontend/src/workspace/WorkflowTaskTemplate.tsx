@@ -11,6 +11,7 @@ import { expressionInsertion, type ExpressionItem, type ExpressionLeaf } from '.
 import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { Choice } from './BuilderFields'
 import { cardSchedule } from './card-schedule'
 import { useExpressionCatalog } from './expression-catalog'
 import { useInputLabels } from './input-labels'
@@ -89,6 +90,8 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
   const tags = useTagCatalog(!!schema?.fields.tags?.create)
   const [task, update] = useState<Task>(node.task ?? {})
   const [assignee, assign] = useState(node.assignee)
+  const move = node.kind === 'command'
+  const chooseRecipient = node.delivery !== 'inline' && (!move || !!assignee)
   const rich = useRef<(text: string) => void>(null)
   const fields = task.fields ?? {}
   const edit = (patch: Partial<Task>) => update(previous => ({ ...previous, ...patch }))
@@ -98,7 +101,7 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
       if (binding) next[key] = binding
       else delete next[key]
     }
-    edit({ fields: Object.keys(next).length ? next : undefined })
+    edit({ fields: Object.keys(next).length || task.template ? next : undefined })
   }
   const values: RecordValues = {}
   for (const [key, binding] of Object.entries(fields)) {
@@ -113,7 +116,11 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
   const items = [...scalar, catalog.formulas(input('formula'))]
   const text = (key: 'title' | 'description' | 'approve' | 'reject', caption: string) =>
     <InlineInput dark={dark} label={w(caption)} items={items} value={task[key] ?? ''} multiline={key === 'description'}
-      change={value => edit({ [key]: value, template: task.template || value.includes('{') })} />
+      change={value => {
+        // Even a text-only template needs fields to opt into single braces.
+        const template = value.includes('{') || task.template
+        edit({ [key]: value, template, fields: template ? fields : task.fields })
+      }} />
   function typed(key: string, name: string, kind: string, literal?: ReactNode, target?: string) {
     const value = key === 'assignee' ? assignee : fields[key]
     const set = (next?: Binding) => key === 'assignee' ? assign(next) : patch({ [key]: next })
@@ -152,7 +159,10 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
         {text('title', 'taskTitle')}
         {model.isError && <Alert dark={dark} tone="error" title={problem(model.error)} />}
         <div className="grid min-w-0 gap-2 @lg:grid-cols-2">
-          {node.delivery !== 'inline' && typed('assignee', w('assignee'), 'uuid', undefined, 'User')}
+          {move && node.delivery !== 'inline' && <Choice dark={dark} label={w('moveConflict')}
+            items={['moveDefault', 'moveSelected']} display={w} value={assignee ? 'moveSelected' : 'moveDefault'}
+            change={mode => assign(mode === 'moveSelected' ? { literal: '' } : undefined)} />}
+          {chooseRecipient && typed('assignee', w(move ? 'moveResponsible' : 'assignee'), 'uuid', undefined, 'User')}
           {schema?.fields.list?.create && typed('listId', w('taskList'), 'uuid', undefined, 'TaskList')}
           {schema?.fields.taskType?.create && typed('taskTypeId', title('taskType'), 'uuid', undefined, 'TaskType')}
           {priority?.create && typed('priority', title('priority'), 'text',
@@ -160,7 +170,7 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
               value={typeof values.priority === 'string' ? values.priority : null}
               onChange={(literal: string) => patch({ priority: { literal } })} />)}
         </div>
-        {node.delivery !== 'inline' && subject && (!assignee || 'literal' in assignee) &&
+        {chooseRecipient && subject && (!assignee || 'literal' in assignee) &&
           <ButtonControl appearance={action} className="justify-self-start" label={w('assignSelf')} onClick={() => assign({ literal: subject })} />}
         {schedule && <div className="flex flex-wrap items-center gap-1">
           <CardSchedule dark={dark} locale={locale} value={schedule.value} available={{ ...schedule.available, recurrence: undefined, milestone: false }}
@@ -174,7 +184,7 @@ function TemplateForm({ dark, csrfToken, node, change, close, kinds, targets }: 
             options={tags.data?.items.map(item => ({ ...item, id: item.key, name: item.label })) ?? []}
             onChange={next => patch({ tags: { json: JSON.stringify(next) } })} />)}
         {schema?.fields.description?.create && <div className="flex min-w-0 items-start">
-          <CrmField standalone dark={dark} widthUnits="full" label={title('description')} fieldType="rich_text">
+          <CrmField dark={dark} widthUnits="full" label={title('description')} fieldType="rich_text">
             {control => <Suspense fallback={<span>{t('loading')}</span>}>
               <RichTextControl {...control} t={input} insertTextRef={rich}
                 value={editableDocument(document) ? document : { schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph' }] } }}

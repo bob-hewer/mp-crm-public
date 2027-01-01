@@ -819,6 +819,8 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   await page.setViewportSize({ width: 1760, height: 980 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await configureOrders(page)
+  await targetSchema(page, 'Task')
+  await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [] } }))
   const definition = { label: 'Доставка', object, scope: 'object', start: 'end', nodes: { end: { kind: 'end' } } }
   let saved = false
   await page.route('**/api/web/admin/workflows/ship', route => {
@@ -877,20 +879,35 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   expect((await panel.boundingBox())!.x).toBeGreaterThan(bounds.x + bounds.width)
   const grid = panel.locator('section').first()
   await expect(grid).toHaveCSS('grid-template-columns', '160px 160px 160px 160px')
-  const title = page.getByRole('textbox', { name: 'Заголовок задания' })
-  await expect(title).toBeVisible()
-  await expect(panel.locator('[data-field-type=long_text]')).toHaveCSS('width', '630px')
-  await expect(panel.locator('[data-field-type]').filter({ has: title })).toHaveCSS('width', '470px')
-  const approve = page.getByRole('textbox', { name: 'Текст согласования' })
-  await expect(panel.locator('[data-field-type]').filter({ has: approve })).toHaveCSS('width', '320px')
   const another = palette.getByRole('button', { name: 'Чтение записи' })
   await expect(another).not.toHaveAttribute('draggable', 'true')
   await another.dragTo(panel)
   // dnd-kit still clears text selection while the rejected step returns to the palette.
   await expect(pendingDrop).toHaveCount(0)
   await expect(diagram.locator('[data-id="read"]')).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Шаблон задачи' }).click()
+  const template = page.getByRole('dialog', { name: 'Шаблон задачи' })
+  const title = template.getByRole('textbox', { name: 'Заголовок задания' })
+  const action = template.getByRole('textbox', { name: 'Текст действия' })
+  const approve = template.getByRole('textbox', { name: 'Текст согласования' })
+  const reject = template.getByRole('textbox', { name: 'Текст отклонения' })
+  await expect(title).toBeVisible()
+  await expect(action).toBeVisible()
+  await expect(approve).toBeVisible()
+  await expect(reject).toBeVisible()
+  // Measure all four fields in one frame while the dialog is animating.
+  const [heading, message, decision, alternative] = await title.or(action).or(approve).or(reject)
+    .evaluateAll(fields => fields.map(field => {
+      const { x, y, width } = field.getBoundingClientRect()
+      return { x, y, width }
+    }))
+  expect(decision.y).toBe(alternative.y)
+  expect(decision.x + decision.width).toBeLessThan(alternative.x)
+  expect(heading.width).toBeGreaterThan(decision.width * 2)
+  expect(message.width).toBeGreaterThan(decision.width * 2)
   await title.fill('Проверить')
   await expect(title).toHaveValue('Проверить')
+  await template.getByRole('button', { name: 'Применить', exact: true }).click()
   await page.getByRole('button', { name: 'Сохранить' }).click()
   await expect(page.getByText('Черновик сохранён')).toBeVisible()
   expect(saved).toBe(true)
@@ -991,7 +1008,14 @@ test('human task templates display captions while retaining exact references aft
   iam.state = 'authenticated'
   iam.canManageTheme = true
   await configureOrders(page)
-  await targetSchema(page, 'Task')
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    object: 'Task', revision: 'r1', maxHops: 1, titleField: 'name', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
+      description: { type: 'rich_text', create: true, update: true, multiple: false, settings: { label: 'Description' },
+        attributes: [{ key: 'description', kind: 'json', role: 'value', sortable: false }] },
+    },
+  } }))
   await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [] } }))
   const definition = { label: 'Ask for review', scope: 'object', object, start: 'form1',
     parameters: { comment: { kind: 'text', label: 'Review note' } },
@@ -1014,11 +1038,26 @@ test('human task templates display captions while retaining exact references aft
   await page.getByRole('menuitem', { name: 'Input parameters' }).hover()
   await page.getByRole('menuitem', { name: 'Review note', exact: true }).click()
   await expect(action).toHaveValue('Before {input.comment} after')
+  const description = dialog.getByRole('textbox', { name: 'Description', exact: true })
+  await description.click()
+  await dialog.getByRole('button', { name: 'Bold', exact: true }).click()
+  await page.keyboard.insertText('Details')
+  await expect(description.locator('strong')).toHaveText('Details')
+  await description.press('Enter')
+  await page.keyboard.insertText('/table')
+  await page.getByRole('option', { name: 'Table', exact: true }).click()
+  await description.locator('th').first().click()
+  await dialog.getByRole('button', { name: 'Add row' }).click()
+  await expect(description.locator('tr')).toHaveCount(4)
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => saved).toMatchObject({ nodes: { form1: { task: {
     title: 'Review {{input.comment}}', description: 'Before {input.comment} after', template: true,
   } } } })
+  await page.reload()
+  await inspector.getByRole('button', { name: 'Task template' }).click()
+  await expect(description.locator('strong')).toHaveText('Details')
+  await expect(description.locator('tr')).toHaveCount(4)
 })
 
 test('editing withdraws once, publishing saves current changes and incomplete triggers remain editable', async ({ page, iam }) => {
@@ -1450,6 +1489,11 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
   const boardId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
   const typeId = '36a79714-db3e-454d-bbee-f10713421297'
   const listId = '7cd8a443-f597-458d-8af7-2e0499efb2e2'
+  await targetSchema(page, 'User')
+  await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [] } }))
+  await page.route('**/api/web/records/User/query', route => route.fulfill({ json: {
+    items: [{ id: orderId, version: 1, values: { name: 'Alex' } }],
+  } }))
   await targetSchema(page, 'TaskBoard')
   await targetSchema(page, 'TaskList')
   await targetSchema(page, 'TaskType')
@@ -1477,6 +1521,14 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
     await page.getByRole('combobox', { name: label, exact: true }).click()
     await page.getByRole('option', { name: option, exact: true }).click()
   }
+  const conflict = page.getByRole('combobox', { name: 'Who resolves move conflicts' })
+  await expect(conflict).toHaveCount(0)
+  await page.getByRole('button', { name: 'Task template' }).click()
+  await conflict.click()
+  await page.getByRole('option', { name: 'Choose a user' }).click()
+  await page.getByRole('combobox', { name: 'Request recipient' }).click()
+  await page.getByRole('option', { name: 'Alex' }).click()
+  await page.getByRole('dialog', { name: 'Task template' }).getByRole('button', { name: 'Apply', exact: true }).click()
   const pause = diagram.locator('[data-id="pause"]')
   await pause.hover()
   await page.mouse.down()
@@ -1495,7 +1547,7 @@ test('dropping on arrows splices a new task into a loop and moves a block after 
     pause: { next: 'readTask', seconds: 2, label: 'Before sending' },
     foreach: { next: 'end', body: { start: 'inside', nodes: {
       inside: { next: 'updateTask' },
-      updateTask: { commands: [{ op: 'update', object: 'Task', id: { ref: 'loop.item.id' }, version: { ref: 'loop.item.version' },
+      updateTask: { commands: [{ op: 'update', object: 'Task', id: { ref: 'loop.item.id' }, version: { ref: 'loop.item.version' }, moveResponsible: { literal: orderId },
         values: { listId: { literal: listId }, boardId: { literal: boardId }, taskTypeId: { literal: typeId }, status: { literal: 'in_progress' } } }] },
     } } },
   } })
