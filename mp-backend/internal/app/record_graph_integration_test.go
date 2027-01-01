@@ -389,13 +389,20 @@ type recordTestServer struct {
 	login            func(*testing.T) recordHTTPFixture
 }
 
+// Bound each database operation independently. A late assertion or a simulated
+// restart must not inherit time spent in unrelated HTTP and WebSocket scenarios.
+func recordDBContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // Each scenario owns its catalog, database, draft namespace and administrator.
 // Additional sessions use the same account with separate cookies and CSRF tokens.
 func newRecordTestServer(t *testing.T) recordTestServer {
 	t.Helper()
 	pool := testmetadata.Database(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
-	t.Cleanup(cancel)
+	ctx := recordDBContext(t)
 	conn := pool.Config().ConnConfig
 	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
 	if err != nil {
@@ -481,10 +488,10 @@ func (web recordHTTPFixture) grantGraphModules() {
 
 func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	server := newRecordTestServer(t)
-	ctx, db, web := server.ctx, server.db, server.web
+	db, web := server.db, server.web
 	directory, state := server.directory, server.state
 	readSource := func(name string) ([]byte, error) {
-		_, docs, err := db.CatalogSourceFiles(ctx)
+		_, docs, err := db.CatalogSourceFiles(recordDBContext(t))
 		if err == nil && docs[name] == nil {
 			return nil, os.ErrNotExist
 		}
@@ -870,21 +877,21 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	// must retain both the role UUID and the original command receipt.
 	blockPublication := func() func() {
 		t.Helper()
-		if _, err := server.pool.Exec(ctx, `CREATE FUNCTION mpcrm_metadata.pause_role() RETURNS trigger LANGUAGE plpgsql AS
+		if _, err := server.pool.Exec(recordDBContext(t), `CREATE FUNCTION mpcrm_metadata.pause_role() RETURNS trigger LANGUAGE plpgsql AS
     $$ BEGIN RAISE EXCEPTION 'interrupted role publication'; END $$;
     CREATE TRIGGER pause_role BEFORE INSERT OR UPDATE ON mpcrm_metadata.catalog_revision
     FOR EACH ROW EXECUTE FUNCTION mpcrm_metadata.pause_role()`); err != nil {
 			t.Fatal(err)
 		}
 		return func() {
-			if _, err := server.pool.Exec(ctx, "DROP TRIGGER pause_role ON mpcrm_metadata.catalog_revision; DROP FUNCTION mpcrm_metadata.pause_role()"); err != nil {
+			if _, err := server.pool.Exec(recordDBContext(t), "DROP TRIGGER pause_role ON mpcrm_metadata.catalog_revision; DROP FUNCTION mpcrm_metadata.pause_role()"); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	resume := blockPublication()
 	web.call("POST", web.recordsPath("Role"), createRole, 503, nil)
-	pending, err := db.PendingRoleKeys(ctx)
+	pending, err := db.PendingRoleKeys(recordDBContext(t))
 	if err != nil || len(pending) != 1 || pending["graphOperator"] == "" {
 		t.Fatalf("missing committed role publication: %v %v", pending, err)
 	}
@@ -894,7 +901,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if role.ID != pending["graphOperator"] {
 		t.Fatalf("retry changed pending role identity: %s", role.ID)
 	}
-	if pending, err = db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+	if pending, err = db.PendingRoleKeys(recordDBContext(t)); err != nil || len(pending) != 0 {
 		t.Fatalf("unconsumed role marker: %v %v", pending, err)
 	}
 
@@ -944,7 +951,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	// Reload from the database and prove that the rejected grant did
 	// not leave a second source of authority. Only a factory override can disappear on reset.
 	restarted := databaseCatalogService(directory, state, db)
-	if err := restarted.LoadAccepted(ctx); err != nil || restarted.Snapshot().Digest() != server.store.Snapshot().Digest() {
+	if err := restarted.LoadAccepted(recordDBContext(t)); err != nil || restarted.Snapshot().Digest() != server.store.Snapshot().Digest() {
 		t.Fatalf("reopen published installation: %v", err)
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
@@ -1010,7 +1017,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			web.call("GET", web.recordsPath(n.object)+"/"+n.id, nil, 404, nil)
 		}
 		var count int
-		if err := server.pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_data.record_identity WHERE id::text IN ($1,$2,$3,$4)`, g.ticket, g.team, g.first, g.last).Scan(&count); err != nil || count != 0 {
+		if err := server.pool.QueryRow(recordDBContext(t), `SELECT count(*) FROM mpcrm_data.record_identity WHERE id::text IN ($1,$2,$3,$4)`, g.ticket, g.team, g.first, g.last).Scan(&count); err != nil || count != 0 {
 			t.Fatal("failed graph has persisted identities", count, err)
 		}
 	}
@@ -1251,7 +1258,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 		recovered := databaseCatalogService(directory, state, db)
-		if err := recovered.LoadAccepted(ctx); err != nil {
+		if err := recovered.LoadAccepted(recordDBContext(t)); err != nil {
 			t.Fatal(err)
 		}
 		after, err := readSource(path)
@@ -1291,7 +1298,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if saved.ID != id || again.ID != id || again.Values["roleId"] != roleID {
 			t.Fatalf("unexpected draft replay: %#v", again)
 		}
-		if pending, err := db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+		if pending, err := db.PendingRoleKeys(recordDBContext(t)); err != nil || len(pending) != 0 {
 			t.Fatalf("orphaned pending role %v (%v)", pending, err)
 		}
 		raw, err := readSource(core.ObjectACLPath("RoleEnvelope"))
@@ -1329,14 +1336,14 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		web.idempotencyKey = "role-created-before-restart"
 		resume := blockPublication()
 		web.call("POST", web.recordsPath("Role"), command, 503, nil)
-		pending, err := db.PendingRoleKeys(ctx)
+		pending, err := db.PendingRoleKeys(recordDBContext(t))
 		if err != nil || len(pending) != 1 || pending["pendingSalesRole"] == "" {
 			t.Fatalf("missing role before restart: %v %v", pending, err)
 		}
 		resume()
 		// Simulate a process restart after commit and before the role's ACL publication.
 		cold := databaseCatalogService(directory, state, db)
-		if err = cold.Publish(ctx); err != nil {
+		if err = cold.Publish(recordDBContext(t)); err != nil {
 			t.Fatal(err)
 		}
 		web.addr = server.serve(t, cold)
