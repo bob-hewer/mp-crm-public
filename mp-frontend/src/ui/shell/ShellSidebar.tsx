@@ -194,7 +194,7 @@ export function ShellSidebar({
                 const active = key === current ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : ''
                 const padding = nested && !compact ? 'ps-7!' : ''
                 const rowStyle = `relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                  ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'hover:bg-(--shell-menu-hover)'}`
+                  ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'group-hover/menu-row:bg-(--shell-menu-hover)'}`
                 const content = <>
                   {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
                     ? 'me-7 menu-idle:me-0' : ''}`}>{label}</span>}
@@ -221,7 +221,7 @@ export function ShellSidebar({
                     </Button>
                   } />
                 )
-                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'w-(--shell-menu-button) self-center' : ''}
+                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'group/menu-row w-(--shell-menu-button) self-center' : 'group/menu-row'}
                   preview={row.separator ? item : <div className={rowStyle}>{glyph}{content}</div>}>
                   {item}
                   {picker && <div data-menu-actions="" className="absolute inset-y-0 start-2.5 flex items-center">

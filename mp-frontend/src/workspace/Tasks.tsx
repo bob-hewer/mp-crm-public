@@ -485,8 +485,7 @@ export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalo
                     dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
                   })} onOpen={() => openTask(row)} />
                 {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
-                  ellipsis trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending}
-                    className="bg-transparent dark:bg-transparent hover:bg-[color-mix(in_oklch,var(--popover),black_12%)] dark:hover:bg-popover" />} /> :
+                  ellipsis trigger={<MoreButton ghost aria-label={menu} disabled={editor.busy || pending} />} /> :
                   reserveMenu && <span aria-hidden className="size-8 shrink-0" />}
               </>
             }}

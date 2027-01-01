@@ -56,7 +56,7 @@ export function useTaskSmartMenu({ enabled, scope, dark, go, admin, csrfToken, p
   })) : [], [enabled, field, readable, tags.isSuccess, tags.data, locale])
   function actions(name: string, open: () => void) {
     const label = t('more') + ' · ' + name
-    return <ActionMenu appearance={action} label={label} ellipsis trigger={<MoreButton aria-label={label} compact />}
+    return <ActionMenu appearance={action} label={label} ellipsis trigger={<MoreButton ghost aria-label={label} compact />}
       items={[{ id: 'edit', label: t('edit'), onClick: open }]} />
   }
   const source = tags.isSuccess && readable && admin ? tags.data : undefined
