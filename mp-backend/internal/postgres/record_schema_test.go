@@ -393,9 +393,9 @@ func TestTaskRepeatPriority(t *testing.T) {
 	}
 	tx := &recordTx{recordModel: newRecordModel(c)}
 	// All columns are supplied, so the template needs no query for masked values.
-	row := records.Row{Values: map[string]any{"tags": []any{}}}
+	row := records.Row{Values: map[string]any{"tags": []any{}, "reminderOffsets": []any{}}}
 	for _, field := range c.Attributes("Task") {
-		if field.Field != "tags" {
+		if _, supplied := row.Values[field.Key]; !supplied {
 			row.Values[field.Key] = "present"
 		}
 	}
