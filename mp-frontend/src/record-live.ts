@@ -137,10 +137,13 @@ class LiveStream {
   private waitForPage() {
     clearTimeout(this.timer)
     this.timer = setTimeout(() => this.reconnect(), 15000)
+    this.scheduleFallback()
+  }
+
+  private scheduleFallback() {
     // A proxy can silently swallow the upgrade or a subscription frame.
-    // Start the HTTP read early, but give the socket time to recover.
-    if (!this.fallback) {
-      clearTimeout(this.snapshotTimer)
+    // Further scrolling must not postpone the first HTTP attempt.
+    if (!this.fallback && this.snapshotTimer === undefined) {
       this.snapshotTimer = setTimeout(() => this.startFallback(), 1000)
     }
   }
@@ -157,6 +160,7 @@ class LiveStream {
 
   private stopFallback() {
     clearTimeout(this.snapshotTimer)
+    this.snapshotTimer = undefined
     this.snapshotRetries = this.savedVersion = 0
     this.fallback?.abort()
     this.fallback = undefined
@@ -247,7 +251,9 @@ class LiveStream {
     // A scroll can return to A while B is pending. A may have received
     // updates while hidden, so resume from the server snapshot right away.
     if (this.server?.key === next.key) this.show(this.server)
-    else if (this.server && !this.sent) this.send()
+    // Leaving A again can require a new HTTP deadline while B is still in flight.
+    else if (this.sent) this.scheduleFallback()
+    else if (this.server) this.send()
   }
 
   private send() {

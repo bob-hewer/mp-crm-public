@@ -209,6 +209,30 @@ it('returns to an updated A while B is in flight without exposing the intervenin
   expect(result.current).toMatchObject({ rows: [updated], selection: 3 })
 })
 
+it('restores the HTTP deadline after scrolling back and away while a window is still in flight', async () => {
+  const read = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot(second))
+  vi.stubGlobal('fetch', read)
+  const windowAt = (offset: number) => ({ ...subscription, query: { fields: ['name'], offset } })
+  const { result, rerender } = watch(windowAt(0))
+  const socket = sockets[0]
+  socket.ready()
+  rerender(windowAt(50))
+  rerender(windowAt(0))
+  act(() => vi.advanceTimersByTime(1000))
+  expect(read).not.toHaveBeenCalled()
+
+  rerender(windowAt(100))
+  act(() => vi.advanceTimersByTime(999))
+  expect(read).not.toHaveBeenCalled()
+  expect(result.current).toMatchObject({ query: windowAt(0).query, rows: [first] })
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(read).toHaveBeenCalledOnce()
+  expect(JSON.parse(String(read.mock.calls[0][1]?.body))).toEqual({ object: 'Order', query: windowAt(100).query })
+  expect(result.current).toMatchObject({ query: windowAt(100).query, rows: [second] })
+  expect(socket.sent).toHaveLength(2)
+  expect(socket.close).not.toHaveBeenCalled()
+})
+
 it('keeps independent windows when only one reader changes its selection', () => {
   const a = watch()
   const b = watch()
