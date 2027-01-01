@@ -1775,7 +1775,7 @@ test('configures a named button for selected records without loading the API inp
   await caption.fill(button.label)
   await pair.getByRole('button', { name: 'Choose color' }).click()
   const palette = page.getByRole('group', { name: 'Colors', exact: true })
-  await expect(palette.getByRole('button')).toHaveCount(20)
+  await expect(palette.getByRole('button')).toHaveCount(18)
   await palette.getByRole('button', { name: button.color, exact: true }).click()
   await pair.getByRole('button', { name: 'Choose icon' }).click()
   await page.getByRole('option', { name: 'No icon', exact: true }).click()

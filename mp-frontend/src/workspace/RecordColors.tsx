@@ -6,7 +6,7 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ColorPicker, type CatalogColor } from '../ui/ColorIconField'
 import { colorAccent } from '../ui/catalog-colors'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
-import { buttonPalettes, type Tone } from '../ui/order-theme'
+import { themePalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice } from './BuilderFields'
 import { ColumnOption, type OptionEdit } from './ColumnOption'
@@ -33,9 +33,9 @@ function Swatch({ dark, tone, name, change }: {
   const { t } = useLabels(dark)
   return <ToneRow label={name} tone={tone} onChange={change}>
     <div className="min-w-40 flex-1">
-      <Choice dark={dark} label={t('palette')} value={tone.palette} items={buttonPalettes}
+      <Choice dark={dark} label={t('palette')} value={tone.palette} items={themePalettes}
         change={key => {
-          const palette = buttonPalettes.find(name => name === key)
+          const palette = themePalettes.find(name => name === key)
           if (palette) change({ ...tone, palette })
         }} />
     </div>

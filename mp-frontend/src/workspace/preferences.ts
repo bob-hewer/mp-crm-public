@@ -75,7 +75,7 @@ const personalSettings = z.object({
   sidebarCollapsed: z.boolean().optional().catch(undefined),
   notifications: notificationSettings,
   interfaceMode: z.enum(['auto', 'desktop', 'mobile']).catch('auto'),
-  accentColor: z.enum(buttonPalettes).catch('blue'),
+  accentColor: z.enum(buttonPalettes).catch('neutral'),
   kanbanColumnWidth: z.number().refine(n => widths.includes(n)).catch(300),
   taskDayStart: z.string().regex(dayStart).catch('09:00'),
   firstDayOfWeek: z.enum(firstDaysOfWeek).catch('monday'),

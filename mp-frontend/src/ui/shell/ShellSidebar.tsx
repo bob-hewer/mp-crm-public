@@ -279,7 +279,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
   return (
     <ControlPortalContext.Provider value={portal}>
       <div lang={locale} style={style}
-        className="relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content"
+        className={`relative isolate flex h-dvh overflow-hidden bg-page font-sans text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}
         onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) menu.closeOverlay()
         }}>

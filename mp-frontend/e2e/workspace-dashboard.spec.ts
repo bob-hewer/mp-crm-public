@@ -51,11 +51,21 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await page.goto('/crm/dashboard')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const select = async (option: string) => {
-    await page.getByRole('tab', { selected: true }).hover()
     await button('View options').click()
     await page.getByRole('menuitem', { name: option }).click()
   }
   await select('Customize for me')
+  const capsule = page.getByRole('tablist').locator('..')
+  const indicator = capsule.locator('[data-tab-pill]')
+  await expect(indicator).toBeVisible()
+  const right = await capsule.evaluate(element => element.getBoundingClientRect().right)
+  for (const part of [capsule, indicator, button('View options'), button('Add tab')]) {
+    const { x, width, height } = (await part.boundingBox())!
+    expect(await part.evaluate(element => parseFloat(getComputedStyle(element).borderRadius))).toBeGreaterThanOrEqual(height / 2)
+    if (part === capsule || part === indicator) continue
+    expect(x).toBeGreaterThan(right)
+    expect(width).toBe(height)
+  }
   await button('Add tab').click()
   await page.getByRole('textbox', { name: /Tab title/ }).fill('Sales')
   await button('Apply').click()
@@ -223,7 +233,7 @@ test('a compact table pages by cursor and starts at the first row after changing
   const table = page.getByRole('table', { name: 'Recent deals' })
   const pager = page.getByRole('navigation', { name: 'Record pages' })
   await expect(pager).toContainText('Total records 31')
-  await expect(page.locator('[data-table-frame]').filter({ has: table })).toHaveCSS('border-radius', '0px 0px 8px 8px')
+  await expect(page.locator('[data-table-frame]').filter({ has: table })).toHaveCSS('border-radius', '0px 0px 10px 10px')
   await expect(table.getByRole('cell')).toHaveCount(10)
   await pager.getByRole('button', { name: 'Page 2' }).click()
   await expect(table.getByRole('cell').first()).toHaveText('Deal 11')

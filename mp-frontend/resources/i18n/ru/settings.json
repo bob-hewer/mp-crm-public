@@ -94,6 +94,7 @@
   "settings.backup": "Резервные копии",
   "settings.jobs": "Фоновые задания",
   "settings.audit": "Журнал событий",
+  "settings.accentColor": "Акцентный цвет",
   "settings.enhancedFocus": "Усиленный контур фокуса",
   "settings.customize": "Настроить оформление",
   "settings.browserDefault": "По настройкам браузера",

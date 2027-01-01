@@ -31,9 +31,9 @@ type ChoiceProps = {
 }
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
-export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md p-1 ${popupSurface}`
+export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-2xl p-1 ${popupSurface}`
 function rowClasses(size: TextSize, fontSize: TextSize | '15px') {
-  return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-elevated/50 data-selected:font-bold`
+  return `flex cursor-pointer items-center rounded-xl ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-maia-accent data-selected:font-semibold`
 }
 export function itemClasses({ size, fontSize }: ControlAppearance) {
   return rowClasses(size, fontSize)

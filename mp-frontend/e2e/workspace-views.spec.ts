@@ -2211,7 +2211,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   const paintedHeight = footer.y + footer.height - before.y
   const checkBackdrop = async () => {
     await expect(backdrop).toHaveCSS('background-color', background)
-    await expect(backdrop).toHaveCSS('border-radius', '8px')
+    await expect(backdrop).toHaveCSS('border-radius', '10px')
     expect(await backdrop.boundingBox()).toEqual({ ...before, width: surfaceBox!.width, height: paintedHeight })
   }
   const exchange = bar.locator('[aria-label="Import and export"]')

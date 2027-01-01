@@ -65,9 +65,9 @@ it('previews both schemes on the shared layer, discards locally and only saves t
   await click('Dark preview')
   await screen.findByText('dark/pink/298')
   await click('Light preview')
-  await screen.findByText('light/blue/298')
+  await screen.findByText('light/neutral/298')
   await click('Cancel')
-  await screen.findByText('light/blue/332')
+  await screen.findByText('light/neutral/332')
   expect(calls).toHaveBeenCalledTimes(1)
   await click('Customize appearance')
   await click('Dark preview')
@@ -90,7 +90,7 @@ it('retains a reset across a conflict and merges independent changes without ask
   await click('Customize appearance')
   fireEvent.click(await screen.findByRole('tab', { name: 'Menu' }))
   await click('Reset · Sidebar width')
-  await screen.findByText('light/blue/298')
+  await screen.findByText('light/neutral/298')
   await click('Save appearance')
   expect(screen.queryByRole('dialog')).toBeNull()
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(4))
@@ -117,6 +117,6 @@ it('keeps a rejected edit available when a later background refresh succeeds', a
 
 it('does not expose instance edits to a regular account', async () => {
   mount(true, Response.json({ ...initial, canManage: false }))
-  await screen.findByText('light/blue/332')
+  await screen.findByText('light/neutral/332')
   expect(screen.queryByRole('button', { name: 'Customize appearance' })).toBeNull()
 })

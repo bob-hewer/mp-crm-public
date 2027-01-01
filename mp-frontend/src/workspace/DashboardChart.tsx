@@ -1,14 +1,14 @@
+import { useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ButtonControl } from '../ui/ActionControls'
-import { color } from '../ui/order-theme'
+import { colorAccent } from '../ui/catalog-colors'
 import { useBoardLabels } from './Boards'
 import { quantity, type Group } from './board-model'
 import type { WidgetSource } from './dashboard-source'
 import { useFieldDisplay } from './field-display'
-import { paint } from './pipeline'
+import { catalogQuery, useSubject } from './runtime'
 import { options, type FieldInfo } from './schema'
 
-const palette = ['blue', 'emerald', 'amber', 'violet', 'rose', 'cyan', 'lime', 'orange', 'fuchsia', 'teal'] as const
 const axis = { stroke: 'var(--color-muted)', fontSize: 11, tickLine: false, axisLine: false }
 
 export function DashboardChart<T extends Pick<Group, 'keys' | 'values'>>({ widget, field, groups, dark, measure, select }: {
@@ -19,14 +19,22 @@ export function DashboardChart<T extends Pick<Group, 'keys' | 'values'>>({ widge
   const display = useFieldDisplay()
   const choices = options(field)
   const { kind, unit } = widget
+  // Dashboard and card widgets share the authorized catalog already loaded by the workspace.
+  const { data: objectColor } = useQuery({
+    ...catalogQuery(useSubject(), i18n.locale), enabled: false,
+    select: catalog => catalog.items.find(item => item.object === widget.object)?.color,
+  })
+  const series = colorAccent(objectColor) ?? 'var(--color-neutral-500)'
   const data = groups.map((group, index) => {
     const key = group.keys[0]
     const raw = group.values[0]
     const value = raw === null ? null : Number(raw)
     const label = key === null ? b('emptyValue') : display(field, { [field.attributes[0].key]: key }) || String(key)
     const choice = choices.find(option => option.key === key)
-    const fill = kind === 'line' ? 'var(--color-accent)' : paint(choice?.color)?.backgroundColor ??
-      color({ palette: palette[index % palette.length], shade: dark ? '400' : '600' })
+    // Preserve explicit category colors. Differentiate uncolored slices with tints of the source.
+    const tint = kind === 'donut' && index % 5
+      ? `color-mix(in oklab, ${series} ${100 - index % 5 * 14}%, var(--color-surface))` : series
+    const fill = kind === 'line' ? series : colorAccent(choice?.color) ?? tint
     return { label, value, fill, text: quantity(raw, unit, i18n.locale, b('emptyValue')) }
   })
   const compact = new Intl.NumberFormat(i18n.locale, { notation: 'compact', maximumFractionDigits: 2 })
@@ -67,7 +75,7 @@ export function DashboardChart<T extends Pick<Group, 'keys' | 'values'>>({ widge
               if (activeTooltipIndex != null) open(Number(activeTooltipIndex))
             }}>
               {axes}
-              <Line dataKey="value" stroke="var(--color-accent)" strokeWidth={2} dot={{ r: 3 }}
+              <Line dataKey="value" stroke={series} strokeWidth={2} dot={{ r: 3 }}
                 activeDot={{ r: 5, cursor: select ? 'pointer' : 'default' }} isAnimationActive={false} />
             </LineChart> :
             <BarChart data={data} layout={horizontal ? 'vertical' : 'horizontal'}>

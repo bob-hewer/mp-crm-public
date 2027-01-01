@@ -65,7 +65,7 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
         style={variant === 'card' ? { paddingInline: workspaceSideInset } : undefined}
         className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full max-w-full flex-col
           overflow-auto p-1.25 text-content outline-none ${variant === 'fullscreen' ? 'h-full w-full bg-page' :
-            'w-max rounded-lg shadow-lg ring ring-popup-border ' + (variant === 'card' ? 'bg-page' : 'bg-surface')}`}>
+            'w-max rounded-3xl shadow-md ring ring-popup-border ' + (variant === 'card' ? 'bg-page' : 'bg-surface')}`}>
         {title !== null && <Dialog.Title className="sr-only">{title}</Dialog.Title>}
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>

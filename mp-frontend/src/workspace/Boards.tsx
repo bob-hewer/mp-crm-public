@@ -8,6 +8,7 @@ import { RecordRequestError, type RecordProjection, type RecordRow, type RecordV
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
+import { colorAccent } from '../ui/catalog-colors'
 import { adjustMeasure, boardMove, projectMove, type BoardMove } from './board-move'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -497,7 +498,8 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
         <strong className="text-lg tabular-nums">{group.values[0]}</strong>
       </span>
       <span className="h-2 overflow-hidden rounded bg-elevated" aria-hidden>
-        <span className="block h-full rounded bg-record-selection" style={{ width: Number(group.values[0]) / max * 100 + '%' }} />
+        <span className="block h-full rounded bg-neutral-500"
+          style={{ backgroundColor: colorAccent(props.item?.color), width: Number(group.values[0]) / max * 100 + '%' }} />
       </span>
     </Button>)}
     {drilldown}

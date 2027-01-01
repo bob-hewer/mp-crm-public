@@ -4,7 +4,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { catalogColors } from './catalog-colors'
 import { catalogIconNames } from './CatalogIcon'
 import { ColorIconField, ColorPicker, IconPickerButton, colorAccent, type ColorIconValue } from './ColorIconField'
 
@@ -19,10 +18,13 @@ it('opens the complete standard palette in the same order from a custom trigger 
   expect(screen.queryByRole('button', { name: 'Choose icon' })).toBeNull()
   fireEvent.click(trigger)
   const palette = within(await screen.findByRole('group', { name: 'Colors' }))
-  expect(palette.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(catalogColors)
+  expect(palette.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+    'neutral', 'amber', 'blue', 'cyan', 'emerald', 'fuchsia', 'green', 'indigo', 'lime', 'orange',
+    'pink', 'purple', 'red', 'rose', 'sky', 'teal', 'violet', 'yellow',
+  ])
   expect(palette.getByRole('button', { name: 'rose' })).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(palette.getByRole('button', { name: 'primary' }))
-  expect(change).toHaveBeenCalledWith('primary')
+  fireEvent.click(palette.getByRole('button', { name: 'teal' }))
+  expect(change).toHaveBeenCalledWith('teal')
   expect(change).toHaveBeenCalledOnce()
   await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
 })
@@ -71,7 +73,7 @@ it('keeps color and icon independent, searches every Tabler icon and limits the 
   const left = group.getByRole('button', { name: 'Choose color' })
   fireEvent.click(left)
   const colors = within(await screen.findByRole('group', { name: 'Colors' }))
-  expect(colors.getAllByRole('button')).toHaveLength(20)
+  expect(colors.getAllByRole('button')).toHaveLength(18)
   const rose = colors.getByRole('button', { name: 'rose' })
   const menuSquare = rose.querySelector('.rounded-sm.bg-current')
   expect(menuSquare).toBeInTheDocument()

@@ -175,7 +175,7 @@ export function AuthForm(props: Props) {
   const signingIn = mode === 'login'
   const resetting = mode === 'reset'
   const title = i18n._(resetting ? 'auth.resetTitle' : signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
-  const field = { dark, standalone: true, outline: 'always', widthUnits: 'full' } as const
+  const field = { dark, standalone: true, widthUnits: 'full' } as const
 
   function recheck(key: keyof Problems, form: HTMLFormElement | null) {
     if (!form || !problems[key]) return

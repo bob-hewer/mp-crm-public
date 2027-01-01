@@ -72,8 +72,8 @@ export function CardTabs({ dark, locale, label, active, tabs, select, reveal, to
     if (name && name !== selected?.name && draft?.id === active) tabMenu?.rename?.(name)
     setDraft(undefined)
   }
-  const editing = draft?.id === active && tabMenu?.rename && <div className="absolute inset-0 z-10 rounded-md bg-surface">
-    <InputControl ref={editor} label={t('tabName')} appearance={{ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }}
+  const editing = draft?.id === active && tabMenu?.rename && <div className="absolute inset-0 z-10 rounded-full bg-surface">
+    <InputControl ref={editor} label={t('tabName')} appearance={{ ...defaultAppearance, dark, radius: 'rounded-full', size: 'sm', fontSize: 'sm' }}
       value={draft.name} onValueChange={name => setDraft({ id: active, name })}
       onFocus={event => event.currentTarget.select()} onBlur={finish}
       onKeyDown={event => {

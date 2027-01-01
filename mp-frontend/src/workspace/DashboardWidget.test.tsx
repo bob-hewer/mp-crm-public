@@ -145,7 +145,9 @@ function mount(widgets: Widget[], response: (body: Body) => object, source = sch
   })
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
-  const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'catalog', undefined], { revision: 'v1', items: [{ object: 'Deal', color: '#236848' }] })
+  const view = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <PreferencesContext value={{ ...resolvePreferences(), timeZone: 'America/New_York' }}>
       <FieldSet locale="en"><DatasetSubscriptions csrfToken="token" mode="periodic">{widgets.map(widget =>
         <DashboardWidget key={widget.id} widget={widget} criteria={criteria} schema={source} open={open} csrfToken="token" dark />
@@ -245,6 +247,7 @@ it.each(['bar', 'horizontal', 'line', 'donut'] as const)('renders %s with an ope
   const { bodies, container } = mount([{ ...base, kind, op: 'avg', field: 'amount', group: 'phase' }], body =>
     body.kind === 'chart' ? { groups: [group] } : { records: { items: [row] } })
   const choice = await screen.findByRole('button', { name: /New.*12.57/ })
+  expect(choice.querySelector('.rounded-full')).toHaveStyle({ backgroundColor: '#236848' })
   await waitFor(() => expect(container.querySelector('svg.recharts-surface')).toBeInTheDocument())
   fireEvent.click(choice)
   await screen.findByText('Acme')

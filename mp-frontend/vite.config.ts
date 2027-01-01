@@ -31,6 +31,7 @@ function clientRevision(): Plugin {
 }
 
 export default defineConfig({
+  resolve: { tsconfigPaths: true },
   plugins: [react(), tailwindcss(), clientRevision(), tablerIcons()],
   server: { port: 3201, strictPort: true },
 })

@@ -1,13 +1,12 @@
-import { buttonPalettes, color, palettes } from './order-theme'
+import { chromatic, color, themePalettes } from './order-theme'
 
 const roles = ['primary', 'secondary', 'neutral'] as const
-type Hue = Exclude<typeof buttonPalettes[number], typeof palettes[number]>
-export const chromatic = buttonPalettes.filter((name): name is Hue => !palettes.some(neutral => neutral === name))
-export const catalogColors = [...roles, ...chromatic]
+export { chromatic, themePalettes }
+// Keep decoding previously stored semantic colors without offering them for new choices.
+export const catalogColors = ['primary', 'secondary', ...themePalettes] as const
 const accents = new Map<string, string>(chromatic.map(palette => [palette, color({ palette, shade: '500' })]))
 for (const name of roles) {
-  const fallback = name === 'primary' ? 'blue' : name === 'secondary' ? 'slate' : 'neutral'
-  accents.set(name, `var(--color-role-${name}, var(--color-${fallback}-500))`)
+  accents.set(name, `var(--color-role-${name}, var(--color-neutral-500))`)
 }
 
 // Catalogs store palette names. Existing explicit colors remain valid until changed.

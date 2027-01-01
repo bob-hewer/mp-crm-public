@@ -202,6 +202,7 @@ export function CalendarControl({ singleDay, displayText, kind, locale, t, value
   const entry = (
     <div className="relative min-w-0 w-full">
       <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}
+        data-field-value={display ? '' : undefined}
         inputMode="numeric" className={displayText ? 'tabular-nums text-transparent' : 'tabular-nums'} onKeyDown={event => {
           if (event.altKey && event.key === 'ArrowDown' && trigger.current) {
             event.preventDefault()

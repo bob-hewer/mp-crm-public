@@ -1,8 +1,11 @@
-import { Menu } from '@base-ui/react/menu'
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
+import type { Menu } from '@base-ui/react/menu'
+import { IconChevronDown } from '@tabler/icons-react'
 import { Fragment, useContext, type ReactElement, type ReactNode } from 'react'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu'
 import { ButtonControl } from './ActionControls'
-import { menuItemClasses, popup } from './ChoiceControls'
 import { Hint } from './Hint'
 import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -25,21 +28,21 @@ export function commandGroups<T extends ActionMenuEntry>(...groups: T[][]): T[] 
     index === 0 ? group : [{ ...group[0], separatorBefore: true }, ...group.slice(1)])
 }
 
-function Entries({ items, row }: { items: readonly ActionMenuEntry[]; row: string }) {
+function Entries({ items }: { items: readonly ActionMenuEntry[] }) {
   return items.map(item => (
     <Fragment key={item.id}>
-      {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}
-      {'content' in item ? item.content : <CommandItem item={item} row={row} />}
+      {item.separatorBefore && <DropdownMenuSeparator />}
+      {'content' in item ? item.content : <CommandItem item={item} />}
     </Fragment>
   ))
 }
 
-function CommandItem({ item, row }: { item: Command; row: string }) {
-  const entry = <Menu.Item disabled={item.disabled} onClick={item.onClick}
-    className={item.tone === 'danger' ? row + ' text-danger' : row}>
+function CommandItem({ item }: { item: Command }) {
+  const entry = <DropdownMenuItem disabled={item.disabled} onClick={item.onClick}
+    variant={item.tone === 'danger' ? 'destructive' : 'default'}>
     {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
     <span className="truncate">{item.label}</span>
-  </Menu.Item>
+  </DropdownMenuItem>
   return item.hint ? <Hint content={item.hint} trigger={entry} /> : entry
 }
 
@@ -51,22 +54,15 @@ export function ActionSubmenu({ label, items, disabled, icon }: {
   icon?: ReactNode
 }) {
   const portal = useContext(ControlPortalContext)
-  const row = menuItemClasses() +
-    ' outline-none data-disabled:cursor-default data-disabled:opacity-50'
-  return <Menu.SubmenuRoot>
-    <Menu.SubmenuTrigger disabled={disabled} delay={100} className={row + ' data-popup-open:bg-elevated'}>
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger disabled={disabled} delay={100}>
       {icon && <span aria-hidden className="shrink-0">{icon}</span>}
       <span className="flex-1 truncate text-start">{label}</span>
-      <IconChevronRight aria-hidden className="size-icon-sm shrink-0" />
-    </Menu.SubmenuTrigger>
-    <Menu.Portal container={portal}>
-      <Menu.Positioner side="right" align="start" sideOffset={4} collisionPadding={8} className="z-30">
-        <Menu.Popup aria-label={label} className={popup + ' outline-none'}>
-          <Entries items={items} row={row} />
-        </Menu.Popup>
-      </Menu.Positioner>
-    </Menu.Portal>
-  </Menu.SubmenuRoot>
+    </DropdownMenuSubTrigger>
+    <DropdownMenuContent container={portal} aria-label={label} side="right">
+      <Entries items={items} />
+    </DropdownMenuContent>
+  </DropdownMenuSub>
 }
 
 export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel, finalFocus }: {
@@ -81,21 +77,17 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
   className?: string
 }) {
   const portal = useContext(ControlPortalContext)
-  const row = `${menuItemClasses(appearance.size)} outline-none data-disabled:cursor-default data-disabled:opacity-50`
   return (
-    <Menu.Root modal={false} onOpenChange={onOpenChange}>
+    <DropdownMenu modal={false} onOpenChange={onOpenChange}>
       <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} trigger={
-        <Menu.Trigger render={trigger ??
+        <DropdownMenuTrigger render={trigger ??
           <ButtonControl label={label} iconOnly leading={<IconChevronDown />} appearance={appearance} className={className} />
         } />
       } />
-      <Menu.Portal container={portal}>
-        <Menu.Positioner align="end" {...placement} sideOffset={4} className="z-30">
-          <Menu.Popup finalFocus={finalFocus} className={pendingLabel ? 'sr-only' : `${popup} outline-none`}>
-            {pendingLabel ? <span role="status">{pendingLabel}</span> : <Entries items={items} row={row} />}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+      <DropdownMenuContent container={portal} align="end" {...placement} finalFocus={finalFocus}
+        className={pendingLabel ? 'sr-only' : undefined}>
+        {pendingLabel ? <span role="status">{pendingLabel}</span> : <Entries items={items} />}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

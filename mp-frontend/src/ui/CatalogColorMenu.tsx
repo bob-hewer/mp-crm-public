@@ -4,7 +4,7 @@ import { ActionSubmenu } from './ActionMenu'
 import { menuItemClasses } from './ChoiceControls'
 import { useColorIconLabels } from './ColorIconField'
 import type { InterfaceLocale } from './InterfaceSettings'
-import { catalogColors, colorAccent } from './catalog-colors'
+import { themePalettes, colorAccent } from './catalog-colors'
 
 type Props = {
   dark: boolean
@@ -23,7 +23,7 @@ function ColorOptions({ locale, value, select }: Props) {
   const row = menuItemClasses() + ' outline-none'
   return <Menu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
     className="max-h-80 overflow-y-auto">
-    {catalogColors.map(key => <Menu.RadioItem key={key} value={key} closeOnClick className={row}>
+    {themePalettes.map(key => <Menu.RadioItem key={key} value={key} closeOnClick className={row}>
       <span className="size-3 rounded-sm border border-divider" style={{ backgroundColor: colorAccent(key) }} />
       <span className="flex-1">{colors(key)}</span>
       <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>

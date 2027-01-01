@@ -2,7 +2,9 @@ import { Button } from '@base-ui/react/button'
 import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
-import { useContext, useRef, type ComponentProps, type ReactNode } from 'react'
+import { useContext, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { buttonVariants } from '../components/ui/button'
+import { controlSizeClasses } from './control-size'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, defaultAppearance, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
@@ -52,8 +54,21 @@ function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
   const group = useContext(GroupSegment)
   const { size = defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
   const variant = appearance.variant ?? (group?.hideDividers ? 'ghost' : 'subtle')
-  const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   const shape = iconOnly ? squareClass(size) : ''
+  // CRM keeps its compact size scale, joined edges and explicit catalog colors.
+  // The standard actions share Maia's recipes with the registry components.
+  const custom = (group && !group.detached) || typeof tone === 'object' || tone === 'danger' ||
+    (tone === 'accent' && variant !== 'solid') || appearance.border.tone || appearance.border.width !== undefined ||
+    appearance.border.line !== 'solid' || appearance.radius !== defaultAppearance.radius && appearance.radius !== 'rounded-full'
+  if (!custom) {
+    const recipe = variant === 'solid' ? 'default' : variant === 'soft' || variant === 'subtle' ? 'secondary' : variant
+    const classes = buttonVariants({ variant: recipe, size: null })
+    return {
+      className: `control-frame cursor-pointer ${classes} ${controlSizeClasses(size, fontSize, false)} ${shape}`,
+      style: recipe === 'ghost' ? { '--opacity-action-normal-fill': '0%' } as CSSProperties : undefined,
+    }
+  }
+  const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   return {
     className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
     style: frame.style,
@@ -97,7 +112,7 @@ export function ButtonControl({
 }: ButtonControlProps) {
   const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
   const group = useContext(GroupSegment)
-  return <Button type="button" {...view} {...props}
+  return <Button type="button" data-slot="button" {...view} {...props}
     className={state => [
       view.className, group ? 'field-idle:opacity-0!' : '',
       typeof className === 'function' ? className(state) : className,

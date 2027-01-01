@@ -11,6 +11,15 @@ import { buttonTone } from './button-preview'
 const dim = 'data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.control-frame]:text-content data-disabled:[&_.tag-frame]:text-content data-disabled:[&_.control-frame]:opacity-100'
 const inset = 'px-inset-md'
 
+// The field owns the stroke across all segments and collection rows. Headings,
+// documents, files and other special layouts own their presentation.
+const entryTypes = new Set([
+  'text', 'short_text', 'long_text', 'password', 'email', 'url', 'phone', 'contact', 'uuid', 'json',
+  'integer', 'decimal', 'currency', 'date', 'time', 'datetime', 'duration', 'dateRange', 'datetimeRange',
+  'enum', 'multi_enum', 'boolean', 'relation', 'relation_many', 'parent', 'parent_many',
+  'string_array', 'multi_email', 'multi_url', 'multi_phone', 'multi_contact',
+])
+
 function caption(linear: boolean, issue?: string) {
   const alignment = linear ? 'justify-start' : 'justify-between'
   const color = issue ? 'text-danger' : 'text-muted'
@@ -67,12 +76,14 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
   const control = useRef<HTMLDivElement>(null)
   const [{ filled, copyText }, publish] = useState<FieldSummary>({ filled: false })
   const copyLabels = copy ?? defaultCopy
-  const className = frame(linear && !hideLabel, widthUnits)
+  const entry = !hideLabel && outline !== 'always' && entryTypes.has(fieldType.replace(/\[\]$/, ''))
+  const className = frame(linear && !hideLabel, widthUnits) + (entry ? ' crm-entry' : '')
   function contents(editing: boolean, saveError?: string, localWarning?: string) {
     const problem = issue || saveError
-    const outlined = admin || outline === 'always' || !!problem
+    const outlined = !entry && (admin || outline === 'always' || !!problem)
+    const plain = entry || (editing && !disabled)
     const appearance: FieldControl['appearance'] = {
-      ...defaultAppearance, dark, variant: outlined ? 'outline' : editing && !disabled ? 'none' : 'ghost',
+      ...defaultAppearance, dark, variant: outlined ? 'outline' : plain ? 'none' : 'ghost',
       border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0, tone: problem ? buttonTone(dark, 'red') : undefined },
     }
     const viewCopy = editing || admin || disabled || !copyLabels ? undefined : copyLabels
@@ -89,7 +100,8 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
           } />}
           <FieldControlHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={problem} warning={localWarning ?? warning} />
         </div>}
-        <div ref={control} data-field-controls={standalone ? undefined : ''} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
+        <div ref={control} data-field-controls={standalone ? undefined : ''} data-field-entry={entry ? '' : undefined}
+          data-field-value={filled ? '' : undefined} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
           <div className={`flex items-start ${mask?.minimum ?? ''}`}>
             <div className="flex min-w-0 flex-auto flex-col">
               <FieldContent.Provider value={{ publish, copy: viewCopy, reserveCopy }}>

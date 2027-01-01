@@ -4,11 +4,10 @@ import { IconCheck } from '@tabler/icons-react'
 import type en from '../../../resources/i18n/en/shell-settings.json'
 import { Hint } from '../Hint'
 import { ToneRow } from '../TonePicker'
-import { buttonPalettes, color, palettes, type Tone } from '../order-theme'
+import { buttonPalettes, chromatic, color, palettes, themePalettes, type Tone } from '../order-theme'
 import { colorRoles, type ColorRole, type RolePalettes, type ShellTone } from './shell-theme'
 
 type Labels = (id: keyof typeof en) => string
-const chromatic = buttonPalettes.filter(name => !palettes.some(neutral => neutral === name))
 
 export function PaletteChoice<P extends Tone['palette']>({ label, description, choices, value, onChange, neutral }: {
   label: string
@@ -26,7 +25,7 @@ export function PaletteChoice<P extends Tone['palette']>({ label, description, c
         <span className="text-muted">{description}</span>
       </div>
       <RadioGroup<P> aria-label={label} value={value} onValueChange={onChange}
-        className={neutral ? 'grid grid-cols-3 gap-1 sm:grid-cols-9' : 'grid grid-cols-13 gap-0.5 sm:grid-cols-26'}>
+        className={neutral ? 'grid grid-cols-3 gap-1 sm:grid-cols-9' : 'grid grid-cols-9 gap-1 sm:grid-cols-18'}>
         {choices.map(palette => (
           <Hint key={palette} content={palette} trigger={
             <Radio.Root nativeButton render={<button type="button" />} value={palette} aria-label={palette}
@@ -66,7 +65,7 @@ export function ShellPalettes({ t, value, onChange }: {
       <PaletteChoice label={t('role.neutral')} description={t('usage.neutral')} choices={palettes} neutral
         value={value.neutral} onChange={neutral => onChange({ ...value, neutral })} />
       {(['primary', 'secondary'] as const).map(role => (
-        <PaletteChoice key={role} label={t(`role.${role}`)} description={t(`usage.${role}`)} choices={buttonPalettes}
+        <PaletteChoice key={role} label={t(`role.${role}`)} description={t(`usage.${role}`)} choices={themePalettes}
           value={value[role]} onChange={palette => onChange({ ...value, [role]: palette })} />
       ))}
       <details className="space-y-1 pt-2 text-muted">

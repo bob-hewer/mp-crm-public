@@ -39,7 +39,7 @@ export function UrlControl({ label, appearance, disabled, clearLabel, value, onV
   const link = viewing && !inactive ? urlLink(value) : undefined
   return (
     <ControlGroup appearance={appearance} disabled={disabled} growIndex={1} label={label}>
-      {!viewing && <span style={frame.style} className={`${frame.className} pointer-events-none max-w-choice-limit`}>
+      {!viewing && <span data-field-prefix="" style={frame.style} className={`${frame.className} pointer-events-none max-w-choice-limit`}>
         <span className="truncate text-muted">{scheme}</span>
       </span>}
       <InputControl {...input} appearance={appearance} label={label} type="text" inputMode="url"

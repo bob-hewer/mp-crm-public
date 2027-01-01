@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconRestore } from '@tabler/icons-react'
+import { IconChevronDown, IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useAppearanceLabels } from './appearance-labels'
@@ -10,11 +10,12 @@ import { editThemeValues, ThemeRequestError, type ThemePatch, type ThemeSnapshot
 import { PreferenceReview } from './PreferenceFeedback'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
+import { ColorPicker, useColorIconLabels } from '../ui/ColorIconField'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
 import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SaveFeedback } from '../ui/feedback/Feedback'
-import type { Tone } from '../ui/order-theme'
+import { color, themePalettes, type Tone } from '../ui/order-theme'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
 import { Choice, useBuilderLabels } from './BuilderFields'
@@ -48,6 +49,7 @@ export function Appearance({ general, appearance, accent }: Props) {
   const { snapshot, issue, saving, apply, setPreview, dark, locale } = appearance
   const { i18n, action, primary, t } = useBuilderLabels(dark)
   const text = useAppearanceLabels(locale)
+  const colorName = useColorIconLabels(locale)
   const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const [proposal, edit] = useState<{ patch: ThemePatch; base?: ThemeSnapshot }>()
@@ -130,9 +132,29 @@ export function Appearance({ general, appearance, accent }: Props) {
   if (!draft || !mode) {
     const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
       disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(proposal ?? { patch: {} }) }} /></div>
-    if (!general) return <>{error}{customize}
-      {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
-    </>
+    if (!general) {
+      const key = label('accentColor')
+      const selected = resolveShell(snapshot, accent).roles[dark ? 'dark' : 'light'].primary
+      const palette = themePalettes.find(name => name === selected)
+      const setAccent = (value?: Tone['palette']) => appearance.autosave.edit({
+        'light.roles.primary': value, 'dark.roles.primary': value,
+      })
+      const inherited = !schemes.some(scheme => Object.hasOwn(base.values, scheme + '.roles.primary'))
+      return <>{error}
+        <div ref={target('accentColor')} className="flex items-center gap-2" inert={dirty || saving || !!issue}>
+          <span className="me-auto">{key}</span>
+          <ColorPicker dark={dark} value={selected} onChange={setAccent} trigger={
+            <ButtonControl appearance={action} aria-label={key} className="capitalize"
+              label={palette ? colorName(palette) : selected} trailing={<IconChevronDown />}
+              leading={<span className="size-3 rounded-sm" style={{ backgroundColor: color({ palette: selected, shade: '500' }) }} />} />
+          } />
+          <ButtonControl label={label('reset') + ' · ' + key} iconOnly leading={<IconRestore />} appearance={action}
+            disabled={inherited} onClick={() => setAccent()} />
+        </div>
+        {customize}
+        {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
+      </>
+    }
     const browser = label('browserDefault')
     return <>
       {error}

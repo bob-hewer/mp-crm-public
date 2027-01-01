@@ -1,0 +1,77 @@
+/* The editor, including any portalled choice list, has one focus indicator.
+   An adjacent help button keeps its own keyboard outline. */
+.crm-entry {
+  --field-stroke: var(--ring);
+
+  &[data-invalid] {
+    --field-stroke: var(--destructive);
+  }
+
+  & > [data-field-entry] {
+    @media (prefers-reduced-motion: no-preference) {
+      transition: box-shadow 140ms ease-out, background-color 140ms ease-out;
+    }
+  }
+}
+
+/* Boolean fields may also render a switch, and read-only relations may
+   contain just links. Only actual inputs and choices get an entry surface. */
+.crm-entry[data-field-layout="linear"] > [data-field-entry]:has(input:not([type=hidden], [type=checkbox]), textarea, [role=combobox]) {
+  border-radius: var(--radius-4xl);
+
+  &:is(:focus-within, :has([aria-expanded="true"])) {
+    background-color: color-mix(in oklab, var(--input) 30%, transparent);
+    box-shadow: inset 0 0 0 1px var(--field-stroke),
+      0 0 0 3px color-mix(in oklab, var(--field-stroke) 50%, transparent);
+  }
+}
+
+.crm-entry[data-field-layout="tile"]:has(input:not([type=hidden], [type=checkbox]), textarea, [role=combobox]) {
+  /* Reserve the caption row even when its label sits in the value slot.
+     This keeps the layout, help icon and validation anchors stationary. */
+  & > [data-field-caption] > label {
+    line-height: 1.125rem;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: translate 140ms ease-out, font-size 140ms ease-out;
+    }
+  }
+
+  /* Base UI reports simple input/choice state. Composite editors also
+     publish a summary, e.g. when only the final collection row is empty. */
+  &:not([data-filled], :has([data-field-value], [data-filled], [data-field-prefix],
+      [data-field-entry]:focus-within, [aria-expanded="true"], input:autofill)) {
+    & > [data-field-caption] > label {
+      pointer-events: none;
+      translate: 0 calc(50% + var(--spacing-control-md) / 2);
+      max-width: calc(100% - var(--spacing-control-md));
+      font-size: var(--text-base);
+      z-index: 1;
+    }
+    & > [data-field-entry] :is(input, textarea)::placeholder {
+      color: transparent;
+    }
+    & > [data-field-entry] :is(span[data-placeholder], input:placeholder-shown ~ svg) {
+      opacity: 0;
+    }
+  }
+
+  @media (hover: hover) {
+    &:not([data-disabled]):where(:hover) > [data-field-entry] {
+      box-shadow: inset 0 -1px var(--field-stroke);
+    }
+  }
+
+  &:not([data-disabled]) > [data-field-entry]:is(:focus-within, :has([aria-expanded="true"])),
+  &[data-invalid] > [data-field-entry] {
+    box-shadow: inset 0 -2px var(--field-stroke);
+  }
+}
+
+/* Avoid double outlines on the text entry and select trigger. Auxiliary
+   actions and the personal enhanced keyboard setting keep their own rings. */
+:root:not([data-enhanced-focus]) .crm-entry > [data-field-entry] {
+  & .control-frame:has(:is(input, textarea):focus-visible),
+  & [role=combobox]:focus-visible {
+    outline: none;
+  }
+}

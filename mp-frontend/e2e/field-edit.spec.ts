@@ -3,6 +3,43 @@ import { record } from './record'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated field fixture is only served by Vite.')
 
+test('field captions float for tiled collections and stay beside focused linear values', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/e2e/relations.html?schema&linear')
+  const collection = page.locator('[data-field-type=multi_email]')
+  const caption = collection.locator('[data-field-caption] label')
+  const editor = collection.locator('[data-field-entry]')
+  const email = collection.getByRole('textbox').first()
+  const date = page.locator('[data-field-type=date]')
+  const dateCaption = date.locator('[data-field-caption] label')
+  const dateEditor = date.locator('[data-field-entry]')
+  await expect(email).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const empty = (await caption.boundingBox())!
+  const height = (await collection.boundingBox())!.height
+  await expect(editor).toHaveCSS('box-shadow', 'none')
+  await email.hover()
+  await expect(editor).toHaveCSS('box-shadow', /-1px/)
+  await email.click()
+  await expect(editor).toHaveCSS('box-shadow', /-2px/)
+  await expect(email.locator('..')).toHaveCSS('outline-style', 'none')
+  const raised = (await caption.boundingBox())!
+  expect(raised.y).toBeLessThan(empty.y)
+  expect((await collection.boundingBox())!.height).toBe(height)
+  await email.fill('studio@example.org')
+  await email.press('Enter')
+  await expect(collection.getByRole('textbox')).toHaveCount(2)
+  const linear = await dateCaption.boundingBox()
+  await expect(dateEditor).toHaveCSS('box-shadow', 'none')
+  await date.getByRole('textbox').focus()
+  await expect(dateEditor).toHaveCSS('box-shadow', /inset/)
+  await expect(date.getByRole('textbox').locator('..')).toHaveCSS('outline-style', 'none')
+  expect(await dateCaption.boundingBox()).toEqual(linear)
+  expect(await caption.boundingBox()).toEqual(raised)
+  await email.focus()
+  await expect(dateEditor).toHaveCSS('box-shadow', 'none')
+})
+
 test('Enter and blur each patch only a changed value, Escape restores the last save', async ({ page }) => {
   const updates = await record(page)
   const title = page.getByRole('textbox', { name: 'Название' })

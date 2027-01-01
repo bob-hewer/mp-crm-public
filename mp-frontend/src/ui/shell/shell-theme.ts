@@ -78,8 +78,8 @@ function baseTones(dark: boolean) {
   const neutral = (shade: Tone['shade']): ShellTone => ({ role: 'neutral', shade })
   const primary = (shade: Tone['shade']): ShellTone => ({ role: 'primary', shade })
   const secondary = (shade: Tone['shade']): ShellTone => ({ role: 'secondary', shade })
-  // The section rail has its own palette, even when Neutral also happens to be slate.
-  const rail = (shade: Tone['shade']): ShellTone => ({ palette: 'slate', shade })
+  // Keep the section rail independent from the configurable neutral palette.
+  const rail = (shade: Tone['shade']): ShellTone => ({ palette: 'neutral', shade })
   const page = neutral(dark ? '950' : '100')
   const surface = neutral(dark ? '900' : 'white')
   const text = neutral(dark ? '50' : '950')
@@ -137,8 +137,8 @@ export function tabTones(base: ReturnType<typeof baseTones>) {
     tabBg: base.headerBg,
     tabText: base.muted,
     tabHover: base.headerHover,
-    tabActive: base.crumb,
-    tabSelected: base.crumb,
+    tabActive: base.controlBorder,
+    tabSelected: base.text,
   }
 }
 
@@ -157,8 +157,8 @@ export type ShellSettingsValue = {
 export const initialShell: ShellSettingsValue = {
   sizes,
   roles: {
-    light: { neutral: 'neutral', primary: 'blue', secondary: 'slate' },
-    dark: { neutral: 'slate', primary: 'blue', secondary: 'blue' },
+    light: { neutral: 'neutral', primary: 'neutral', secondary: 'neutral' },
+    dark: { neutral: 'neutral', primary: 'neutral', secondary: 'neutral' },
   },
   colors: { light: tones(false), dark: tones(true) }, updates: true,
 }
@@ -183,6 +183,21 @@ function tokenName(name: string, scope: 'shell' | 'color') {
   return '--' + scope + '-' + name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase())
 }
 
+// Maia's pairs are exact Tailwind shades. They only apply to the default
+// binding so custom control accents keep their chosen palette and shade.
+function primaryPair(tone: Tone & { role?: ColorRole }, dark: boolean) {
+  const { palette, shade, role } = tone
+  const bright = palette === 'lime' || palette === 'yellow'
+  if (role !== 'primary' || shade !== (dark ? '400' : '500')) {
+    const light = shade === 'white' || Number(shade) <= (bright ? 600 : 400)
+    return [color(tone), light ? 'var(--color-black)' : 'var(--color-white)']
+  }
+  const swatch = (shade: Tone['shade']) => color({ palette, shade })
+  if (palette === 'neutral') return dark ? [swatch('200'), swatch('900')] : [swatch('900'), swatch('50')]
+  if (bright) return [swatch(dark ? '500' : '400'), swatch('900')]
+  return [swatch(dark ? '800' : '700'), swatch('50')]
+}
+
 export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) {
   const dark = colorScheme === 'dark'
   const colors = shellColors(settings, colorScheme)
@@ -199,6 +214,9 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   for (const [key, value] of Object.entries(settings.sizes)) {
     tokens[tokenName(key === 'logo' ? 'logoSize' : key, 'shell')] = value + 'px'
   }
+  const [fill, ink] = primaryPair(colors.controlAccent, dark)
+  tokens['--primary'] = fill
+  tokens['--primary-foreground'] = ink
   const shared = themeVariables(theme, dark, settings.roles[colorScheme].neutral)
   return { mode: colorScheme, colors, theme, accent: colors.controlAccent, style: { colorScheme, ...shared, ...tokens } }
 }

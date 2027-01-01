@@ -7,7 +7,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { colorIconLabels } from '../ui/ColorIconField'
-import { catalogColors, colorAccent } from '../ui/catalog-colors'
+import { themePalettes, colorAccent } from '../ui/catalog-colors'
 import { ActionMenu } from '../ui/ActionMenu'
 import { ButtonControl } from '../ui/ActionControls'
 import { menuItemClasses, popup } from '../ui/ChoiceControls'
@@ -47,7 +47,7 @@ const row = menuItemClasses() +
   ' gap-2 outline-none data-disabled:cursor-default data-disabled:opacity-50'
 const surface = popup + ' min-w-52 outline-none'
 const separator = <Menu.Separator className="my-1 h-px bg-divider" />
-const sectionColors = ['object', 'neutral', ...catalogColors.filter(key => key !== 'neutral')] as const
+const sectionColors = ['object', ...themePalettes] as const
 
 function Submenu({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
   const portal = useContext(ControlPortalContext)

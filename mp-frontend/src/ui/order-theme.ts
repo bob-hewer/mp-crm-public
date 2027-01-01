@@ -1,8 +1,11 @@
 export const palettes = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'mauve', 'olive', 'mist', 'taupe'] as const
-export const buttonPalettes = [
-  'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky',
-  'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', ...palettes,
+export const chromatic = [
+  'amber', 'blue', 'cyan', 'emerald', 'fuchsia', 'green', 'indigo', 'lime', 'orange',
+  'pink', 'purple', 'red', 'rose', 'sky', 'teal', 'violet', 'yellow',
 ] as const
+export const themePalettes = ['neutral', ...chromatic] as const
+// Existing bindings can still reference all base grays.
+export const buttonPalettes = [...chromatic, ...palettes] as const
 export const shades = ['white', '50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950', 'black'] as const
 export const colorRoles = ['page', 'surface', 'text', 'muted', 'border', 'divider', 'shadow'] as const
 export const shadows = ['shadow-none', 'shadow-2xs', 'shadow-xs', 'shadow-sm', 'shadow-md', 'shadow-lg', 'shadow-xl', 'shadow-2xl'] as const
@@ -16,19 +19,19 @@ export type Theme = Record<typeof colorRoles[number], Tone> & {
   alpha: number
 }
 
-function slate(shade: Tone['shade']): Tone {
-  return { palette: 'slate', shade }
+function neutral(shade: Tone['shade']): Tone {
+  return { palette: 'neutral', shade }
 }
 
 export const initialThemes: Record<'light' | 'dark', Theme> = {
   light: {
-    page: { palette: 'zinc', shade: '100' }, surface: slate('white'), text: slate('900'), muted: slate('600'),
-    border: slate('200'), divider: slate('200'), shadow: slate('black'),
+    page: neutral('100'), surface: neutral('white'), text: neutral('900'), muted: neutral('600'),
+    border: neutral('200'), divider: neutral('200'), shadow: neutral('black'),
     borderWidth: 1, dividerWidth: 1, elevation: 'shadow-none', alpha: 21,
   },
   dark: {
-    page: slate('950'), surface: slate('900'), text: slate('50'), muted: slate('300'),
-    border: slate('900'), divider: slate('800'), shadow: slate('black'),
+    page: neutral('950'), surface: neutral('900'), text: neutral('50'), muted: neutral('300'),
+    border: neutral('900'), divider: neutral('800'), shadow: neutral('black'),
     borderWidth: 1, dividerWidth: 1, elevation: 'shadow-none', alpha: 10,
   },
 }
