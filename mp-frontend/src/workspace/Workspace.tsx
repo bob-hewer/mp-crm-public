@@ -56,7 +56,7 @@ import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
 import { TaskDragContext, useTaskDrag } from './task-drag'
 import { GlobalActions } from './Actions'
-import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
+import { AssignmentAnswers, useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
 import { taskModuleObjects } from './task-model'
@@ -580,8 +580,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
       theme: appearance.snapshot && (appearance.snapshot.canManage ? 'shared' : 'personal'),
       open: path => path ? leaveCard(() => visit(path)) : showAccounts(true) } })
-  const assigned = inInbox && (hasAssignments || assignments.query.isError)
-    ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
+  const assigned = inInbox && (assignments.rows.some(task => !tasks || !task.taskId) || assignments.query.hasNextPage || assignments.query.isError)
+    ? <WorkflowAssignments dark={dark} tasksAvailable={!!tasks} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <GlobalActions {...screen} labels={labels} />
@@ -607,6 +607,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     <RightsRevision value={preferences.read.data?.aclRevision}>
     <PatchConfirmed value={() => confirmPatch(true)}><RetireCard value={retireCard}>
     <FieldSet usage="admin" locale={locale}>
+    <AssignmentAnswers {...screen}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
@@ -767,7 +768,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         </Suspense>
         </SettingsTabs>
         </div>
-        {result.isSuccess && assignmentID && <WorkflowAssignmentCard {...screen} key={assignmentID} id={assignmentID}
+        {result.isSuccess && !cards.length && assignmentID && <WorkflowAssignmentCard openTask={!!tasks} {...screen} key={assignmentID} id={assignmentID}
           close={() => navigate('/crm/tasks/inbox', { replace: true })} />}
         {result.data && !result.isError && <AnimatePresence>{cards.map((address, index) => {
           const item = items.find(entry => entry.object === address.object)
@@ -796,6 +797,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     </SettingLocation>
     </CardSectionsProvider>
     </WorkspaceLayouts>
+    </AssignmentAnswers>
     </FieldSet>
     </RetireCard></PatchConfirmed>
     </RightsRevision>

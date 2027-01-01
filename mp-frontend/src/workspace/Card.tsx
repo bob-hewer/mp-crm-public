@@ -35,6 +35,7 @@ import { useDraftSave } from './useDraftSave'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict } from './TaskPlanReview'
+import { AssignmentBlock } from './WorkflowAssignments'
 import { useTaskHeader } from './useTaskHeader'
 import { taskTimerFields } from './card-schedule'
 import { projectionKeys } from './display-path'
@@ -533,6 +534,8 @@ function CardSession(props: Props & {
     onDraftPreview={(key, preview) => setPreviews(previous => ({ ...previous, [key]: preview }))}
     editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
     historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
+    assignment={object === 'Task' && snapshot?.workflowTask?.runId && !draft &&
+      <AssignmentBlock dark={dark} id={snapshot.workflowTask.runId} taskId={snapshot.id} />}
     stages={snapshot && !draft && <div ref={stage ? highlight(snapshot, stage) : undefined} inert={pending} className="empty:hidden">
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
@@ -586,7 +589,7 @@ function CardSession(props: Props & {
     {!draft && !failed && identity.dialog}
     {!draft && !failed && snapshot && !paused &&
       <SavedCardCommands {...props} layout={layout} directory={identity.slots} row={snapshot} disabled={blocked || checking} buttons={launches.buttons}
-        more={operation ? [{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
+        more={operation && (!snapshot.workflowTask || operation === 'delete' && snapshot.workflowTask.canCancel) ? [{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
           disabled: blocked || checking || removing === snapshot.version,
           onClick: () => leaveLayout(() => remove(snapshot.version)) }] : []} />}
   </div>

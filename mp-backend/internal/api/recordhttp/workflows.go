@@ -57,6 +57,11 @@ func matchWorkflow(path string) (Route, bool) {
 				return Route{}, false
 			}
 			route.Methods, route.operation = "POST", "webhook"
+		case "workflow-tasks":
+			if !records.ValidID(key) || suffix != "cancel" {
+				return Route{}, false
+			}
+			route.Methods, route.operation = "POST", "workflow_task_cancel"
 		case "workflow-runs":
 			if !records.ValidID(key) {
 				return Route{}, false
@@ -292,6 +297,12 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		draft, err := repo.SetWorkflowPublication(ctx, p, path.ID, change)
 		return Result{http.StatusOK, draft}, err
+	case "workflow_task_cancel":
+		version, ok := parseVersion(body["version"])
+		if !ok || len(body) != 2 || body["confirm"] != true {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{Status: http.StatusNoContent}, repo.CancelWorkflowTask(ctx, p, path.ID, version)
 	case "answer", "cancel", "retry":
 		var answer workflows.Answer
 		if path.operation == "answer" {

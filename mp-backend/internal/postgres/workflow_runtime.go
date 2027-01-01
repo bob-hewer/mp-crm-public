@@ -42,7 +42,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 		return nil, records.ErrInvalid
 	}
 	sql := `SELECT key,version,actor::text,credential,status,node,iteration,coalesce(parent::text,''),cause,depth,
- coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
+ coalesce(task_id::text,''),coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
 	if lock {
 		sql += " FOR UPDATE"
 	}
@@ -50,7 +50,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	s.ID = id
 	var actor, key string
 	var raw []byte
-	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
+	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.TaskID, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *continuation) save(t *recordTx) error {
 		return records.ErrInvalid
 	}
 	_, err = t.Exec(t.ctx, `UPDATE `+workflowRuns+` SET status=$2,node=$3,iteration=$4,frame=$5,
- assignee=NULLIF($6,'')::uuid,wake_at=$7,attempt=$8,acl_revision=$9 WHERE id=$1`,
+ task_id=CASE WHEN $2='waiting' AND $6<>'' THEN task_id END,assignee=NULLIF($6,'')::uuid,wake_at=$7,attempt=$8,acl_revision=$9 WHERE id=$1`,
 		s.ID, s.Status, s.Node, s.iteration, raw, s.Assignee, s.WakeAt, s.attempt, s.revision)
 	return err
 }

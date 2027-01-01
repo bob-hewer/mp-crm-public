@@ -44,7 +44,9 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		switch q.Scope {
 		case "inbox":
 			required = []string{"listId"}
-			plan.from += " AND o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("")
+			// The assignee must find a pending workflow question in Inbox
+			// even after choosing a list. Preserve the row ACL, filters and paging.
+			plan.from += " AND ((o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("") + ") OR EXISTS(SELECT FROM " + workflowRuns + " wr WHERE wr.task_id=o.id AND wr.assignee=" + addArg(&plan.args, p.SubjectID) + "))"
 		case "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
 			if q.Scope == "unassigned" {
@@ -200,6 +202,14 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				page.NextOffset = &next
 			}
 			page.Items, page.Total = result.Items, result.Total
+			if q.TreeSections {
+				if err := t.taskTreeSections(plan, &page); err != nil {
+					return err
+				}
+			}
+		}
+		if err := t.displayAssignments(page.Items); err != nil {
+			return err
 		}
 		var assigned []string
 		for _, row := range page.Items {

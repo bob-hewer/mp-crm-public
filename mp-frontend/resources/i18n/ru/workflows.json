@@ -307,6 +307,8 @@
   "workflows.user": "Конкретный пользователь",
   "workflows.binding": "Ссылка или формула",
   "workflows.assignSelf": "Назначить мне",
+  "workflows.taskTemplate": "Шаблон задачи",
+  "workflows.actionText": "Текст действия",
   "workflows.taskTitle": "Заголовок задания",
   "workflows.taskDescription": "Описание задания",
   "workflows.approveLabel": "Текст согласования",

@@ -6,7 +6,7 @@ import { useBlockMenu } from './RichTextBlocks'
 import StarterKit from '@tiptap/starter-kit'
 import { IconGripVertical } from '@tabler/icons-react'
 import { documentClasses, Formatting, type RichTextLabels } from './RichTextFormatting'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from 'react'
 import type { FieldControl } from './CrmField'
 import { controlProps } from './control-appearance'
 import { useFieldContent } from './field-presentation'
@@ -32,7 +32,8 @@ function firstLine(block: Element) {
 
 // Keep the document as structured data. This editing surface is for the
 // StarterKit subset used by the preview, never a lossy import of arbitrary HTML.
-export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription }: FieldControl & {
+export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription, insertTextRef }: FieldControl & {
+  insertTextRef?: Ref<(text: string) => void>
   fillHeight?: boolean
   cardDescription?: boolean
   t: RichTextLabels
@@ -87,6 +88,10 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       onValueChange(local.current)
     },
   })
+  useImperativeHandle(insertTextRef, () => (text: string) => {
+    if (!editor || disabled) return
+    editor.chain().focus().insertContent({ type: 'text', text }).run()
+  }, [editor, disabled])
   // With deferred creation the subscription still holds null until the first
   // transaction. Use the mounted editor for the initial empty paragraph too.
   const content = useEditorState({ editor, selector: () => {

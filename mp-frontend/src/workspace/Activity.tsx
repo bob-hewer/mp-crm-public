@@ -250,8 +250,8 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
           id, parentId: typeof parent === 'string' ? parent : undefined, title,
           completionLabel: completion && i18n._('tasks.' + completion.mode) + ' · ' + title,
           completionDisabled: disabled, completionPending: toggle.pending.has(id),
-          onComplete: writable && completion?.available ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
-          actions: writable && completion?.canCancel && <ActionMenu label={menu} appearance={action}
+          onComplete: completion && (task.workflowTask ? !!task.workflowTask.runId : writable && completion.available) ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
+          actions: !task.workflowTask && writable && completion?.canCancel && <ActionMenu label={menu} appearance={action}
             ellipsis trigger={<MoreButton aria-label={menu} disabled={disabled || toggle.pending.has(id)} />}
             items={[{ id: 'cancelTask', label: i18n._('tasks.cancelTask'),
               onClick: () => toggle.toggle({ id, version: task.version, status: 'cancelled' }) }]} />,

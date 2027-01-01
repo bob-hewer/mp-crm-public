@@ -457,6 +457,14 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 	if n.Kind != "form" && n.Kind != "approval" && len(n.Form) != 0 {
 		return "form"
 	}
+	if n.Task != (Task{}) {
+		if _, err := n.Task.Render(f, nil); err != nil {
+			return "task"
+		}
+		if _, err := n.Task.TaskValues(f, nil); err != nil {
+			return "task"
+		}
+	}
 	switch n.Kind {
 	case "command", "compound-command":
 		if len(n.Commands) < 1 || n.Kind == "command" && len(n.Commands) != 1 {
@@ -553,9 +561,6 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			return "seconds"
 		}
 	case "approval", "form":
-		if _, err := n.Task.Render(f, nil); err != nil {
-			return "task"
-		}
 		if n.Delivery == "inline" && !n.Assignee.empty() && n.Assignee.Ref != "context.actor" || n.Delivery != "inline" && !f.accepts(n.Assignee, "uuid") {
 			return "assignee"
 		}

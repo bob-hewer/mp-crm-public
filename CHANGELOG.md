@@ -14,6 +14,7 @@ This pre-release is intended for functional testing on an isolated installation.
 
 ### Added
 
+- Configure [workflow assignments](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) with task templates, formatted descriptions and reminders. Answer from a task card or its checkbox in Inbox. Deleting a waiting task requires confirmation and permission to cancel the run.
 - Tasks support [multiple reminders](docs/architecture/GO_TASKS.md#recurrence-and-reminders) before the scheduled time, at a specific instant or in a daily digest. Existing single reminders carry over.
 - Administrators can configure creation in lists and relations separately, set conditions for creating linked records and prevent deletion or archiving when a rule matches.
 - Administrators can [transfer selected configuration and permissions](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations with different roles. An [encrypted system package](docs/OPERATIONS.md#transfer-a-system) also carries accounts, history and attachments. Review affected records and keep individual local values before replacement.
@@ -21,6 +22,7 @@ This pre-release is intended for functional testing on an isolated installation.
 
 ### Changed
 
+- The [task list](docs/architecture/RECORD_VIEWS.md#task-list-sections) opens with completed work folded. A hierarchy keeps a branch together, while a flat list separates each task by its own status.
 - The refreshed CRM interface brings personal accent colors, consistent controls, animated action menus and a more compact quick task form. Actions collapse to icons when space runs out.
 - A browser tab shares one [WebSocket connection](docs/architecture/LIVE_UPDATES.md) across the workspace, tables and cards. When a connection is unavailable, users can open and edit records over HTTP. Idle cards no longer reread their data on every heartbeat.
 - Scheduled repeats create the next task when the previous one is completed or becomes overdue. A series based on actual completion waits for that event. The next task keeps its planned dates, and its reminders run independently.

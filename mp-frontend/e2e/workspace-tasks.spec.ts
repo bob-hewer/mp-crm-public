@@ -488,6 +488,59 @@ test('task quick entry and rows share the same width and keep their actions on a
   await expect(page.getByRole('textbox', { name: 'Add subtask' })).toBeFocused()
 })
 
+for (const mode of ['light', 'dark']) test('task sections keep completed rows and action focus legible in ' + mode, async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode }
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: true, actions }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task'),
+      status: { ...schema.fields.status, settings: { options: ['open', 'completed', 'cancelled'] } } },
+  } }))
+  const rows = [
+    { id: task, version: 1, values: { name: 'Print', status: 'open' } },
+    { id: previous, version: 1, values: { name: 'Draft', status: 'completed', parentTaskId: task } },
+    { id: member, version: 1, values: { name: 'Sketch', status: 'cancelled', parentTaskId: previous } },
+  ]
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: rows } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  await page.goto('/crm/tasks/all')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const menu = button('Task actions · Draft')
+  const clear = 'rgba(0, 0, 0, 0)'
+  await expect(menu).toHaveCSS('background-color', clear)
+  const row = (name: string) => page.getByRole('listitem').filter({ has: button(name) })
+  const background = (item: Locator) => item.evaluate(node => getComputedStyle(node).backgroundColor)
+  const color = (item: Locator) => item.evaluate(node => getComputedStyle(node).color)
+  expect(await background(row('Draft'))).not.toBe(await background(row('Print')))
+  expect(await background(row('Sketch'))).toBe(await background(row('Draft')))
+  expect(await color(button('Draft'))).not.toBe(await color(button('Print')))
+  expect(await color(button('Sketch'))).toBe(await color(button('Draft')))
+  const mark = (name: string) => row(name).getByRole('checkbox').locator(':scope > span')
+  expect(await background(mark('Draft'))).toBe(await background(mark('Sketch')))
+  await menu.hover()
+  await expect(menu).not.toHaveCSS('background-color', clear)
+  await menu.press('ArrowDown')
+  await expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('menuitem', { name: 'Reopen task' })).toBeVisible()
+  await page.mouse.move(0, 0)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  await expect(menu).not.toHaveCSS('box-shadow', 'none')
+  await expect(menu).toHaveCSS('background-color', clear)
+  await button('View options').click()
+  await page.getByRole('menuitem', { name: 'Show flat list' }).click()
+  await expect(button('Sketch')).toBeHidden()
+  await button('Completed').click()
+  await button('Open').click()
+  await expect(button('Print')).toBeHidden()
+  await expect(button('Draft')).toBeVisible()
+  await expect(button('Sketch')).toBeVisible()
+})
+
 test('the task list ignores a saved related field without requesting it on reload', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -3367,6 +3420,8 @@ test('a private list uses quick task drafts, predecessor deltas and completion r
   await expect(page.getByRole('textbox', { name: 'Result' })).toHaveValue('Delivered')
   expect(discarded).toBe(1)
   await button('Save').click()
+  await expect(created).toBeHidden()
+  await button('Completed').click()
   await expect(created.getByRole('checkbox', { name: 'Reopen task · Send designs' })).toBeChecked()
   await expect(created.locator('[data-record-title]')).toHaveCSS('text-decoration-line', 'line-through')
   await expect(created.getByRole('checkbox', { name: 'Reopen task · Send designs' })).toBeEnabled()
@@ -3687,6 +3742,7 @@ test('closing a card after a dependency delta refreshes both tasks before the fi
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect.poll(() => authorized).toBe(true)
   expect(checks).toEqual([[task, previous, member], [task, previous]])
+  await page.getByRole('button', { name: 'Completed', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Reopen task · Approved' }).click()
   await expect.poll(() => writes).toEqual([{ authorized: true, changes: [{ id: previous, version: 4, values: { status: 'open' } }] }])
 })
@@ -3747,6 +3803,7 @@ test('completed tasks show their state above the title and the list only deletes
   await page.goto('/crm/tasks/all')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
+  await button('Completed').click()
   await button('Task actions · Commission').click()
   await expect(page.getByRole('menuitem', { name: 'Complete task' })).toBeVisible()
   await expect(remove).toHaveCount(0)

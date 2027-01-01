@@ -658,28 +658,58 @@ async function checkTaskCompletion(page: Page, marker: string) {
   const child = 'proof-' + marker
   const row = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: title, exact: true }) })
   const toggle = (title: string) => row(title).getByRole('checkbox')
-  await row(name).getByRole('button', { name: /^(Task actions|Действия с задачей) · / }).click()
-  const label = /^(Add subtask|Добавить подзадачу)$/
-  await page.getByRole('menuitem', { name: label }).click()
-  const entry = page.getByRole('textbox', { name: label })
-  await entry.fill(child)
-  await entry.press('Enter')
-  await expect(toggle(child)).toBeEnabled()
+  const leaf = 'sketch-' + marker
+  const closed = page.getByRole('button', { name: /^(Completed|Завершённые)$/ })
+  const options = page.getByRole('button', { name: /^(View options|Настройки представления)$/ })
+  for (const [parent, title] of [[name, child], [child, leaf]]) {
+    await row(parent).getByRole('button', { name: /^(Task actions|Действия с задачей) · / }).click()
+    const label = /^(Add subtask|Добавить подзадачу)$/
+    await page.getByRole('menuitem', { name: label }).click()
+    const entry = page.getByRole('textbox', { name: label })
+    await entry.fill(title)
+    await entry.press('Enter')
+    await expect(toggle(title)).toBeEnabled()
+  }
+  await expect(row(leaf)).toHaveAttribute('aria-level', '3')
   await toggle(name).click()
   await expect(page.getByRole('alert').getByRole('link', { name: child })).toHaveAttribute('href', /^\/crm\/Task\/record\/[0-9a-f-]+$/)
   await expect(toggle(name)).not.toBeChecked()
-  // The checkmark is optimistic. The parent depends on the child's commit,
-  // and reloading the page must not abort the parent's request.
-  for (const title of [child, name]) {
+  // Wait for the write before testing section membership. The checkbox
+  // reflects the proposed change even while preview is still pending.
+  async function change(title: string) {
     const saved = page.waitForResponse('**/api/web/tasks/apply')
     await toggle(title).click()
-    await expect(toggle(title)).toBeChecked()
     expect((await saved).status()).toBe(200)
-    await expect(toggle(title)).toBeEnabled()
   }
+  for (const title of [leaf, child]) {
+    await change(title)
+    await expect(toggle(title)).toBeEnabled()
+    await expect(toggle(title)).toBeChecked()
+  }
+  await expect(closed).toHaveAttribute('aria-expanded', 'false')
+  await options.click()
+  await page.getByRole('menuitem', { name: /^(Show flat list|Показать плоский список)$/ }).click()
+  await expect(row(child)).toBeHidden()
+  await expect(row(leaf)).toBeHidden()
+  await options.click()
+  await page.getByRole('menuitem', { name: /^(Show hierarchy|Показать иерархию)$/ }).click()
+  await expect(toggle(leaf)).toBeChecked()
+  await change(name)
+  await expect(row(name)).toBeHidden()
+  await expect(row(leaf)).toBeHidden()
+  await closed.click()
+  await expect(row(leaf)).toHaveAttribute('aria-level', '3')
+  await change(name)
+  await expect(toggle(name)).toBeEnabled()
+  await expect(toggle(name)).not.toBeChecked()
+  await closed.click()
+  await expect(toggle(leaf)).toBeChecked()
+  await change(name)
+  await expect(row(name)).toBeHidden()
   await page.reload()
-  await expect(toggle(name)).toBeChecked()
-  await expect(toggle(child)).toBeChecked()
+  await expect(closed).toHaveAttribute('aria-expanded', 'false')
+  await closed.click()
+  for (const title of [name, child, leaf]) await expect(toggle(title)).toBeChecked()
   await checkTaskColumns(page)
   await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
   const completed = page.locator('[data-column]').filter({ has: page.getByRole('button', { name, exact: true }) })

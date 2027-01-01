@@ -204,3 +204,55 @@ func TestTaskPredecessorTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskTreeSectionsAcrossPages(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	worker := discussionMember(t, r, admin, "worker@example.com")
+	role := fCreate(t, r, admin, "Role", values{"key": "worker", "name": "Worker", "users": []any{values{"id": worker.SubjectID}}})
+	acl := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own"}}}
+	if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
+		t.Fatal(err)
+	}
+	root := fCreate(t, r, admin, "Task", values{"name": "Private", "position": 3})
+	child := fCreate(t, r, admin, "Task", values{"name": "Draft", "assigneeId": worker.SubjectID, "position": 2,
+		"parentTaskId": root.ID, "status": "cancelled"})
+	leaf := fCreate(t, r, admin, "Task", values{"name": "Draft proof", "assigneeId": worker.SubjectID, "position": 1,
+		"parentTaskId": child.ID, "status": "completed"})
+	q := tasks.Query{Scope: "all", Limit: 1, TreeSections: true, Fields: []string{"status", "parentTask"}}
+	check := func(page tasks.Page, err error, closed bool) {
+		t.Helper()
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != leaf.ID || len(page.TreeSections) != 1 ||
+			page.TreeSections[leaf.ID] != closed || page.NextOffset == nil || *page.NextOffset != 1 {
+			t.Fatal(page, err)
+		}
+	}
+	page, err := r.TaskWorkspace(ctx, admin, q)
+	check(page, err, false)
+	// Without global position access the two assigned tasks are ordered by ID.
+	for offset := range 2 {
+		q.Offset = offset
+		page, err = r.TaskWorkspace(ctx, worker, q)
+		if err != nil || len(page.Items) != 1 {
+			t.Fatal(page, err)
+		}
+		if page.Items[0].ID == leaf.ID {
+			if !page.TreeSections[leaf.ID] || len(page.TreeSections) != 1 {
+				t.Fatal("hidden root changed the child's section", page)
+			}
+		} else if page.Items[0].ID != child.ID || len(page.TreeSections) != 0 ||
+			page.Items[0].Values["parentTaskName"] != nil || page.Items[0].Values["parentTaskId"] != nil {
+			t.Fatal("hidden root exposed", page)
+		}
+	}
+	q.Offset = 0
+	q.Search = "Draft"
+	page, err = r.TaskWorkspace(ctx, admin, q)
+	check(page, err, true)
+	q.Search = "proof"
+	page, err = r.TaskWorkspace(ctx, admin, q)
+	if err != nil || len(page.Items) != 1 || len(page.TreeSections) != 0 || page.NextOffset != nil {
+		t.Fatal("a filtered parent must end the tree", page, err)
+	}
+}
