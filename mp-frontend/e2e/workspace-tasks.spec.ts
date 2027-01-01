@@ -3840,10 +3840,11 @@ test('task card places the default fields and checklist above the description an
   await page.goto('/crm/Task/record/' + task)
   const card = page.getByRole('region', { name: 'Record' })
   const main = card.locator('[data-card-block=main]')
-  const labels = main.locator('[data-field-layout=linear] [data-field-caption]')
-  await expect(labels).toHaveText(['CRM link', 'Status', 'List', 'Type', 'Assignee', 'Parent task', 'Board'])
+  // Wait for this task's values before checking the order of the lazy CRM link and the other fields.
   await expect(main).toContainText('Studio')
   await expect(main).toContainText('Mixing')
+  const labels = main.locator('[data-field-layout=linear] [data-field-caption]')
+  await expect(labels).toHaveText(['CRM link', 'Status', 'List', 'Type', 'Assignee', 'Parent task', 'Board'])
   const description = main.locator('[data-card-description]')
   await expect(description).toBeVisible()
   await expect(main.locator('[data-card-checklist] + [data-card-description]')).toBeVisible()
