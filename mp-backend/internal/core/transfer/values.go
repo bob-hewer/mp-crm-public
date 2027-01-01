@@ -193,9 +193,10 @@ func zipValue(typ string, v any) (any, bool) {
 		}
 		return list, true
 	case "rich_text":
+		// Legacy ZIP attachment bindings cover image and attachment
+		// columns only. They cannot reissue IDs embedded in a document.
 		doc := map[string]any{"schemaVersion": document.Version, "doc": v}
-		_, err := document.Parse(doc)
-		return doc, err == nil
+		return doc, !localDocument(typ, doc)
 	}
 	return nil, false
 }

@@ -105,5 +105,14 @@ export function editableRoot(doc: JSONContent) {
     }
     return content.length > 0 && content.every(child => blocks.has(child.type ?? ''))
   }
-  return doc?.type === 'doc' && check(doc, 1) && new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, doc })).length <= 1_000_000
+  if (doc?.type !== 'doc' || !check(doc, 1)) return false
+  // Go's json.Marshal emits six-byte Unicode escapes for HTML characters
+  // and line separators, which JSON.stringify leaves as one or three bytes.
+  const json = JSON.stringify({ schemaVersion: 1, doc })
+  let bytes = new TextEncoder().encode(json).length
+  for (const [char] of json.matchAll(/[<>&\u2028\u2029]/g)) {
+    bytes += char.charCodeAt(0) < 128 ? 5 : 3
+    if (bytes > 1_000_000) return false
+  }
+  return bytes <= 1_000_000
 }

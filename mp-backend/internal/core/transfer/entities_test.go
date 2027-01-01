@@ -413,6 +413,9 @@ func TestPortableDocument(t *testing.T) {
 	attrs := map[string]any{"kind": "video", "src": "https://example.test/demo.mp4"}
 	value := map[string]any{"schemaVersion": 1, "doc": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "media", "attrs": attrs}}}}
 	row := records.Row{ID: records.NewID(), Values: map[string]any{"name": "Portable", "body": value}}
+	if _, ok := zipValue("rich_text", value["doc"]); !ok {
+		t.Error("legacy ZIP rejected external media")
+	}
 	node, err := portableRow(c, access.Principal{}, "Article", row)
 	if err != nil || node.Values["body"] == nil {
 		t.Fatal(node, err)
@@ -423,6 +426,9 @@ func TestPortableDocument(t *testing.T) {
 	}
 	delete(attrs, "src")
 	attrs["fileId"] = records.NewID()
+	if _, ok := zipValue("rich_text", value["doc"]); ok {
+		t.Error("legacy ZIP accepted a local file without a binding")
+	}
 	if _, err := portableRow(c, access.Principal{}, "Article", row); err == nil {
 		t.Error("selective export retained a local file")
 	}

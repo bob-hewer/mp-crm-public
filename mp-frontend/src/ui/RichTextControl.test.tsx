@@ -3,6 +3,27 @@ import { Editor } from '@tiptap/react'
 import { expect, it, vi } from 'vitest'
 import { CrmField } from './CrmField'
 import { RichTextControl } from './RichTextControl'
+import { editableRoot } from './rich-text-value'
+
+it('keeps the last cell of a pasted spreadsheet when it is empty', async () => {
+  const initial = { schemaVersion: 1 as const, doc: { type: 'doc', content: [{ type: 'paragraph' }] } }
+  render(<CrmField label="Sheet" fieldType="rich_text" dark={false}>
+    {control => <RichTextControl {...control} t={key => key} onValueChange={vi.fn()} value={initial} />}
+  </CrmField>)
+  const field = await screen.findByRole('textbox', { name: 'Sheet' })
+  const clipboardData = new DataTransfer()
+  clipboardData.setData('text/plain', 'A\tB\n1\t\n')
+  fireEvent.paste(field, { clipboardData })
+  expect(Array.from(field.querySelectorAll('td'), cell => cell.textContent)).toEqual(['A', 'B', '1', ''])
+})
+
+it('counts HTML characters and line separators as six bytes each in the server document limit', () => {
+  const code = (count: number) => ({
+    type: 'doc', content: [{ type: 'codeBlock', content: [{ type: 'text', text: '<>&\u2028\u2029'.repeat(count) }] }],
+  })
+  expect(editableRoot(code(33_320))).toBe(true)
+  expect(editableRoot(code(33_333))).toBe(false)
+})
 
 it('keeps the selection and marks when moving several blocks and skips moves past the document edge', async () => {
   const [a, b, c] = ['A', 'B', 'C'].map(text => ({

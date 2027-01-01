@@ -105,6 +105,16 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	if !bytes.Equal(legacyGet("GET", "/api/v1/attachments/"+inline.ID, nil, 200), buf.Bytes()) {
 		t.Fatal("record media changed")
 	}
+	tree := path + "/" + row.ID + "/attachment-tree"
+	var counted, body records.AttachmentTreePage
+	web.call("POST", tree, obj{"includeTotal": true}, 200, &counted)
+	if counted.Total == nil || *counted.Total != 3 {
+		t.Fatal("count the photo, ordinary file and repeated inline media once each", counted)
+	}
+	web.call("POST", tree, obj{"field": "body"}, 200, &body)
+	if len(body.Items) != 1 || body.Items[0].ID != inline.ID {
+		t.Fatal("rich text originals", body)
+	}
 	rejectDocument(inline.ID)
 	web.call("POST", path, obj{"values": obj{"name": "Two", "files": []string{file.ID}}}, 400, nil)
 	if !bytes.Equal(transfer("GET", base+"/"+file.ID, nil, 200), plain) {
@@ -129,7 +139,6 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	transfer("GET", base+"/"+inline.ID, nil, 404)
 	checkTaskCover(t, web, transfer("POST", base+"?object=Task&name=art.png&field=banner", buf.Bytes(), 201))
 	comment := upload("$comment&recordId="+row.ID, plain)
-	tree := path + "/" + row.ID + "/attachment-tree"
 	var before records.AttachmentTreePage
 	web.call("POST", tree, obj{"field": storage.CommentField}, 200, &before)
 	if len(before.Items) != 0 || before.Total != nil {
@@ -244,10 +253,10 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID, embed
 	web.call("POST", web.recordsPath("Poster"), obj{"values": obj{"name": "Sunset", "banner": image.Value}}, 201, &poster)
 	web.call("POST", web.recordsPath("Order"), obj{"values": obj{"name": "Example", "assetId": asset, "assets": []obj{{"id": asset}}, "posterId": poster.ID}}, 201, &order)
 	tree := web.recordsPath("Order") + "/" + order.ID + "/attachment-tree"
-	// The Asset appears in both relations. Its image counts once, plus the Poster.
+	// The Asset appears in both relations. Its photo and inline image count once each, plus the Poster.
 	var counted records.AttachmentTreePage
 	web.call("POST", tree, obj{"includeTotal": true, "limit": 1}, 200, &counted)
-	if counted.Total == nil || *counted.Total != 2 || len(counted.Items) != 1 || counted.NextOffset == nil {
+	if counted.Total == nil || *counted.Total != 3 || len(counted.Items) != 1 || counted.NextOffset == nil {
 		t.Fatal("unique graph total", counted)
 	}
 	expandFolder := func(q obj) []records.AttachmentTreeItem {

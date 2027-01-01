@@ -75,13 +75,13 @@ Send `{}` for the first page. An order with an image, receipts, a readable discu
 }
 ```
 
-Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
+Preserve server order. Image fields come first, then ordinary file fields, rich text fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
 
 When the URL root is a `Task`, the [repository](../../mp-backend/internal/postgres/attachment_tree.go) returns `maxDepth: 0`. The top level includes only that task's own readable file fields and discussion. The [count](../../mp-backend/internal/postgres/attachment_total.go) uses the same boundary. A parent, subtask, dependency or other linked record cannot contribute files through a task relation. A nonempty `path` returns 400. To see the files of a subtask, request that task as the root.
 
 The [file tree](../../mp-frontend/src/workspace/Activity.tsx) resolves folder captions from the localized schema of the record at the end of the current path. It reads a related schema only when that record is expanded. If the field has no caption, use the tree label, the localized catalog name of a single relation target when available, then the field key. Only the tree response determines which folders exist. Navigation continues to use the original keys.
 
-Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
+Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. A rich text folder has kind `attachments` and lists each uploaded original once, in order of first occurrence in the document. External links contribute no files. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
 
 ### Discussion files
 

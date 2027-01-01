@@ -22,7 +22,7 @@ export function pastedBlock(slice: Slice, data?: DataTransfer | null) {
   const media = mediaLink(text)
   if (media) return media
   // A copied spreadsheet can arrive as TSV without an HTML representation.
-  const lines = text.trimEnd().split(/\r?\n/).map(line => line.split('\t'))
+  const lines = text.replace(/\r?\n$/, '').split(/\r?\n/).map(line => line.split('\t'))
   if (lines.length < 2 || lines[0].length < 2 || !lines.every(line => line.length === lines[0].length)) return
   return {
     type: 'table', content: lines.map(row => ({
