@@ -418,6 +418,7 @@ type selection struct {
 	includeCover       bool
 	skipHints          bool
 	taskOutcome        bool
+	displayAssignments bool
 	liveRules          *liveRulePlan
 	usesClock          bool
 	source             *records.QuerySource

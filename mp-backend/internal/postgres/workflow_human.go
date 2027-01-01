@@ -490,8 +490,8 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 }
 
 // A task can be addressed to somebody other than the executor. A template
-// grants no access to the latter's historical reads. For another reader,
-// project a referenced record again and require the exact visible version.
+// grants no access to a hidden field. Reproject the referenced record
+// under the reader's permissions, including for self-assignment.
 func (s *continuation) renderTask(t *recordTx) (task workflows.Task, err error) {
 	err = s.withTaskVisibility(t, func(visible func(string) bool) error {
 		task, err = s.Task.Render(s.frame, visible)
@@ -501,13 +501,22 @@ func (s *continuation) renderTask(t *recordTx) (task workflows.Task, err error) 
 }
 
 func (s *continuation) withTaskVisibility(t *recordTx, render func(func(string) bool) error) error {
-	if t.actor.SubjectID == s.actor.SubjectID && s.actor.KeyID == "" {
-		err := s.authorize(t)
-		if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
+	initiator := t.actor.SubjectID == s.actor.SubjectID && s.actor.KeyID == ""
+	if initiator {
+		if err := s.authorize(t); err != nil {
+			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+				return render(func(string) bool { return false })
+			}
 			return err
 		}
-		return render(func(string) bool { return err == nil })
 	}
+	return s.withTaskReads(t, initiator, render)
+}
+
+// A transferred attribute becomes ordinary Task data. Check each source
+// read against the current projection even when the initiator receives it.
+// Other frame values belong to the authorized initiator unless shared.
+func (s *continuation) withTaskReads(t *recordTx, initiator bool, render func(func(string) bool) error) error {
 	reads := map[string]records.Row{}
 	var failure error
 	visible := func(path string) bool {
@@ -520,7 +529,7 @@ func (s *continuation) withTaskVisibility(t *recordTx, render func(func(string) 
 		}
 		n := s.d.Nodes[step]
 		if n.Kind != "read" || n.Query != nil {
-			return false
+			return initiator
 		}
 		row, seen := reads[step]
 		if !seen {
@@ -542,8 +551,18 @@ func (s *continuation) withTaskVisibility(t *recordTx, render func(func(string) 
 		if key == "id" || key == "version" {
 			return true
 		}
-		if state := row.RuleStates[key].Visible; state != nil && !*state {
+		field, endpoint, _ := strings.Cut(key, ".")
+		if state := row.RuleStates[field].Visible; state != nil && !*state {
 			return false
+		}
+		// A read exposes a logical relation endpoint as field.id. Its row
+		// projection carries fieldId and can omit or mask an unreadable target.
+		if endpoint == "id" {
+			if link, ok := row.RelationAccess[field]; ok && !link.CanOpen {
+				return false
+			}
+			id, readable := row.Values[field+"Id"]
+			return readable && id == s.frame[path].Data
 		}
 		_, readable := row.Values[key]
 		return readable

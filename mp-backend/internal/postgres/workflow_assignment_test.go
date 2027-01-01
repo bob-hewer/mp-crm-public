@@ -135,7 +135,7 @@ func TestWorkflowAssignmentSourceValues(t *testing.T) {
 	source := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Current"})
 	f.publish("review", `{"label":"Review","object":"Note","scope":"record","placements":["button"],"start":"fetch","nodes":{
  "fetch":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"ask"},
- "ask":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"template":true,"title":"Check {{fetch.name}}","fields":{"description":{"literal":{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Details {fetch.name}"}]}]}}}}},"next":"end","else":"end"},
+ "ask":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"template":true,"title":"Check {fetch.name} at {{NOW()}}","fields":{"description":{"literal":{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Details {fetch.name}"}]}]}}}}},"next":"end","else":"end"},
  "end":{"kind":"end"}}}`)
 	_, err := f.StartWorkflow(ctx, f.admin, "review", "run", wf.Input{ID: source.ID}, "request")
 	if err != nil {
@@ -148,11 +148,11 @@ func TestWorkflowAssignmentSourceValues(t *testing.T) {
 	}
 	task, err := f.Get(ctx, f.admin, "Task", inbox[0].TaskID)
 	raw, _ := json.Marshal(task.Values["description"])
-	if err != nil || task.Values["name"] != "Check Current" || !strings.Contains(string(raw), "Details Current") {
+	if err != nil || !strings.HasPrefix(inbox[0].Task.Title, "Check Current at ") || task.Values["name"] != inbox[0].Task.Title || !strings.Contains(string(raw), "Details Current") {
 		t.Fatal(task, err)
 	}
 	stored, err := f.ExportRows(ctx, f.admin, "Task", []string{task.ID})
-	if err != nil || len(stored) != 1 || stored[0].Values["name"] != "Check …" {
+	if err != nil || len(stored) != 1 || stored[0].Values["name"] != strings.Replace(inbox[0].Task.Title, "Current", "…", 1) {
 		t.Fatal(stored, err)
 	}
 }
@@ -213,4 +213,67 @@ func TestWorkflowAssignmentUpgrade(t *testing.T) {
 	if err != nil || row.Values["status"] != "completed" || row.WorkflowTask != nil {
 		t.Fatal(row, err)
 	}
+}
+
+// P0: the browser pages the projected task, internal reads keep the public copy.
+func TestWorkflowAssignmentPageBudget(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	// Each resolved description takes 864,000 bytes of escaped JSON text.
+	source := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": strings.Repeat("<", 120)})
+	f.publish("review", `{"label":"Review","object":"Note","scope":"record","placements":["button"],"start":"fetch","nodes":{
+ "fetch":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"ask"},
+ "ask":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"template":true,"title":"Review","fields":{"description":{"literal":{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"`+strings.Repeat("{fetch.name}", 1200)+`"}]}]}}}}},"next":"end","else":"end"},
+ "end":{"kind":"end"}}}`)
+	for range 5 {
+		if _, err := f.StartWorkflow(ctx, f.admin, "review", "run", wf.Input{ID: source.ID}, records.NewID()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.drain()
+	query := records.Query{Fields: []string{"description"}, Limit: 5, Sort: []records.QuerySort{{Field: "position"}}}
+	var stored records.QueryPage
+	if err := f.RecordRepository.run(ctx, f.admin, func(tx *recordTx) error {
+		var err error
+		repo := RecordRepository{transaction: tx}
+		stored, err = repo.Query(ctx, f.admin, "Task", query)
+		return err
+	}); err != nil || len(stored.Items) != 5 {
+		t.Fatal("stored page", len(stored.Items), err)
+	}
+	raw, err := json.Marshal(stored.Items)
+	if err != nil || !strings.Contains(string(raw), "…") || strings.Contains(string(raw), `\u003c`) {
+		t.Fatal("internal query exposed the source", err)
+	}
+	check := func(rows []records.Row, start int) {
+		t.Helper()
+		for i, row := range rows {
+			if row.ID != stored.Items[start+i].ID {
+				t.Fatalf("unexpected row at %d", start+i)
+			}
+		}
+	}
+	first, err := f.Query(ctx, f.admin, "Task", query)
+	if err != nil || len(first.Items) != 4 || first.NextCursor == "" {
+		t.Fatal("cursor page", len(first.Items), err)
+	}
+	query.Cursor = first.NextCursor
+	last, err := f.Query(ctx, f.admin, "Task", query)
+	if err != nil || len(last.Items) != 1 || last.NextCursor != "" {
+		t.Fatal("cursor continuation", len(last.Items), err)
+	}
+	check(first.Items, 0)
+	check(last.Items, 4)
+	q := tasks.Query{Scope: "inbox", Limit: 5, Fields: query.Fields}
+	page, err := f.TaskWorkspace(ctx, f.admin, q)
+	if err != nil || len(page.Items) != 4 || page.NextOffset == nil || *page.NextOffset != 4 {
+		t.Fatal("offset page", len(page.Items), err)
+	}
+	check(page.Items, 0)
+	q.Offset = *page.NextOffset
+	page, err = f.TaskWorkspace(ctx, f.admin, q)
+	if err != nil || len(page.Items) != 1 || page.NextOffset != nil {
+		t.Fatal("offset continuation", len(page.Items), err)
+	}
+	check(page.Items, 4)
 }

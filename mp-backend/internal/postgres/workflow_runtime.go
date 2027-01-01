@@ -253,7 +253,9 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 	if err = jobs.BeginAtomicStep(ctx); err != nil {
 		return jobs.Step{}, err
 	}
-	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
+	var preparingMove, moveRejected bool
+	finish := func(t *recordTx) error {
+		preparingMove = false
 		step = jobs.Step{Done: true, Processed: 1}
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
@@ -276,8 +278,17 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 		}
 		if s.eligible(ticket) {
-			if err := s.outcome(t, send, outcome); err != nil {
-				return err
+			if send == nil && !moveRejected {
+				var issue error
+				preparingMove, issue = s.requestTaskMoveInput(t, outcome)
+				if issue != nil {
+					return issue
+				}
+			}
+			if !preparingMove {
+				if err := s.outcome(t, send, outcome); err != nil {
+					return err
+				}
 			}
 		} else if send != nil && s.Status == "cancelled" {
 			// Cancellation cannot recall a request already in flight. Preserve
@@ -293,7 +304,14 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 		}
 		return finishReservedJobTx(ctx, t.Tx, j, step)
-	})
+	}
+	err = r.runMutation(ctx, p, "", finish)
+	if preparingMove && workflowRejection(err) {
+		// The prompt and any partial task writes rolled back together. Record
+		// the rejection on the original continuation under the same job lease.
+		outcome, moveRejected = err, true
+		err = r.runMutation(ctx, p, "", finish)
+	}
 	if err != nil {
 		return jobs.Step{}, err
 	}
@@ -331,9 +349,6 @@ func (s *continuation) bindHTTPResponse(t *recordTx, response workflows.HTTPResp
 }
 
 func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) error {
-	if wait, issue := s.requestTaskMoveInput(t, err); wait || issue != nil {
-		return issue
-	}
 	status, delivery := "failed", ""
 	if send != nil {
 		delivery = send.id

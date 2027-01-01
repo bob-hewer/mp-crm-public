@@ -40,13 +40,15 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		// Project the same field hints as a live CRM list without returning
 		// the extra attributes needed to evaluate a visibility rule.
 		t.enableLiveRules("Task", &plan)
+		plan.displayAssignments = r.transaction == nil && p.KeyID == ""
 		var required []string
 		switch q.Scope {
 		case "inbox":
-			required = []string{"listId"}
-			// The assignee must find a pending workflow question in Inbox
-			// even after choosing a list. Preserve the row ACL, filters and paging.
-			plan.from += " AND ((o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("") + ") OR EXISTS(SELECT FROM " + workflowRuns + " wr WHERE wr.task_id=o.id AND wr.assignee=" + addArg(&plan.args, p.SubjectID) + "))"
+			// Only ordinary Inbox membership depends on the list. A pending
+			// assignment remains visible under its own row and assignee checks.
+			list := t.visibleTaskAttribute("listId", &plan.args)
+			plan.from += " AND ((" + list + " AND o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("") +
+				") OR EXISTS(SELECT FROM " + workflowRuns + " wr WHERE wr.task_id=o.id AND wr.assignee=" + addArg(&plan.args, p.SubjectID) + "))"
 		case "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
 			if q.Scope == "unassigned" {
@@ -207,9 +209,6 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 					return err
 				}
 			}
-		}
-		if err := t.displayAssignments(page.Items); err != nil {
-			return err
 		}
 		var assigned []string
 		for _, row := range page.Items {
@@ -403,9 +402,9 @@ func eligibleTaskContext(c *metadata.Catalog, object string) bool {
 	return metadata.ValidObjectKey(object) && c.ObjectUse(object).ManualRelationTarget && object != "User" && object != "Group" && object != "Role"
 }
 
-func (t *recordTx) visibleTaskParent(args *[]any) string {
+func (t *recordTx) visibleTaskAttribute(key string, args *[]any) string {
 	for _, a := range t.cat.Attributes("Task") {
-		if a.Key == "parentTaskId" {
+		if a.Key == key {
 			if visible, err := t.queryVisibility("Task", a, args); err == nil {
 				return visible
 			}
@@ -420,7 +419,7 @@ func (t *recordTx) visibleTaskParent(args *[]any) string {
 // doesn't hide a matching child. UNION also terminates on repeated IDs.
 func (t *recordTx) inTaskTree(plan *selection, roots string) string {
 	read := t.scopeFilter("Task", t.decisions["Task"], "read", &plan.args)
-	parent := t.visibleTaskParent(&plan.args)
+	parent := t.visibleTaskAttribute("parentTaskId", &plan.args)
 	return `o.id IN (WITH RECURSIVE visible AS NOT MATERIALIZED (
 		SELECT o.id, CASE WHEN ` + parent + ` THEN o.` + attr("parentTaskId") + ` END AS parent
 		FROM ` + objectTable("Task") + ` o JOIN ` + lifecycle + ` l USING(id)

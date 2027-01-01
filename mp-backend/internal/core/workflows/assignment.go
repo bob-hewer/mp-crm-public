@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"mpcrm/internal/core/document"
@@ -15,6 +16,29 @@ import (
 // Keep legacy double braces for published versions. Match each interpolation
 // in the original text once, so inserted user input is never reinterpreted.
 var taskToken = regexp.MustCompile(`\{\{\s*(` + formula.PathToken + `)\s*\}\}|\{` + formula.PathToken + `\}|\{\{[A-Za-z_][A-Za-z_0-9]*\((?:[^{}]|\{[^{}]*\})*\)\}\}`)
+
+// Freeze volatile text functions for the entire wait, including projections
+// after a restart. The timestamp is private to the renderer.
+func (f Frame) SetTaskTime(at time.Time) {
+	f["_task.time"] = expressions.Value{Kind: "datetime", Data: at.UTC().Format(time.RFC3339Nano), Inaccessible: true}
+}
+
+func (f Frame) taskProgram(program *formula.Program) (expressions.Value, error) {
+	raw, ok := f["_task.time"].Data.(string)
+	if !ok || !program.UsesClock() {
+		return expressions.EvaluateProgram(program, f)
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return expressions.Value{}, records.ErrInvalid
+	}
+	return expressions.EvaluateProgramAt(program, func(path string) (expressions.Value, error) {
+		if _, err := f.Kind(path); err != nil {
+			return expressions.Value{}, err
+		}
+		return f[path], nil
+	}, at)
+}
 
 func (f Frame) taskText(source string, visible func(string) bool, limit int) (string, error) {
 	var out strings.Builder
@@ -53,7 +77,7 @@ func (f Frame) taskText(source string, visible func(string) bool, limit int) (st
 		if !allowed {
 			out.WriteRune('…')
 		} else if visible != nil || program.Root.Op == "field" {
-			value, err := expressions.EvaluateProgram(program, f)
+			value, err := f.taskProgram(program)
 			if err != nil {
 				return "", records.ErrInvalid
 			}
@@ -123,6 +147,9 @@ func (task Task) TaskValues(f Frame, visible func(string) bool) (map[string]any,
 				if err := f.renderDocument(result.Data, visible); err != nil {
 					return nil, err
 				}
+				if _, err := document.Parse(result.Data); err != nil {
+					return nil, records.ErrInvalid
+				}
 			}
 		}
 		values[key] = result.Data
@@ -131,7 +158,7 @@ func (task Task) TaskValues(f Frame, visible func(string) bool) (map[string]any,
 }
 
 // Only replace text nodes. Attributes, links, code and media identifiers are
-// never expression contexts. The record codec validates the resulting JSON.
+// never expression contexts. Empty substitutions remove only that text span.
 func (f Frame) renderDocument(value any, visible func(string) bool) error {
 	node, _ := value.(map[string]any)
 	if doc, ok := node["doc"]; ok {
@@ -140,18 +167,31 @@ func (f Frame) renderDocument(value any, visible func(string) bool) error {
 	if node["type"] == "codeBlock" {
 		return nil
 	}
-	if text, ok := node["text"].(string); ok {
-		rendered, err := f.taskText(text, visible, document.MaxBytes)
-		if err != nil {
-			return err
-		}
-		node["text"] = rendered
+	items, ok := node["content"].([]any)
+	if !ok {
+		return nil
 	}
-	items, _ := node["content"].([]any)
+	kept := items[:0]
 	for _, child := range items {
-		if err := f.renderDocument(child, visible); err != nil {
+		span, _ := child.(map[string]any)
+		if text, ok := span["text"].(string); ok {
+			rendered, err := f.taskText(text, visible, document.MaxBytes)
+			if err != nil {
+				return err
+			}
+			if rendered == "" {
+				continue
+			}
+			span["text"] = rendered
+		} else if err := f.renderDocument(child, visible); err != nil {
 			return err
 		}
+		kept = append(kept, child)
+	}
+	if len(kept) == 0 {
+		delete(node, "content")
+	} else {
+		node["content"] = kept
 	}
 	return nil
 }

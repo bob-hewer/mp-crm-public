@@ -42,10 +42,7 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 			return err
 		}
 		var err error
-		page, err = t.queryPage(object, q)
-		if err == nil && r.transaction == nil && object == "Task" {
-			return t.displayAssignments(page.Items)
-		}
+		page, err = t.queryPageForReader(object, q, r.transaction == nil && p.KeyID == "")
 		if isCalculationOverflow(err) && (len(q.Filter) > 0 || q.FilterText != "") {
 			path := "/filter"
 			if q.FilterText != "" {
@@ -62,10 +59,15 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 }
 
 func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage, error) {
+	return t.queryPageForReader(object, q, false)
+}
+
+func (t *recordTx) queryPageForReader(object string, q records.Query, browser bool) (records.QueryPage, error) {
 	plan, err := t.querySelection(object, &q)
 	if err != nil {
 		return records.QueryPage{}, err
 	}
+	plan.displayAssignments = browser && object == "Task"
 	if q.LiveList {
 		t.enableLiveRules(object, &plan)
 	}
@@ -220,7 +222,7 @@ func imageBound(v *fieldtypes.ImageVariant) int {
 
 func queryPageBound(rows []records.Row, remaining int) (int, bool) {
 	for _, row := range rows {
-		if row.BookingRestricted || len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+		if row.WorkflowTask != nil || row.BookingRestricted || len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
 			return 0, false
 		}
 		remaining -= 64 + escapedBound(row.ID) + queryValueBound(row.Values, 0) // fixed keys, quotes, braces and version
@@ -363,6 +365,13 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 		}
 		if err := t.exposeTagNames(object, candidates...); err != nil {
 			return page, err
+		}
+		// The assignee's description can be much larger than its stored
+		// copy. Charge it before advancing either a cursor or an offset.
+		if plan.displayAssignments {
+			if err := t.displayAssignments(candidates); err != nil {
+				return page, err
+			}
 		}
 		n, next, err := budget.take(page.Items, candidates, final)
 		if err != nil {

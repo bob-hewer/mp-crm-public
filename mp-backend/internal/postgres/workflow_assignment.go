@@ -19,6 +19,9 @@ import (
 // even at the same node, creates another task.
 func (s *continuation) createAssignment(t *recordTx) error {
 	n := s.d.Nodes[s.Node]
+	if n.Task.Template && n.Task.Fields != nil {
+		s.frame.SetTaskTime(t.evaluationTime)
+	}
 	if err := s.remember(t, "waiting", "", ""); err != nil {
 		return err
 	}
@@ -41,11 +44,19 @@ func (s *continuation) createAssignment(t *recordTx) error {
 	}
 	values := map[string]any{}
 	if n.Task.Fields != nil {
-		recipient := newRecordTx(t.ctx, t.Tx, t.recordModel, workflowActor(s.Assignee, ""), t.rules)
-		recipient.membership = membership
-		err = s.withTaskVisibility(recipient, func(visible func(string) bool) error {
-			values, err = n.Task.TaskValues(s.frame, visible)
-			return err
+		err = s.withTaskReads(t, true, func(author func(string) bool) error {
+			bind := func(visible func(string) bool) error {
+				values, err = n.Task.TaskValues(s.frame, visible)
+				return err
+			}
+			if t.actor.SubjectID == s.Assignee && t.actor.KeyID == "" {
+				return bind(author)
+			}
+			recipient := newRecordTx(t.ctx, t.Tx, t.recordModel, workflowActor(s.Assignee, ""), t.rules)
+			recipient.membership = membership
+			return s.withTaskReads(recipient, false, func(reader func(string) bool) error {
+				return bind(func(path string) bool { return author(path) && reader(path) })
+			})
 		})
 		if err != nil {
 			return err
