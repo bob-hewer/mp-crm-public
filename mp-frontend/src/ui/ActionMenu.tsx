@@ -41,8 +41,10 @@ function Entries({ items }: { items: readonly ActionMenuEntry[] }) {
 }
 
 function CommandItem({ item }: { item: Command }) {
+  // A disabled command can still explain why it is unavailable on hover.
   const entry = <DropdownMenuItem disabled={item.disabled} onClick={item.onClick}
-    style={item.color ? { color: colorAccent(item.color) } : undefined} className={item.color ? '[&_svg]:text-current!' : undefined}
+    style={item.color ? { color: colorAccent(item.color) } : undefined}
+    className={`${item.color ? '[&_svg]:text-current!' : ''} ${item.hint ? 'data-disabled:pointer-events-auto' : ''}`}
     variant={item.tone === 'danger' ? 'destructive' : 'default'}>
     {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
     <span className="truncate">{item.label}</span>

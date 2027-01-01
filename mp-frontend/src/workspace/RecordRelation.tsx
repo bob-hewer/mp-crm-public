@@ -606,7 +606,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
     </div>}
   </>
   if (expanded) return <Modal open onClose={close} title={control.label}>
-    <div className={`w-[94vw] min-w-0 gap-1 ${mode === 'kanban' ? 'flex min-h-0 flex-col' : 'grid grid-cols-1'}`}>{content}</div>
+    <div className={`w-[94vw] max-w-full min-w-0 gap-1 ${mode === 'kanban' ? 'flex min-h-0 flex-col' : 'grid grid-cols-1'}`}>{content}</div>
   </Modal>
   const panel = <div className="group/card-section grid min-w-0 grid-cols-1 gap-1">{content}</div>
   return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}

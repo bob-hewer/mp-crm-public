@@ -206,7 +206,7 @@ test('moving commands into the card menu leaves the list menu and existing widge
       ],
     }] },
   } }))
-  const label = 'Confirm shipment and send the customer a notification'
+  const label = 'Confirm shipment and notify the customer'
   const action = { key: 'ship', object: 'Order', version: 1, scope: 'record', label, placements: ['button'] }
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [action] } }))
   await page.goto('/crm/Order/record/' + id)
@@ -1602,7 +1602,10 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
       const items = rows.filter(row => !body.id || row.id === body.id)
       const send = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
         page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
-      if (body.id === second) sendSnapshot = send
+      if (body.id === second) sendSnapshot = () => {
+        rows[1].version++
+        send()
+      }
       else send()
     })
   })
@@ -1637,8 +1640,8 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     requestAnimationFrame(sample)
     return watch
   })
-  // The loaded table version lets the incoming session request grants
-  // in parallel with its first snapshot, even when paging via the header.
+  // The table already cached grants for version 1. A newer snapshot
+  // must wait for its own grants before replacing the current card.
   const pending = page.waitForRequest(request => request.url().endsWith('/capabilities') &&
     request.postDataJSON().ids.join() === second)
   if (source === 'table') await page.getByRole('table').getByRole('link', { name: 'Second', exact: true }).click()
@@ -1646,8 +1649,8 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
   await expect.poll(() => !!sendSnapshot).toBe(true)
   await expect(title).toHaveValue('First')
   expect(await title.evaluate(node => !!node.closest('[inert]'))).toBe(true)
-  await pending
   sendSnapshot()
+  await pending
   await expect(more).toBeVisible()
   expect(await more.evaluate(node => !!node.closest('[inert]'))).toBe(true)
   await expect(title).toHaveValue('First')
@@ -2395,22 +2398,24 @@ test('layout keeps linear fields full width with small editable labels and acces
     await input.press('Escape')
     await expect(original).toBeVisible()
     const menu = field.locator('[data-layout-menu=field]')
-    const expectTransparentMenu = async () => {
-      await expect(menu).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      await expect(menu.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-    }
+    const surface = await menu.evaluate(node => getComputedStyle(node).getPropertyValue('--secondary').trim())
+    const expectMenuFrame = () => expect(menu.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await original.hover()
-    await expectTransparentMenu()
+    await expect(menu).toHaveCSS('background-color', surface)
+    await expectMenuFrame()
     await menu.hover()
     await expect(menu.locator('svg')).toHaveCSS('opacity', '1')
-    await expectTransparentMenu()
+    await expect(menu).not.toHaveCSS('background-color', surface)
+    await expectMenuFrame()
     const triggerBox = await menu.boundingBox()
     await menu.click()
     await expect(page.locator('[data-layout-tools=field]')).toHaveAttribute('data-expanding-menu', 'vertical')
     expect(await menu.boundingBox()).toEqual(triggerBox)
     const rename = page.getByRole('menuitem', { name: 'Rename', exact: true })
     await rename.hover()
-    await expectTransparentMenu()
+    await expect(menu).toHaveCSS('background-color', surface)
+    await expect(menu).toHaveCSS('filter', 'opacity(0)')
+    await expectMenuFrame()
     await rename.click()
     await expect(input).toBeFocused()
     await input.fill(field === tile ? 'Tile name' : 'Main name')
@@ -4466,6 +4471,15 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.setViewportSize({ width: 400, height: 310 })
   await expectBoardFit(modal)
   await expect(modal.getByText('Anna', { exact: true })).toBeInViewport()
+  // The viewport fits the dialog. Columns keep their width and scroll inside it.
+  const board = modal.getByRole('region', { name: 'Kanban', exact: true })
+  const lastLane = board.locator('[data-column]').last()
+  await expect(lane).toHaveCSS('width', '340px')
+  await expect(lastLane).not.toBeInViewport()
+  await board.hover()
+  await page.mouse.wheel(await board.evaluate(node => node.scrollWidth), 0)
+  await expect(lastLane).toBeInViewport({ ratio: 1 })
+  await expectBoardFit(modal)
   await expect(modal.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
   await page.setViewportSize({ width: 1280, height: 720 })
   await modal.getByRole('button', { name: 'Calendar', exact: true }).click()
@@ -6438,9 +6452,11 @@ test('long card description scrolls from fields through text to sticky tabs and 
   const comment = card.getByRole('textbox', { name: 'Record comment' })
   await comment.click()
   await expect.poll(async () => (await measure()).chat).toBeLessThan(start.chat)
-  const writing = await measure()
-  expect(writing.first).toBe(middle.first)
-  expect(writing.height).toBe(middle.height - (middle.chat - writing.chat))
+  // The comment composer animates to its final height after gaining focus.
+  await expect.poll(async () => {
+    const writing = await measure()
+    return { first: writing.first, gap: writing.chat - writing.height }
+  }).toEqual({ first: middle.first, gap: middle.chat - middle.height })
   await comment.blur()
   await expect.poll(measure).toEqual(middle)
   await page.mouse.move(point.x, point.y)

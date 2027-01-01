@@ -1471,14 +1471,22 @@ test('object autosave reports a failed write with a retry and one confirmed resu
   async function checkNotice(tone: 'error' | 'success') {
     const notice = tone === 'error' ? error : success
     await expect(notice).toHaveCount(1)
-    await expect(notice.locator('svg').first()).toBeVisible()
+    const icon = notice.locator('svg').first()
+    await expect(icon).toBeVisible()
     const workspace = (await area.boundingBox())!
     const box = (await notice.boundingBox())!
     expect(Math.abs(workspace.x + workspace.width / 2 - box.x - box.width / 2)).toBeLessThan(2)
     expect(box.y - workspace.y).toBeLessThan(45)
-    const [red, green, , alpha] = await notice.evaluate(node => {
+    const [surface, text] = await notice.evaluate((node, tone) => {
+      const style = getComputedStyle(node)
+      return [style.getPropertyValue('--card').trim(),
+        style.getPropertyValue(tone === 'error' ? '--destructive' : '--card-foreground').trim()]
+    }, tone)
+    await expect(notice).toHaveCSS('background-color', surface)
+    await expect(notice).toHaveCSS('color', text)
+    const [red, green, , alpha] = await icon.evaluate(node => {
       const ctx = document.createElement('canvas').getContext('2d')!
-      ctx.fillStyle = getComputedStyle(node).backgroundColor
+      ctx.fillStyle = getComputedStyle(node).color
       ctx.fillRect(0, 0, 1, 1)
       return [...ctx.getImageData(0, 0, 1, 1).data]
     })

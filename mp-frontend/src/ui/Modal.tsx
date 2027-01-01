@@ -37,7 +37,8 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
     const place = () => {
       const bounds = area.getBoundingClientRect()
       const target = trigger.getBoundingClientRect()
-      const { width, height } = panel.getBoundingClientRect()
+      // The opening animation scales the painted box. Anchor the final layout size.
+      const { offsetWidth: width, offsetHeight: height } = panel
       // Use the viewport inset as the gap. Prefer opening below the anchor.
       const gap = bounds.top
       const below = target.bottom + gap

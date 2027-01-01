@@ -270,10 +270,11 @@ export function RecordTable<T extends object>({
                   className: `relative bg-inherit px-2
                     ${slot < group.headers.length - 1 ? 'after:pointer-events-none after:absolute after:inset-y-2 after:end-0 after:w-px after:bg-record-divider' : ''} ${alignment(column.id)} ${view.width ? 'truncate' : ''}`,
                 }
-                // Extend the button's hit area through the cell padding, below the resize grip.
+                // Move only the caption and icon on press. Translating the button
+                // would shrink its absolute hit area from the header to the caption.
                 const title = !header.isPlaceholder && (column.getCanSort() ?
                   <Button type="button" variant="ghost" size="sm" data-sort-column="" onClick={column.getToggleSortingHandler()}
-                    className="-mx-1 max-w-full cursor-pointer border-0 px-1 after:absolute after:inset-0">
+                    className="-mx-1 max-w-full translate-none! cursor-pointer border-0 px-1 after:absolute after:inset-0 motion-safe:active:*:translate-y-px">
                     <span className="truncate">{content}</span>
                     <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
                   </Button> : content)

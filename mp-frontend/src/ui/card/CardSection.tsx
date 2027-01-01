@@ -88,7 +88,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${hover}`}
+          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! translate-none! before:absolute before:inset-0' : ''} ${hover}`}
           style={{ minHeight }}
           leading={<IconChevronRight stroke={2.5} className={arrow} />} />
       } />

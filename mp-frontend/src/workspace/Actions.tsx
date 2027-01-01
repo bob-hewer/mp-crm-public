@@ -187,7 +187,7 @@ export function useDirectAction(dark: boolean, csrfToken: string, allowExpressio
     feedback: updated && run.variables ? <WorkflowDialog allowExpressions={allowExpressions} dark={dark} csrfToken={csrfToken} ids={run.variables.ids.length ? run.variables.ids : undefined}
       picked={{ action: updated, title: updated.button?.label || updated.label }} updated initialError={run.error}
       close={() => { setUpdated(undefined); reset() }} /> : <>
-      {run.isError && <Alert inline tone="error" dark={dark} dismiss={{ label: t('close'), onClick: reset }}
+      {run.isError && <Alert inline={run.variables.action.scope !== 'global'} tone="error" dark={dark} dismiss={{ label: t('close'), onClick: reset }}
         title={!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404
           ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
             ? i18n._('flow.changed') : problem(run.error)} />}
