@@ -1373,3 +1373,110 @@ func TestTaskRemindersCoincideAndMove(t *testing.T) {
 		t.Fatal(delivered, next, err)
 	}
 }
+
+func TestTaskRecurrenceCreatesBeforeNextStart(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	next := time.Now().UTC().Truncate(time.Second).Add(10 * time.Minute)
+	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Daily", "start": next.Add(-24 * time.Hour).Format(time.RFC3339),
+		"end":    next.Add(-23 * time.Hour).Format(time.RFC3339),
+		"repeat": "day", "repeatZone": "UTC", "repeatUntil": next.Format(time.RFC3339),
+		"assigneeId": f.admin.SubjectID, "reminderMinutes": 60, "reminderOffsets": []any{"15", "0"},
+	})
+	for range 10 {
+		job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+		if errors.Is(err, jobs.ErrEmpty) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.RunTaskJob(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var start, due time.Time
+	var count int
+	err := f.pool.QueryRow(ctx, `SELECT o.`+attr("start")+`, s.reminder_at,
+ (SELECT count(*) FROM `+recordInbox+` WHERE record_id=s.id AND category='task_reminder')
+ FROM `+taskState+` s JOIN `+objectTable("Task")+` o USING(id) WHERE s.series=$1 AND s.ordinal=1`, base.ID).Scan(&start, &due, &count)
+	if err != nil || !start.Equal(next) || !due.Equal(next) || count != 2 {
+		t.Fatal("expected two reminders on the existing successor before its start", start, due, count, err)
+	}
+}
+
+func TestTaskRecurrenceEarlyCompletion(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	deadline := time.Now().UTC().Truncate(time.Second).Add(6 * time.Hour)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Report", "deadline": deadline.Format(time.RFC3339), "repeat": "day", "repeatZone": "UTC",
+	})
+	if _, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("premature repeat", err)
+	}
+	if _, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+	if err != nil {
+		t.Fatal("completion must make the successor due", err)
+	}
+	if _, err = f.RunTaskJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, task := range rows {
+		if task.ID != row.ID && (task.Values["deadline"] != deadline.Add(24*time.Hour).Format(time.RFC3339) || task.Values["status"] != "open") {
+			t.Fatal(task)
+		}
+	}
+	if _, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("premature third task", err)
+	}
+}
+
+func TestTaskRecurrenceTimingSurvivesReminderEditsAndUpgrade(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
+	end := start.Add(time.Hour)
+	deadline := end.Add(time.Hour)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Review", "start": start.Format(time.RFC3339), "end": end.Format(time.RFC3339), "deadline": deadline.Format(time.RFC3339),
+		"repeat": "day", "repeatZone": "UTC", "assigneeId": f.admin.SubjectID,
+	})
+	check := func(want time.Time) {
+		t.Helper()
+		var due, next time.Time
+		err := f.pool.QueryRow(ctx, `SELECT j.due,s.next_at FROM mpcrm_jobs.jobs j JOIN `+taskState+` s ON j.payload->>'ID'=s.id::text
+ WHERE s.id=$1 AND j.kind=$2 AND j.payload->>'Kind'='repeat' AND j.payload->>'Revision'=s.generation::text`, row.ID, TaskJobKind).Scan(&due, &next)
+		if err != nil || !due.Equal(want) || !next.Equal(start.Add(24*time.Hour)) {
+			t.Fatal("creation and planned start", due, next, err)
+		}
+	}
+	check(deadline)
+	for _, value := range []any{15, 525600, nil} {
+		var err error
+		row, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"reminderMinutes": value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(deadline)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE mpcrm_jobs.jobs j SET requested_start=s.next_at,due=s.next_at FROM `+taskState+` s
+ WHERE j.payload->>'ID'=s.id::text AND s.id=$1 AND j.payload->>'Revision'=s.generation::text AND j.payload->>'Kind'='repeat'`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(start.Add(24 * time.Hour))
+	for range 2 {
+		if _, err := (&Service{sessionPool: f.pool}).OpenJobs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(deadline)
+	}
+}

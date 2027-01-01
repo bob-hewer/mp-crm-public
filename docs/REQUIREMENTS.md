@@ -318,6 +318,8 @@ Let the user [synchronize a booking with the task assignee](architecture/GO_RESO
 
 The [resource calendar backlog](architecture/GO_RESOURCES.md#browser-operations) must show eligible open and in-progress tasks without an active booking, even when they have a requested start and end. A requested interval occupies no capacity. Users can drag a task to a time slot or open it to choose resources and time. Confirmation reserves all selected resources together and removes the task from the backlog. Cancellation and conflicts preserve the original task dates and any existing booking.
 
+Create the next [scheduled occurrence](architecture/GO_TASKS.md#recurrence-and-reminders) when the previous task is completed or becomes overdue, whichever comes first. Preserve the planned date of the next occurrence. A series explicitly based on actual completion waits for that event. Reminders and digests apply to existing tasks and never determine when the next task is created.
+
 When a scheduled task repeats on a board with automatic booking, reserve the board’s resources for the next interval. If the required capacity is unavailable, keep the occurrence and its requested interval in the resource calendar backlog without occupying capacity.
 
 ### Background execution in the Go backend

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -260,7 +261,16 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 		kind string
 		due  time.Time
 	}
-	times := []timer{{"repeat", next}}
+	// next_at is the successor's calendar anchor, not the time to create
+	// it. Finish the current occurrence first, independent of its alarms.
+	var repeatDue time.Time
+	if !next.IsZero() {
+		repeatDue = *cmp.Or(s.deadline, s.end, s.start)
+		if s.status == "completed" {
+			repeatDue = t.evaluationTime
+		}
+	}
+	times := []timer{{"repeat", repeatDue}}
 	if remind != nil {
 		times = append(times, timer{"reminder", *remind})
 	}

@@ -131,7 +131,7 @@ func (s *Service) openJobs(ctx context.Context, migrate bool) (*JobRepository, e
 			if !migrate {
 				return checkSystemSchedules(ctx, tx)
 			}
-			return nil
+			return upgradeQueuedRepeats(ctx, tx)
 		}
 		if !migrate {
 			return ErrServiceMigrationRequired
