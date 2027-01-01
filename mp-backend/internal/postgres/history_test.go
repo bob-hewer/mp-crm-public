@@ -460,6 +460,15 @@ func TestRecordHistoryCommitOrderAndSignals(t *testing.T) {
 	if err != nil || len(rest.Items) != 1 || rest.Items[0].ID != second || rest.More || rest.Cursor <= page.Cursor {
 		t.Fatal(rest, err)
 	}
+	// A visibility-only commit must wake listeners without a later record write.
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return bumpRecordACLRevision(ctx, tx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if source := wait(); source != "" {
+		t.Fatal("standalone ACL revision requires global refresh", source)
+	}
 	// A changed grant can affect a subscription to a different object.
 	if _, err := pool.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton"); err != nil {
 		t.Fatal(err)

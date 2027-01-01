@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { resolvedColor } from './danger'
@@ -9,7 +10,7 @@ const revision = 'a'.repeat(64)
 
 test.beforeEach(async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
@@ -1656,7 +1657,7 @@ test('two object editors merge independent choices and require review before rep
   await using context = await browser.newContext({ baseURL })
   const other = await context.newPage()
   await iam.attach(other)
-  await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await routeLive(other, ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
   let version = 0
   let stale = 0

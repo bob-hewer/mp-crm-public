@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Locator, Page } from '@playwright/test'
 import type { NavigationEntry } from '../src/workspace/navigation-model'
 import { expect, test } from './iam'
@@ -50,7 +51,7 @@ async function navigationEditor(page: Page) {
     }
     return route.fulfill({ json: snapshot })
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(() => ws.send(JSON.stringify({
       type: selection === 0 ? 'ready' : 'update', cursor: ++selection, selection,

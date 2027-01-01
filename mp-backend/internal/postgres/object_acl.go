@@ -38,7 +38,9 @@ func verifyPolicyStores(ctx context.Context, tx pgx.Tx) error {
 }
 
 func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
-	tag, err := tx.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton")
+	// Some visibility changes (e.g. reconnecting an imported task) have
+	// no record history. Commit the same wake-up in either case.
+	tag, err := tx.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton RETURNING pg_catalog.pg_notify('mpcrm_record_changes','')")
 	if err == nil && tag.RowsAffected() != 1 {
 		return records.ErrUnavailable
 	}

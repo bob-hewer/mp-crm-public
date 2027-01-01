@@ -399,7 +399,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     return missingFields(issue, 'Task', current.id)
   }
   const writing = useRef(false)
-  const saveDraft = useDraftSave(csrfToken)
+  const saveDraft = useDraftSave(csrfToken, edit.object)
   const save = useMutation({
     ...quiet,
     mutationFn: async (operation: 'discard' | 'submit' | 'apply' | { backlog: string }) => {
@@ -433,7 +433,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           return
         }
         try {
-          return await saveDraft(draftPath, accepted.revision, taskContext, typeof operation === 'object')
+          return await saveDraft(current.id, accepted.revision, taskContext, typeof operation === 'object')
         } catch (reason) {
           // Retain the accepted revision for repair or retry. A successful
           // save closes the form without refetching candidates for a deleted draft.

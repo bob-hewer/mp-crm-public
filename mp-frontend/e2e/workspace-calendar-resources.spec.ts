@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 
 const resource = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -36,7 +37,7 @@ async function bookingCatalog(page: import('@playwright/test').Page) {
 test.beforeEach(async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+  await routeLive(page, ws => ws.onMessage(message => {
     const body = JSON.parse(String(message))
     if ('field' in body) return
     const record = body.object === 'Task' ? requestTask : row

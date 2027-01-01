@@ -1,4 +1,5 @@
-import type { Page, WebSocketRoute } from '@playwright/test'
+import { routeLive, type LiveStream } from './live-route'
+import type { Page } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/workspace/preferences'
 import { expect, registration, test } from './iam'
 
@@ -38,7 +39,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   let published = false
   const role = () => ({ id, version: assigned ? 5 : 4, values: { name: 'Report editors', key: 'report_editor',
     users: assigned ? [{ id: userId, canOpen: true, name: 'Jordan' }] : [] } })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(() => ws.send(JSON.stringify({
       type: selection === 0 ? 'ready' : 'update', cursor: ++selection, selection,
@@ -310,7 +311,7 @@ async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSna
   await page.route('**/api/web/records/User/capabilities', route => route.fulfill({ json: {
     revision, items: [{ id: personId, version: 1, actions: ['read'] }],
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     const items = grant === 'users' ? [row] : []
     ws.onMessage(() => ws.send(JSON.stringify({
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
@@ -360,7 +361,7 @@ const roleId = '78db8740-e59d-477d-870c-03a574281976'
 
 async function directories(page: Page, live = false, cardWidth = 640) {
   let revision = '4'.repeat(64)
-  const sockets = new Set<WebSocketRoute>()
+  const sockets = new Set<LiveStream>()
   const actions = ['read']
   const rows = {
     User: [
@@ -410,7 +411,7 @@ async function directories(page: Page, live = false, cardWidth = 640) {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/records/*/layouts/compact', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/*/*/pipeline', route => route.fulfill({ status: 404 }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let object: keyof typeof rows
     let id: string | undefined

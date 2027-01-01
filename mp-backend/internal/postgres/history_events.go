@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -75,12 +76,27 @@ func (r *RecordRepository) WatchChanges(ctx context.Context, wake func(string)) 
  (SELECT digest FROM mpcrm_data.publication_state WHERE singleton)`
 	var head, acl int64
 	var revision string
-	if err := conn.QueryRow(ctx, "SELECT ("+changeHeadSQL+"),"+revisions).Scan(&head, &acl, &revision); err != nil {
+	initial, finish := context.WithTimeout(ctx, probeTimeout)
+	err = conn.QueryRow(initial, "SELECT ("+changeHeadSQL+"),"+revisions).Scan(&head, &acl, &revision)
+	finish()
+	if err != nil {
 		return err
 	}
 	wake("")
 	for {
-		n, err := conn.WaitForNotification(ctx)
+		// Probe just the shared listener after silence. An undetected
+		// broken connection would otherwise never trigger catch-up.
+		wait, end := context.WithTimeout(ctx, 15*time.Second)
+		n, err := conn.WaitForNotification(wait)
+		end()
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && !conn.IsClosed() {
+			probe, cancel := context.WithTimeout(ctx, probeTimeout)
+			err = conn.Ping(probe)
+			cancel()
+			if err == nil {
+				continue
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -97,11 +113,14 @@ func (r *RecordRepository) WatchChanges(ctx context.Context, wake func(string)) 
 		// Mixed batches, membership changes and missing hints stay global.
 		previousACL, previousRevision := acl, revision
 		var source string
-		if err := conn.QueryRow(ctx, `SELECT `+revisions+`,coalesce(max(event_id),$1),
+		read, finish := context.WithTimeout(ctx, probeTimeout)
+		err = conn.QueryRow(read, `SELECT `+revisions+`,coalesce(max(event_id),$1),
  CASE WHEN count(*) BETWEEN 1 AND 256 AND min(object_key)=max(object_key)
   THEN min(object_key) ELSE '' END
  FROM (SELECT event_id,object_key FROM `+recordChanges+`
- WHERE event_id>$1 ORDER BY event_id DESC LIMIT 257) recent`, head).Scan(&acl, &revision, &head, &source); err != nil {
+ WHERE event_id>$1 ORDER BY event_id DESC LIMIT 257) recent`, head).Scan(&acl, &revision, &head, &source)
+		finish()
+		if err != nil {
 			return err
 		}
 		if acl != previousACL || revision != previousRevision || source == "User" || source == "Group" || source == "Role" {

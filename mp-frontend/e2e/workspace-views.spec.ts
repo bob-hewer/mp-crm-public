@@ -1,6 +1,7 @@
+import { routeLive, type LiveStream } from './live-route'
 import { expect, test } from './iam'
 import { expectDanger } from './danger'
-import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   actions, columnWorkspace, expectColumns, expectListFit, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
 } from './workspace-fixture'
@@ -182,7 +183,7 @@ test('names stay visible while the amount is available only on an owned row and 
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
     revision: 'r', items: route.request().postDataJSON().ids.map((id: string) => ({ id, version: 1, actions })),
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let record: string | undefined
     ws.onMessage(message => {
@@ -230,11 +231,11 @@ test('table totals use the complete filtered search and refresh outside the live
   const snapshot = await columnWorkspace(page, {}, {
     'recordViews.Order': { tabs: { [viewId]: { totals: { amount: 'sum' } } } },
   })
-  let push: WebSocketRoute | undefined
+  let push: LiveStream | undefined
   let cursor = 17
   let current = '9007199254740993.125'
   const requests: object[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query, after } = JSON.parse(String(message))
@@ -303,7 +304,7 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
   })
   let revoke!: () => void
   let push: () => void
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     push = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
       page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
@@ -521,7 +522,7 @@ async function localeRecord(page: Page, key: string, field: object, values: Reco
     route.fulfill({ json: { ...schema, fields: { name: fields.name, [key]: field } } }))
   await page.route('**/api/web/records/Order/capabilities', route =>
     route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions }] } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
@@ -622,7 +623,7 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
   const projections: string[][] = []
   let release: () => void
   const ready = new Promise<void>(resolve => { release = resolve })
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     let record = false
     socket.onMessage(async message => {
@@ -709,7 +710,7 @@ test('table overlay thumbs survive alternating wheels, expire independently and 
     id: '439d64f1-2432-4453-a3ba-' + String(index + 1).padStart(12, '0'),
     version: 1, values: { name: 'Order ' + (index + 1), stage: 'new' },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(() => socket.send(JSON.stringify({
       type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
@@ -1091,7 +1092,7 @@ test('table and gallery render one schedule per object and request only the unde
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', schedule: { deadline: 'due' }, fields: { name: fields.name, due: date('due') },
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1183,7 +1184,7 @@ test('table and gallery pick related fields from the same menu and preserve inde
       private: { ...fields.name, settings: { presentation: { list: false } } },
     } } })
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1359,7 +1360,7 @@ test('CRM List keeps the selection, order and position across short pages and ad
     expect(ids.length).toBeLessThanOrEqual(200)
     return route.fulfill({ json: { revision: 'r', items: orders.filter(row => ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } })
   })
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let record: string | undefined
     let selection = 0
     socket.onMessage(message => {
@@ -1434,7 +1435,7 @@ for (const mode of ['light', 'dark']) test('clearing current filters keeps objec
     preferences: { version: 1, defaultId: listId, favorites: [global.id] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   let query: unknown
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const input = JSON.parse(String(message))
@@ -1466,7 +1467,7 @@ test('CRM List changes search, filters and sort without admitting an old continu
   const orders = Array.from({ length: 32 }, (_, index) => ({
     id: String(index).padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Order ' + index },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1531,7 +1532,7 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
     { name: 'First', stage: 'a' }, { name: 'Second', stage: 'z' },
     { name: 'Third', stage: 'z' }, { name: 'Fourth', stage: null },
   ].map((values, index) => ({ id: id.slice(0, -1) + index, version: 1, values }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1632,7 +1633,7 @@ test('grouped List aligns nested fields, retains selection and respects grants w
       amountValue: '10.05', amountCurrency: 'USD',
     },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1736,7 +1737,7 @@ test('List preserves legacy settings without displaying their fields and fits a 
     ...schema, fields: { ...fields, ...extra, rank, hidden: { ...rank, settings: { label: 'Private', presentation: { list: false } } } },
   } }))
   const values = { name: 'Concert', stage: 'new', rank: 'high', kind: 'Tour', due: 'July', artist: 'Quartet', budget: '100', genre: 'Jazz' }
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -1937,7 +1938,7 @@ test('a long table keeps numbered pages visible, changes size and restores its c
   const total = 351
   let hold = false
   let release: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -2031,7 +2032,7 @@ test('a long table keeps numbered pages visible, changes size and restores its c
 
 test('select all covers other live windows and keeps unchecked rows out of bulk operations', async ({ page }) => {
   const second = '07bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -2094,7 +2095,7 @@ test('select all covers other live windows and keeps unchecked rows out of bulk 
 
 test('a pending search cannot select records from the previous table result', async ({ page }) => {
   let release: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -2134,7 +2135,7 @@ test('table actions prefetch each displayed version once and target one record i
   const submitted: object[] = []
   let removed = false
   let publish!: () => void
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let cursor = 0
     publish = () => {
@@ -2393,7 +2394,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
     return route.fulfill({ json: { revision: 'r', items: [{ id, version: 1, actions }] } })
   })
   let sendRows: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { object } = JSON.parse(String(message))
@@ -2475,7 +2476,7 @@ test('switches named views without flashing loading or showing rows from another
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: { ...fields, photo } } }))
   let pageConnections = 0
   let sendGallery: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -2680,7 +2681,7 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
       ? 'Call the warehouse before delivery and leave the signed documents with the supervisor at the east entrance.'
       : 'Reception' },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let record: string | undefined
     socket.onMessage(message => {

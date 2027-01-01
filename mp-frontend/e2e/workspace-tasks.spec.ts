@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expectEntrySubmit } from './workspace-fixture'
 import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
@@ -338,7 +339,7 @@ test('opening a service-only task keeps All tasks mounted and reads its filter c
     items: [{ id: deal.id, object: 'Deal', title: deal.values.name }],
   } }))
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     socket.onMessage(message => {
       const request = JSON.parse(String(message))
       if ('field' in request) return
@@ -3424,7 +3425,7 @@ test('task list drops save the server order and parent together and survive a re
 type TaskCardRow = { id: string; version: number; values: { name: string } }
 async function liveTaskCard(page: Page, row: TaskCardRow, fields: typeof schema.fields, others: TaskCardRow[] = []) {
   const send = new Set<() => void>()
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let count = 0
     let active = row
     const emit = () => ws.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: 1, cursor: ++count,
@@ -4099,7 +4100,7 @@ test('task card loads CRM links once per visit and falls back when a list templa
   const layouts: string[] = []
   let requests = 0
   let published = true
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
       page: { items: [row], order: [task], total: 1, nextCursor: '' } })))
   })
@@ -4240,7 +4241,7 @@ test('a task attaches a CRM link once per record, removes a second link and open
     return route.fulfill({ status: 204 })
   })
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+  await routeLive(page, socket => socket.onMessage(message => {
     const request = JSON.parse(String(message))
     if ('field' in request) return
     const record = request.id === deal.id ? deal : row
@@ -4935,7 +4936,7 @@ test('a list keeps the first edited revision across sessions and requires review
   const versions: number[] = []
   let notify!: () => void
   for (const tab of [page, peer]) {
-    await tab.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    await routeLive(tab, socket => socket.onMessage(() => {
       if (tab === page) notify = () => socket.send(JSON.stringify({ type: 'update', settings: ['taskLists'] }))
       socket.send(JSON.stringify({ type: 'ready', personal: true }))
     }))
@@ -5701,7 +5702,7 @@ test('personal task folders keep an invited list on another device without chang
         ...iam.profile, subjectId: member, version: 1,
       } }))
     }
-    await tab.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+    await routeLive(tab, socket => socket.onMessage(() => {
       listeners.set(tab, () => socket.send(JSON.stringify({ type: 'update', settings: ['workspace'] })))
       socket.send(JSON.stringify({ type: 'ready', personal: true }))
     }))
@@ -5794,7 +5795,7 @@ test('personal task folders keep an invited list on another device without chang
 test('shared task folders use the published order and disappear with the last accessible list in an open menu', async ({ page, iam }) => {
   iam.state = 'authenticated'
   let resync: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     resync = () => socket.send(JSON.stringify({ type: 'resync' }))
     socket.send(JSON.stringify({ type: 'ready', personal: true }))
   }))

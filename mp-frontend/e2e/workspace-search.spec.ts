@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 import { savedDealEntry } from './object-save'
 import { actions, fields, id, orderCardModes, workspaceRoutes } from './workspace-fixture'
@@ -21,7 +22,7 @@ test('local search filters only the live list while sidebar search previews all 
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
   const searches: string[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       const query = JSON.parse(String(data)).query
@@ -345,7 +346,7 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
   await page.route('**/api/web/records/Task/layouts/*', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const request = JSON.parse(String(message))
@@ -425,7 +426,7 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
 
 test('sidebar search in settings resolves a translated tag to its exact key on the shared page', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 0 })))
   })
   await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 2, items: [
@@ -510,7 +511,7 @@ test('switching search results between objects keeps the panel while the new sch
   await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: { revision: 'r', items: [{ id, version: 1, actions }] } }))
   await page.route('**/api/web/records/Person/layouts/compact', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Person/*/pipeline', route => route.fulfill({ status: 404 }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+  await routeLive(page, ws => ws.onMessage(message => {
     const body = JSON.parse(String(message))
     const hit = hits.find(item => body.id === id && body.object === item.object)
     if (hit) ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
@@ -556,7 +557,7 @@ test('return from a global result restores the scrolled view, local query and sa
     preferences: { version: 1, defaultId: view, favorites: [quick.id] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   const searches: string[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let record = false
     ws.onMessage(message => {
@@ -646,7 +647,7 @@ test('administration tables keep local queries per object while global search st
     fields: { name: { type: 'short_text', multiple: false, create: false, update: false,
       attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let object = ''
     ws.onMessage(message => {
@@ -700,7 +701,7 @@ test('the same global search opens from Tasks, Calendar and Trash', async ({ pag
   } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
   await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 })))
   })
   await page.goto('/crm/tasks/all')

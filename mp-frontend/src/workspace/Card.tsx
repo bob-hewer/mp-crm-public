@@ -5,7 +5,7 @@ import { useIsPresent } from 'motion/react'
 import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
-import { useLiveRecords } from '../record-live'
+import { refreshLiveRecords, useLiveRecords } from '../record-live'
 import { useLiveHighlight } from '../ui/live-highlight'
 import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
@@ -339,6 +339,7 @@ function CardSession(props: Props & {
   }
   function receivedWithoutProjection(mounted: boolean) {
     confirmPatch()
+    refreshLiveRecords({ object, id, csrfToken })
     if (!mounted) return
     setFailure(undefined)
     // The save is final. Check only whether this screen is still available.
@@ -360,7 +361,7 @@ function CardSession(props: Props & {
       if (object === 'PlanningResource') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'resources'] })
     }
   }
-  const saveDraft = useDraftSave(csrfToken)
+  const saveDraft = useDraftSave(csrfToken, object)
   const save = useMutation({
     mutationFn: async (operation: 'create' | 'backlog' | 'discard' | DraftPatch) => {
       if (!server.data) throw new RecordRequestError(404)
@@ -396,7 +397,7 @@ function CardSession(props: Props & {
         if (accepted.issues?.some(issue => issue.code === 'relation_filtered')) return
       }
       if (operation === 'create' || operation === 'backlog') {
-        return saveDraft(draftPath, revision, taskContext, operation === 'backlog')
+        return saveDraft(id, revision, taskContext, operation === 'backlog')
       }
     },
     onSuccess(row, operation) {

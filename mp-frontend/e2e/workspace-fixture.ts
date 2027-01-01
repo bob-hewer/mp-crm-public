@@ -1,6 +1,7 @@
+import { routeLive, type LiveStream } from './live-route'
 import { expect, test } from './iam'
 import type { CardSettings } from '../src/workspace/schema'
-import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 export async function expectListFit(bar: Locator, ...entries: Locator[]) {
   const toolbar = (await bar.boundingBox())!
@@ -52,9 +53,9 @@ export async function openLiveWorkspace(page: Page, path: string) {
   await Promise.all([page.waitForResponse('**/api/web/workspace'), page.goto(path)])
 }
 
-export async function watchWorkspace(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
-  const sessions: WebSocketRoute[] = []
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+export async function watchWorkspace(page: Page, record?: (socket: LiveStream, body: { id?: string }) => void) {
+  const sessions: LiveStream[] = []
+  await routeLive(page, socket => socket.onMessage(message => {
     const body = JSON.parse(String(message))
     if (body.object || body.query || 'field' in body) return record?.(socket, body)
     expect(body).toEqual({ csrfToken: 'fixture-session-csrf' })
@@ -72,18 +73,18 @@ export async function watchWorkspace(page: Page, record?: (socket: WebSocketRout
 export async function workspaceRoutes(page: Page) {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   let preview: unknown
-  const sockets = new Map<WebSocketRoute, number>()
+  const sockets = new Map<LiveStream, number>()
   const visits = [{ stage: 'new', enteredAt: '2026-03-20T08:30:00Z', durationSeconds: 3781 }]
   const row = { id, version: 1, values: { name: 'First', stage: 'new' } }
   let layout: object | undefined
   let revision = 1
   const draftValues = {}
   let cursor = 0
-  function frame(ws: WebSocketRoute, selection: number, ready = false) {
+  function frame(ws: LiveStream, selection: number, ready = false) {
     ws.send(JSON.stringify({ type: ready ? 'ready' : 'update', cursor: ++cursor, selection,
       page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
   }
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
       // Only a subscribed socket may receive updates, after its first ready frame.

@@ -17,6 +17,7 @@ import (
 )
 
 type socketEvent struct {
+	Stream    int64
 	Type      string
 	Cursor    int64
 	Selection int64
@@ -412,4 +413,59 @@ func testListContinuation(t *testing.T, web, public recordHTTPFixture) {
 		t.Fatal("missing continuation refresh", err, update)
 	}
 	web.call("PATCH", path, body{"version": edited.Version, "values": body{"limit": 8}}, 200, nil)
+}
+
+// Three tabs with a workspace, table and saved card used to exhaust the
+// per-account socket quota before the third card received its first page.
+func TestWorkspaceLiveTabsAndHTTPSnapshot(t *testing.T) {
+	web := newRecordTestServer(t).web
+	type body = map[string]any
+	var task records.Row
+	web.call("POST", web.recordsPath("Task"), body{"values": body{"name": "First"}}, 201, &task)
+	query := body{"fields": []string{"name"}}
+	card := body{"object": "Task", "id": task.ID, "query": query}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var tabs []*websocket.Conn
+	for range 3 {
+		conn := dialRecordSocket(ctx, t, web)
+		defer conn.CloseNow()
+		tabs = append(tabs, conn)
+		for i, sub := range []body{{}, {"object": "Task", "query": query}, {"object": "Task", "id": task.ID, "query": query}} {
+			sub["stream"], sub["csrfToken"] = i+1, web.csrf
+			if err := wsjson.Write(ctx, conn, sub); err != nil {
+				t.Fatal(err)
+			}
+			var event socketEvent
+			if err := wsjson.Read(ctx, conn, &event); err != nil || event.Type != "ready" || event.Stream != int64(i+1) {
+				t.Fatal(i, event, err)
+			}
+			if i > 0 && (event.Page == nil || len(event.Page.Items) != 1 || event.Page.Items[0].ID != task.ID) {
+				t.Fatal("missing initial task", event)
+			}
+		}
+	}
+	web.call("PATCH", web.recordsPath("Task")+"/"+task.ID, body{"version": task.Version, "values": body{"name": "Revised"}}, 200, nil)
+	for _, conn := range tabs {
+		var updated [3]bool
+		for range 3 {
+			var event socketEvent
+			if err := wsjson.Read(ctx, conn, &event); err != nil || event.Type != "update" || event.Stream < 1 || event.Stream > 3 || updated[event.Stream-1] {
+				t.Fatal(event, err)
+			}
+			updated[event.Stream-1] = true
+			if event.Stream == 1 {
+				if !slices.Contains(event.Settings, "tasks") {
+					t.Fatal("missing task signal", event)
+				}
+			} else if event.Page == nil || len(event.Page.Items) != 1 || event.Page.Items[0].Values["name"] != "Revised" {
+				t.Fatal("missing projection", event)
+			}
+		}
+	}
+	var fallback socketEvent
+	web.call("POST", "/api/web/live/snapshot", card, 200, &fallback)
+	if fallback.Type != "ready" || fallback.Stream != 0 || fallback.Page == nil || len(fallback.Page.Items) != 1 || fallback.Page.Items[0].Values["name"] != "Revised" {
+		t.Fatal(fallback)
+	}
 }

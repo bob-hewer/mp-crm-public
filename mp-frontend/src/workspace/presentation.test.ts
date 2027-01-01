@@ -4,8 +4,9 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetUpdates } from './DatasetSubscriptions'
-import type { LiveRecords } from '../record-live'
+import { useLiveRecords, type LiveRecords } from '../record-live'
 import { useCardRelations } from './useCardRelations'
+import { useInboxHead } from './personal-data'
 import { useWorkspaceUpdates } from './workspace-updates'
 
 class Socket {
@@ -15,13 +16,55 @@ class Socket {
   onopen?: () => void
   onclose?: () => void
   onmessage?: (event: { data: string }) => void
-  receive(data: object) { this.onmessage?.({ data: JSON.stringify(data) }) }
+  stream(index = 0) {
+    if (!this.send.mock.calls.length) this.onopen?.()
+    return JSON.parse(this.send.mock.calls[index][0]).stream as number
+  }
+  receive(data: object, index = 0) { this.onmessage?.({ data: JSON.stringify({ ...data, stream: this.stream(index) }) }) }
 }
 const current: Socket[] = []
 afterEach(() => {
   current.length = 0
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('shares one socket across the workspace, journal and record reader without cross-delivery', async () => {
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  const refresh = vi.fn()
+  const theme = vi.fn()
+  const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Sale'] }
+  const { result, unmount } = renderHook(() => {
+    useWorkspaceUpdates({ state: 'authenticated', subjectId: 'user', csrfToken: 'token' }, true, theme)
+    usePresentationUpdates(scope, 'token', refresh)
+    return useLiveRecords({ object: 'Sale', csrfToken: 'token', query: { fields: ['name'] } })
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  expect(current).toHaveLength(1)
+  const [socket] = current
+  socket.onopen?.()
+  const requests = socket.send.mock.calls.map(([body]) => JSON.parse(body))
+  expect(requests).toHaveLength(3)
+  expect(new Set(requests.map(body => body.stream)).size).toBe(3)
+  expect(requests.every(body => body.csrfToken === 'token')).toBe(true)
+  const page = requests.findIndex(body => body.query)
+  const journal = requests.findIndex(body => body.after === 9)
+  const personal = requests.findIndex(body => !body.object)
+  act(() => socket.receive({ type: 'ready', selection: 1, cursor: 10, page: { order: [], items: [], nextCursor: '' } }, page))
+  expect(result.current.status).toBe('ready')
+  expect(theme).not.toHaveBeenCalled()
+  expect(refresh).not.toHaveBeenCalled()
+  act(() => socket.receive({ type: 'revoked' }, page))
+  expect(result.current.status).toBe('revoked')
+  expect(socket.close).not.toHaveBeenCalled()
+  act(() => socket.receive({ type: 'update', changes: [{}] }, journal))
+  expect(refresh).toHaveBeenCalledWith('Sale')
+  act(() => socket.receive({ type: 'update', settings: ['theme'] }, personal))
+  expect(theme).toHaveBeenCalledOnce()
+  unmount()
+  await Promise.resolve()
+  expect(socket.close).toHaveBeenCalledOnce()
+  client.clear()
 })
 
 it('follows all scope objects from the committed cursor and ignores retired streams', () => {
@@ -31,19 +74,20 @@ it('follows all scope objects from the committed cursor and ignores retired stre
   const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Sale', 'Account'] }
   const { rerender, unmount } = renderHook((cursor: number) => usePresentationUpdates({ ...scope, cursor }, 'token', refresh),
     { initialProps: 9, wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
-  expect(current).toHaveLength(2)
-  const [sale, account] = current
-  account.onopen?.()
-  expect(JSON.parse(account.send.mock.calls[0][0])).toEqual({ object: 'Account', csrfToken: 'token', after: 9 })
-  act(() => account.receive({ type: 'ready', cursor: 9, changes: [] }))
+  expect(current).toHaveLength(1)
+  const [socket] = current
+  socket.onopen?.()
+  expect(JSON.parse(socket.send.mock.calls[1][0])).toEqual({ object: 'Account', csrfToken: 'token', after: 9, stream: socket.stream(1) })
+  expect(socket.stream(1)).toBeGreaterThan(socket.stream(0))
+  act(() => socket.receive({ type: 'ready', cursor: 9, changes: [] }, 1))
   expect(refresh).not.toHaveBeenCalled()
-  act(() => sale.receive({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }))
+  act(() => socket.receive({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }))
   expect(refresh).toHaveBeenCalledTimes(1)
   rerender(10)
   unmount()
-  act(() => account.receive({ type: 'update', cursor: 11, changes: [{ eventId: 11 }] }))
+  act(() => socket.receive({ type: 'update', cursor: 11, changes: [{ eventId: 11 }] }, 1))
   expect(refresh).toHaveBeenCalledTimes(1)
-  expect(account.close).toHaveBeenCalled()
+  expect(socket.close).toHaveBeenCalled()
 })
 
 it('retains the editing baseline on a catalog resync and keeps following the object', async () => {
@@ -80,7 +124,7 @@ it('shares only indirect membership dependencies and never polls idle card table
   expect(current).toHaveLength(1)
   const [rate] = current
   rate.onopen?.()
-  expect(JSON.parse(rate.send.mock.calls[0][0])).toEqual({ object: 'Rate', csrfToken: 'token', after: 9 })
+  expect(JSON.parse(rate.send.mock.calls[0][0])).toEqual({ object: 'Rate', csrfToken: 'token', after: 9, stream: rate.stream() })
   act(() => rate.receive({ type: 'ready', cursor: 9 }))
   act(() => vi.advanceTimersByTime(60000))
   expect(selection).not.toHaveBeenCalled()
@@ -122,7 +166,7 @@ it('replaces an in-flight membership read and catches up once per card reconnect
   client.clear()
 })
 
-it('limits connections, catches up after transport failures and rereads all sources on the visible-page timer', () => {
+it('limits journal subscriptions, catches up after transport failures and rereads all sources on the visible-page timer', () => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', Socket)
   const client = new QueryClient()
@@ -130,12 +174,17 @@ it('limits connections, catches up after transport failures and rereads all sour
   const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Sale', 'Account', 'Lead', 'Payment', 'Product'] }
   const { unmount } = renderHook(() => usePresentationUpdates(scope, 'token', refresh),
     { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
-  expect(current).toHaveLength(4)
-  act(() => current[0].receive({ type: 'unavailable' }))
-  expect(current[0].close).toHaveBeenCalled()
+  expect(current).toHaveLength(1)
+  const [socket] = current
+  socket.onopen?.()
+  expect(socket.send).toHaveBeenCalledTimes(4)
+  act(() => socket.receive({ type: 'unavailable' }))
+  expect(socket.close).not.toHaveBeenCalled()
+  expect(JSON.parse(socket.send.mock.calls[4][0])).toEqual({ stream: socket.stream(), unsubscribe: true })
   act(() => vi.advanceTimersByTime(1000))
-  expect(current).toHaveLength(5)
-  act(() => current[4].receive({ type: 'ready', cursor: 9, changes: [] }))
+  expect(current).toHaveLength(1)
+  expect(socket.stream(5)).toBeGreaterThan(socket.stream(3))
+  act(() => socket.receive({ type: 'ready', cursor: 9, changes: [] }, 5))
   expect(refresh).toHaveBeenCalledWith('Sale')
   act(() => vi.advanceTimersByTime(14000))
   expect(refresh).toHaveBeenLastCalledWith()
@@ -218,6 +267,29 @@ it('replaces pending task counts on the personal stream without restarting unrel
   await act(async () => resolve(2))
   expect(result.current.count.data).toBe(0)
   expect(unrelated).toHaveBeenCalledTimes(3)
+  unmount()
+  client.clear()
+})
+
+it('reads the inbox on a personal signal and polls only during lost delivery', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', Socket)
+  const inbox = vi.fn(async () => Response.json({ items: [], unread: 0 }))
+  vi.stubGlobal('fetch', inbox)
+  const client = new QueryClient()
+  const { unmount } = renderHook(() => {
+    const live = useWorkspaceUpdates({ state: 'authenticated', subjectId: 'user', csrfToken: 'token' }, true, vi.fn())
+    return useInboxHead(true, live)
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  await act(async () => current[0].receive({ type: 'ready' }))
+  inbox.mockClear()
+  await act(async () => vi.advanceTimersByTimeAsync(30000))
+  expect(inbox).not.toHaveBeenCalled()
+  await act(async () => current[0].receive({ type: 'update', personal: true }))
+  expect(inbox).toHaveBeenCalledTimes(1)
+  await act(async () => current[0].onclose?.())
+  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  expect(inbox).toHaveBeenCalledTimes(2)
   unmount()
   client.clear()
 })

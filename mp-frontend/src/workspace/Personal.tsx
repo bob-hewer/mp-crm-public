@@ -70,10 +70,10 @@ export function useFavoriteCommand({ dark, csrfToken, schema, id }: Screen & { i
   }
 }
 
-export function NotificationBell({ labels, ready, ...props }: Props & { labels: ShellLabels; ready: boolean }) {
+export function NotificationBell({ labels, ready, live, ...props }: Props & { labels: ShellLabels; ready: boolean; live: boolean }) {
   const { t, input } = usePersonalLabels(props.dark)
   useDiagnosticHistory(props.csrfToken)
-  const unread = useNotificationCount(props.csrfToken)
+  const unread = useNotificationCount(props.csrfToken, live)
   const [mounted, setMounted] = useState(false)
   // The shell's portal target is attached on its first commit. A later mount
   // lets the toast stack inherit the live theme without remounting the trigger.
@@ -93,8 +93,8 @@ export function NotificationBell({ labels, ready, ...props }: Props & { labels: 
   </>
 }
 
-export function useNotificationCount(csrfToken: string) {
-  const head = useInboxHead(Boolean(csrfToken))
+export function useNotificationCount(csrfToken: string, live = false) {
+  const head = useInboxHead(Boolean(csrfToken), live)
   return head.isError ? 0 : head.data?.unread ?? 0
 }
 
@@ -104,8 +104,7 @@ export function NotificationListener({ dark, csrfToken }: Props) {
   const subject = useSubject()
   const client = useQueryClient()
   const notify = useNotification()
-  // The rail counter already polls this query. Subscribe to its cache
-  // updates without starting another timer for the same mailbox.
+  // The rail counter owns this query, including the fallback timer.
   const head = useInboxHead(false)
   const first = csrfToken && !head.isError ? head.data : undefined
   const seen = useRef<{ time: number; ids: Set<string> } | undefined>(undefined)

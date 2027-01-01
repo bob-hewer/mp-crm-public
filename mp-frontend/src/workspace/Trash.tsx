@@ -4,6 +4,7 @@ import { RetireCard } from './card-navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
+import { refreshLiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
@@ -78,6 +79,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     onError(error) { preview.reset(); repair(error) },
     onSuccess(_, retireAtSubmission) {
       reset()
+      refreshLiveRecords({ object: schema.object, csrfToken })
       if (operation !== 'restore') retireAtSubmission(schema.object, row.id, true)
       done()
     },

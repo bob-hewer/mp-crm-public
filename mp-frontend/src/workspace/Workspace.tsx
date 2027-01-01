@@ -166,7 +166,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
   const versioned = preferences.read.data?.aclRevision !== undefined
-  useWorkspaceUpdates(session, versioned, appearance.refresh)
+  const receivingUpdates = useWorkspaceUpdates(session, versioned, appearance.refresh)
   // A delayed theme response cannot restore revoked workspace access.
   const admin = preferences.read.data?.canManage === true || !versioned && appearance.admin
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
@@ -584,7 +584,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <GlobalActions {...screen} labels={labels} />
-    <NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />
+    <NotificationBell {...screen} live={receivingUpdates} labels={labels} ready={!!preferences.read.data} />
     <AboutAction t={labels} dark={dark} />
     <ShellAction action="trash" t={labels} active={trash} onClick={() => showSection('trash')} />
     <ShellAction action="settings" t={labels} active={settings} onClick={() => showSection('settings')} />

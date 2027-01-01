@@ -39,6 +39,7 @@ func (m *SessionManager) Suspend() {
 }
 
 func (m *SessionManager) suspendLocked() {
+	m.signalWatchersLocked("", true)
 	m.suspended = true
 	m.snapshot = nil
 	clear(m.index)
@@ -76,6 +77,7 @@ func (m *SessionManager) ReconcileAfter(ctx context.Context, beforeScan func(con
 		m.indexMu.Unlock()
 		return ErrSessionUnavailable
 	}
+	m.signalWatchersLocked("", true)
 	m.suspended, m.snapshot = true, snapshot
 	clear(m.index)
 	m.indexMu.Unlock()
@@ -180,6 +182,7 @@ func (m *SessionManager) invalidateWhileSuspended(d string, all bool) bool {
 	return true
 }
 func (m *SessionManager) excludeLocked(d string, all bool) {
+	m.signalWatchersLocked(d, all)
 	if all {
 		clear(m.index)
 	} else {
@@ -241,18 +244,23 @@ func (m *SessionManager) Logout(ctx context.Context, token string) error {
 // CheckSession verifies an open socket without counting a server wake-up
 // as user activity. In particular a sliding session can still expire.
 func (m *SessionManager) CheckSession(ctx context.Context, token string) (Session, error) {
-	return whileReady(m, func() (Session, error) {
+	row, err := m.passiveRecord(ctx, token)
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{Principal: Principal{SubjectID: row.SubjectID}, CSRFToken: row.CSRFToken}, nil
+}
+
+func (m *SessionManager) passiveRecord(ctx context.Context, token string) (SessionRecord, error) {
+	return whileReady(m, func() (SessionRecord, error) {
 		if !validToken(token) || m.repo == nil {
-			return Session{}, ErrInvalidCredential
+			return SessionRecord{}, ErrInvalidCredential
 		}
 		d, _ := digest(token)
 		row, err := m.repo.Find(ctx, d)
 		if err != nil {
-			return Session{}, err
+			return SessionRecord{}, err
 		}
-		if err = validateRecord(row, d, m.now()); err != nil {
-			return Session{}, err
-		}
-		return Session{Principal: Principal{SubjectID: row.SubjectID}, CSRFToken: row.CSRFToken}, nil
+		return row, validateRecord(row, d, m.now())
 	})
 }

@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Locator, Page } from '@playwright/test'
 import { themePalettes } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
@@ -37,7 +38,7 @@ const fields = Object.fromEntries(['name', 'phase'].map(key => [key, {
 
 test.beforeEach(async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(data => {
+  await routeLive(page, ws => ws.onMessage(data => {
     const query = JSON.parse(String(data)).query
     ws.send(JSON.stringify({ type: 'ready', cursor: 1, ...query && {
       selection: 1, page: { items: [], order: [], total: 0, nextCursor: '' },
@@ -63,7 +64,7 @@ test('smart filters can be saved, starred and sent without replacing the active 
   let preferences = { version: 1, favorites: [savedId] }
   let copied = false
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
@@ -213,7 +214,7 @@ test('personal lists keep comment and record links alongside their own keyboard 
   await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
     revision: candidate, items: [{ id, version: row.version, actions: object.actions }],
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       if ('field' in JSON.parse(String(data))) return
@@ -1056,7 +1057,7 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
   await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
     revision: candidate, items: [{ id, version: 1, actions: object.actions }],
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({
     type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [id], total: 1, nextCursor: '' },
   }))))
   await page.route('**/api/web/records/Deal/layouts/create', route => route.fulfill({ status: 404 }))
@@ -1881,7 +1882,7 @@ test('Kanban keeps both scrolled columns after a live update and a rejected keyb
   } }))
   let publish: (() => void) | undefined
   let revision = 1
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+  await routeLive(page, ws => ws.onMessage(message => {
     const { query, object, after } = JSON.parse(String(message))
     if (object === 'Deal' && !query) publish = () =>
       ws.send(JSON.stringify({ type: 'update', cursor: ++revision, changes: [{ object }] }))
@@ -2263,7 +2264,7 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   const phase = { ...fields.phase, settings: { ...fields.phase.settings,
     options: [{ ...choices[0], color: '#CC0000' }, ...choices.slice(1)] } }
   const selections: string[][] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
@@ -3102,7 +3103,7 @@ test('dragging list rows preserves unused field slots and leaves formatted audit
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { name: fields.name, createdAt: audit }, titleField: 'name', revision: candidate, maxHops: 2,
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       const { query } = JSON.parse(String(data))
@@ -3162,7 +3163,7 @@ test('indent in the hierarchical list patches the relation with the row version 
   } }))
   let committed = false
   let notify = () => {}
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(() => {
       selection++

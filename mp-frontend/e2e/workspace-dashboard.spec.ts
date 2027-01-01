@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
@@ -6,7 +7,7 @@ const object = 'Deal'
 const scope = { revision, cursor: 9, acl: 1, objects: [object] }
 
 async function dashboardDeals(page: Page, withParent = false) {
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -257,7 +258,7 @@ test('a compact table pages by cursor and starts at the first row after changing
 
 test('dashboard preserves imported date metrics and filters when adding another group and measure', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -405,7 +406,7 @@ test('dashboard keeps the draft on conflict and only reapplies it over fresh set
 
 test('dashboard selects a pipeline and stage for a historic duration and restores the selection', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {

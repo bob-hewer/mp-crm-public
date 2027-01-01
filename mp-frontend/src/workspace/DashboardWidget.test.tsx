@@ -136,6 +136,11 @@ function mount(widgets: Widget[], response: (body: Body) => object, source = sch
     close = vi.fn()
     onopen?: () => void
     onmessage?: (event: { data: string }) => void
+    receive(data: object) {
+      if (!this.send.mock.calls.length) this.onopen?.()
+      const { stream } = JSON.parse(this.send.mock.calls[0][0])
+      this.onmessage?.({ data: JSON.stringify({ ...data, stream }) })
+    }
   }
   const sockets: Socket[] = []
   vi.stubGlobal('WebSocket', Socket)
@@ -344,9 +349,9 @@ it('isolates a refused source, follows one object once and pages activity via a 
   expect(bodies().at(-1)).toEqual({ kind: 'activity', object: 'Deal', query: { ...criteria, limit: 50 }, before: 10 })
   await waitFor(() => expect(sockets).toHaveLength(1))
   sockets[0].onopen?.()
-  expect(JSON.parse(sockets[0].send.mock.calls[0][0])).toEqual({ csrfToken: 'token', object: 'Deal', after: 9 })
+  expect(JSON.parse(sockets[0].send.mock.calls[0][0])).toEqual({ csrfToken: 'token', object: 'Deal', after: 9, stream: expect.any(Number) })
   const prior = bodies().length
-  act(() => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }) }))
+  act(() => sockets[0].receive({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }))
   await waitFor(() => expect(bodies().slice(prior).map(page => page.kind)).toEqual(expect.arrayContaining(['activity', 'metric'])))
   unmount()
   expect(sockets[0].close).toHaveBeenCalled()
@@ -364,7 +369,7 @@ it('drops an open drilldown after losing access and reloads the authorized selec
   await screen.findByText('Acme')
   await waitFor(() => expect(sockets).toHaveLength(1))
   allowed = false
-  act(() => sockets[0].onmessage?.({ data: JSON.stringify({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }) }))
+  act(() => sockets[0].receive({ type: 'update', cursor: 10, changes: [{ eventId: 10 }] }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText('42')).toBeNull()
   expect(screen.queryByText('Acme')).toBeNull()
@@ -401,7 +406,7 @@ it('retires revoked subscriptions, drops displayed rows and resubscribes after a
   await waitFor(() => expect(sockets).toHaveLength(1))
   const retired = sockets[0]
   allowed = false
-  act(() => retired.onmessage?.({ data: JSON.stringify({ type: 'revoked' }) }))
+  act(() => retired.receive({ type: 'revoked' }))
   await screen.findByText(/Access denied/)
   expect(screen.queryByText('Acme')).toBeNull()
   await waitFor(() => expect(retired.close).toHaveBeenCalled())
@@ -410,9 +415,9 @@ it('retires revoked subscriptions, drops displayed rows and resubscribes after a
   await screen.findByText('Acme')
   await waitFor(() => expect(sockets).toHaveLength(2))
   const before = bodies().length
-  act(() => retired.onmessage?.({ data: JSON.stringify({ type: 'update', changes: [{ eventId: 21 }] }) }))
+  act(() => retired.receive({ type: 'update', changes: [{ eventId: 21 }] }))
   expect(bodies()).toHaveLength(before)
-  act(() => sockets[1].onmessage?.({ data: JSON.stringify({ type: 'update', changes: [{ eventId: 22 }] }) }))
+  act(() => sockets[1].receive({ type: 'update', changes: [{ eventId: 22 }] }))
   await waitFor(() => expect(bodies().length).toBe(before + 1))
 })
 

@@ -1,6 +1,7 @@
 import { onlineManager, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { z } from 'zod'
+import { disconnectLive, subscribeLive, type LiveChannel } from '../live-socket'
 import type { BrowserSession } from '../iam'
 
 const notice = z.object({
@@ -23,11 +24,10 @@ export async function refreshQueries(client: QueryClient, ...prefixes: string[][
 export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, enabled: boolean, refreshTheme: () => unknown) {
   const client = useQueryClient()
   const theme = useEffectEvent(refreshTheme)
+  const [connected, setConnected] = useState(false)
   useEffect(() => {
     if (!enabled) return
-    const url = new URL('/api/web/live', location.href)
-    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    let socket: WebSocket | undefined
+    let socket: LiveChannel | undefined
     let timer: ReturnType<typeof setTimeout>
     let failures = 0
     let stopped = false
@@ -42,6 +42,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
         return
       }
       if (type === 'ready') {
+        setConnected(true)
         clearTimeout(timer)
         failures = 0
       }
@@ -79,6 +80,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       if (keys.length) void refreshQueries(client, ...keys)
     }
     function close() {
+      setConnected(false)
       clearTimeout(timer)
       const retired = socket
       socket = undefined
@@ -93,22 +95,18 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       if (stopped) return
       close()
       try {
-        const current = new WebSocket(url)
-        socket = current
         timer = setTimeout(reconnect, 15000)
-        current.onopen = () => {
-          if (socket === current) current.send(JSON.stringify({ csrfToken }))
-        }
-        current.onmessage = event => {
-          if (socket !== current) return
-          try { update(notice.parse(JSON.parse(event.data))) } catch { reconnect() }
-        }
-        current.onclose = () => {
-          if (socket !== current) return
-          reconnect()
-          // During an HTTP upgrade failure there is no revoked frame.
-          if (onlineManager.isOnline() && failures === 1) void client.invalidateQueries({ queryKey: auth })
-        }
+        socket = subscribeLive(csrfToken, {
+          subscribe: () => ({}),
+          message(frame) {
+            try { update(notice.parse(frame)) } catch { reconnect() }
+          },
+          disconnected() {
+            reconnect()
+            // During an HTTP upgrade failure there is no revoked frame.
+            if (onlineManager.isOnline() && failures === 1) void client.invalidateQueries({ queryKey: auth })
+          },
+        })
       } catch { reconnect() }
     }
     // A restored tab can retain a socket that no longer has a peer. Do
@@ -125,7 +123,11 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       const slept = Date.now() - checked > 30000
       checked = Date.now()
       recheck()
-      if (slept || event?.type !== 'visibilitychange' || socket?.readyState !== WebSocket.OPEN) connect()
+      if (slept || event?.type !== 'visibilitychange') {
+        close()
+        disconnectLive(csrfToken)
+        connect()
+      } else if (!socket?.opened) connect()
     }
     function restore(event: PageTransitionEvent) {
       if (event.persisted) resume(event)
@@ -134,7 +136,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       if (document.hidden || !onlineManager.isOnline()) return
       const now = Date.now()
       if (now - checked > 30000) resume()
-      // A full connection pool must not leave a tab on old permissions.
+      // A failed connection must not leave a tab on old permissions.
       else if (failures && now - fallback >= 30000) recheck()
       checked = now
     }, 15000)
@@ -153,4 +155,5 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       window.removeEventListener('pageshow', restore)
     }
   }, [client, csrfToken, subjectId, enabled])
+  return enabled && connected
 }

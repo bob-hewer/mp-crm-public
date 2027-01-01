@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 
 const revision = 'a'.repeat(64)
@@ -11,7 +12,7 @@ const entry = { key: 'Order', instance: true, open: true, addFields: true, addRe
 test.beforeEach(async ({ iam, page }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, objects: [entry], fieldTypes: [], relationTargets: [],
   } }))

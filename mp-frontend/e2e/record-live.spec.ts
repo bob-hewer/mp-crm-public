@@ -1,4 +1,5 @@
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { routeLive, unavailableSnapshots, type LiveStream } from './live-route'
+import { expect, test, type Page } from '@playwright/test'
 import type { LiveQuery } from '../src/record-live'
 import labels from '../resources/i18n/ru/fields.json' with { type: 'json' }
 import feedback from '../resources/i18n/ru/feedback.json' with { type: 'json' }
@@ -17,13 +18,13 @@ function projection(version: number, name: string, ownerName = 'Анна', phone
 }
 
 async function setup(page: Page) {
-  let socket!: WebSocketRoute
+  let socket!: LiveStream
   const queries: LiveQuery[] = []
   const reads: string[] = []
   page.on('request', request => {
     if (request.url().includes('/api/web/records/') && request.method() !== 'PATCH') reads.push(request.url())
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let first = true
     socket = ws
     ws.onMessage(data => {
@@ -47,7 +48,8 @@ async function setup(page: Page) {
     await expect(title).toHaveValue('Весна')
     return title
   }
-  const disconnect = () => {
+  const disconnect = async () => {
+    await unavailableSnapshots(page, 'Album', 'fixture')
     cursor = 0
     return socket.close()
   }

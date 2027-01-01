@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 import { expectDanger } from './danger'
 import { openUserMenu } from './user-menu'
@@ -17,7 +18,7 @@ const schema = {
 }
 test.beforeEach(async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(data => {
+  await routeLive(page, ws => ws.onMessage(data => {
     if (!JSON.parse(String(data)).query) return ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))
     ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1, page: { items: [], order: [], total: 0, nextCursor: '' } }))
   }))
@@ -225,7 +226,7 @@ test('the calendar section uses authorized sources from Shell and opens the even
   await toggle.click()
   await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Task/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({
     type: 'ready', selection: 1, cursor: 1, page: {
       items: [{ id, version: 3, values: { name: 'Team call' } }], order: [id], total: 1, nextCursor: '',
     },
@@ -414,7 +415,7 @@ test('an object calendar keeps its month through a side card and a cancelled cre
   await page.route('**/api/web/records/Meeting/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Meeting/drafts**', route => route.fulfill({ json: { id: resource, revision: 1, values: {} } }))
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({
     type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [id], total: 1, nextCursor: '' },
   }))))
   await page.goto('/crm/Meeting')

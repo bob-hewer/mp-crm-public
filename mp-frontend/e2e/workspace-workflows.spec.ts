@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import type { Definition, Step } from '../src/workspace/workflow-model'
 import { expect, test } from './iam'
@@ -458,7 +459,7 @@ async function configureOrders(page: Page, ids: string[] = []) {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
   const items = ids.map((id, i) => ({ id, version: 3, values: { name: 'Order ' + (i + 1) } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))

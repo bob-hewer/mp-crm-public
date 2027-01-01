@@ -285,18 +285,23 @@ func TestWebContract(t *testing.T) {
 		}
 	})
 	t.Run("live pages and notifications", func(t *testing.T) {
+		snapshot := op("/live/snapshot", "post")
+		if !strings.Contains(dump(snapshot["requestBody"]), "LiveSnapshot") || !strings.Contains(dump(snapshot["responses"]), "LiveFrame") || dump(snapshot["security"]) != `[{"csrf":[],"session":[]}]` {
+			t.Fatal("missing authorized snapshot contract")
+		}
 		socket := dump(op("/live", "get")["x-websocket"])
-		for _, name := range []string{"LiveSubscribe", "LiveFocus", "LiveReselect", "LiveFrame"} {
+		for _, name := range []string{"LiveSubscribe", "LiveFocus", "LiveReselect", "LiveFrame", "LiveUnsubscribe"} {
 			if !strings.Contains(socket, dump(ref(name))) {
 				t.Errorf("missing WebSocket message %s", name)
 			}
 		}
 		for name, keys := range map[string][]string{
-			"LiveSubscribe":    {"csrfToken", "after", "query"},
+			"LiveSnapshot":     {"object", "query", "id"},
+			"LiveSubscribe":    {"stream", "csrfToken", "after", "query"},
 			"ListContinuation": {"fields", "cursor", "includeRuleStates", "sort", "filter"},
 			"LiveQuery":        {"fields", "relatedFields", "cursor", "offset", "includeTotal", "watchContinuation"},
-			"LiveReselect":     {"query"},
-			"LiveFrame":        {"cursor", "changes", "relations", "selection", "page"},
+			"LiveReselect":     {"stream", "query"},
+			"LiveFrame":        {"stream", "cursor", "changes", "relations", "selection", "page"},
 			"LivePage":         {"items", "order", "extend", "nextCursor", "total"},
 		} {
 			props, _ := schemas[name]["properties"].(obj)

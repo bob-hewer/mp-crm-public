@@ -1,5 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createRecordPatcher } from './records'
+import { useDraftSave } from './workspace/useDraftSave'
 import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from './record-live'
 
 const order = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -10,8 +12,12 @@ const subscription = { object: 'Order', csrfToken: 'session-one', query: { field
 const sockets: Socket[] = []
 
 class Socket {
-  sent: unknown[] = []
+  sent: { stream: number }[] = []
+  get stream() { return this.sent[0].stream }
   close = vi.fn()
+  interrupt() {
+    act(() => this.onclose?.({ code: 1006 }))
+  }
   onopen?: () => void
   onmessage?: (event: { data: string }) => void
   onclose?: (event: { code: number }) => void
@@ -24,13 +30,13 @@ class Socket {
     this.sent.push(JSON.parse(body))
   }
 
-  receive(data: object) {
-    act(() => this.onmessage?.({ data: JSON.stringify(data) }))
+  receive(data: object, stream = this.stream) {
+    act(() => this.onmessage?.({ data: JSON.stringify({ ...data, stream }) }))
   }
 
-  ready(page = {}) {
-    this.onopen?.()
-    this.receive({ type: 'ready', selection: 1, cursor: 9, page: { order: [order], items: [first], nextCursor: '', ...page } })
+  ready(page = {}, index = 0) {
+    if (!this.sent.length) this.onopen?.()
+    this.receive({ type: 'ready', selection: 1, cursor: 9, page: { order: [order], items: [first], nextCursor: '', ...page } }, this.sent[index].stream)
   }
 
   delta(selection: number, page: object, cursor = 10) {
@@ -42,16 +48,24 @@ function watch(initialProps: LiveRecordsOptions = subscription) {
   return renderHook<LiveRecords, LiveRecordsOptions | null>(options => useLiveRecords(options), { initialProps, reactStrictMode: true })
 }
 
+const unexpectedRead = vi.fn()
+function pendingRead() {
+  const read = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', read)
+  return read
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('WebSocket', Socket)
-  vi.stubGlobal('fetch', vi.fn())
+  vi.stubGlobal('fetch', unexpectedRead.mockClear())
 })
 
 afterEach(async () => {
   cleanup()
   await Promise.resolve()
-  expect(fetch).not.toHaveBeenCalled()
+  // Ordinary subscriptions must never start a parallel HTTP read.
+  expect(unexpectedRead).not.toHaveBeenCalled()
   sockets.length = 0
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -66,7 +80,7 @@ it('shares a same-session subscription and its initial page, closing it only aft
   socket.ready()
   const copy = watch({ ...subscription, query: { fields: ['name'] } })
   expect(sockets).toHaveLength(1)
-  expect(socket.sent).toEqual([subscription])
+  expect(socket.sent).toEqual([{ ...subscription, stream: socket.stream }])
   expect(copy.result.current).toBe(view.result.current)
   view.unmount()
   await Promise.resolve()
@@ -85,14 +99,16 @@ it('keeps the card while peers and inbox change, discards stale signals and bind
   report('name')
   report('unknown')
   report('')
-  expect(socket.sent.slice(1)).toEqual([{ field: 'name' }, { field: '' }])
+  expect(socket.sent.slice(1)).toEqual([{ stream: socket.stream, field: 'name' }, { stream: socket.stream, field: '' }])
   const update = { type: 'update', selection: 1, cursor: 9, presence: [{ userId: other, field: 'name' }] }
   socket.receive({ ...update, comments: true, personal: true })
   expect(result.current.rows).toBe(rows)
   expect(result.current.discussion).toMatchObject({ peers: update.presence, comments: 1, personal: 1 })
   socket.receive({ ...update, presence: [] })
   expect(result.current.discussion).toMatchObject({ peers: [], comments: 1, personal: 1 })
-  act(() => socket.onclose?.({ code: 1006 }))
+  const read = pendingRead()
+  socket.interrupt()
+  expect(read).toHaveBeenCalledOnce()
   expect(result.current.discussion).toBeUndefined()
   act(() => vi.advanceTimersByTime(501))
   sockets[1].ready()
@@ -101,7 +117,7 @@ it('keeps the card while peers and inbox change, discards stale signals and bind
   expect(sockets[1].sent).toHaveLength(1)
   expect(result.current.discussion).toMatchObject({ peers: [], comments: 0, personal: 0 })
   result.current.discussion!.report('name')
-  expect(sockets[1].sent.at(-1)).toEqual({ field: 'name' })
+  expect(sockets[1].sent.at(-1)).toEqual({ field: 'name', stream: sockets[1].stream })
 })
 
 it('keeps per-field card invalidations across consecutive updates without a new card page', () => {
@@ -114,7 +130,9 @@ it('keeps per-field card invalidations across consecutive updates without a new 
   socket.receive({ type: 'update', selection: 1, cursor: 13, comments: true })
   expect(result.current.rows).toBe(rows)
   expect(result.current.relationCursors).toEqual(new Map([['people', 10], ['lines', 12]]))
-  act(() => socket.onclose?.({ code: 1006 }))
+  const read = pendingRead()
+  socket.interrupt()
+  expect(read).toHaveBeenCalledOnce()
   act(() => vi.advanceTimersByTime(501))
   sockets[1].ready()
   expect(result.current.relationCursors?.size ?? 0).toBe(0)
@@ -150,11 +168,12 @@ it('serializes window queries, consumes unseen deltas and publishes only the lat
   select({ fields: [], offset: 20 })
   const target = { ...intermediate, offset: 10, limit: 50, relatedFields: ['owner.name'], sort: [{ field: 'name' }] }
   select(target)
-  expect(socket.sent).toEqual([subscription, { query: intermediate }])
+  expect(socket.sent).toEqual([{ ...subscription, stream: socket.stream }, { query: intermediate, stream: socket.stream }])
   socket.receive({ type: 'update', selection: 1, cursor: 9, presence: [] })
   socket.delta(1, { items: [{ ...first, version: 4 }] })
   socket.delta(2, { extend: [{ id: order, version: 4, values: { price: null } }] })
-  expect(socket.sent).toEqual([subscription, { query: intermediate }, { query: target }])
+  expect(socket.sent).toEqual([{ ...subscription, stream: socket.stream },
+    { query: intermediate, stream: socket.stream }, { query: target, stream: socket.stream }])
   expect(result.current).toBe(original)
   socket.delta(3, { extend: [{ id: order, version: 4, values: {}, relatedValues: { 'owner.name': null } }] })
   expect(result.current).toMatchObject({ status: 'ready', selection: 3, query: target, rows: [
@@ -184,7 +203,8 @@ it('returns to an updated A while B is in flight without exposing the intervenin
   expect(thirdReader.result.current.rows).toEqual([updated])
   socket.delta(2, { items: [second], order: [other, order] })
   expect(result.current.rows).toEqual([updated])
-  expect(socket.sent).toEqual([subscription, { query: b }, { query: subscription.query }])
+  expect(socket.sent).toEqual([{ ...subscription, stream: socket.stream },
+    { query: b, stream: socket.stream }, { query: subscription.query, stream: socket.stream }])
   socket.delta(3, { order: [order] })
   expect(result.current).toMatchObject({ rows: [updated], selection: 3 })
 })
@@ -194,24 +214,26 @@ it('keeps independent windows when only one reader changes its selection', () =>
   const b = watch()
   sockets[0].ready()
   b.rerender({ ...subscription, query: { fields: [], offset: 200 } })
-  sockets[1].ready({ items: [second], order: [other] })
+  expect(sockets).toHaveLength(1)
+  sockets[0].ready({ items: [second], order: [other] }, 1)
   expect(a.result.current.rows).toEqual([first])
   expect(b.result.current.rows).toEqual([second])
-  expect(sockets[0].sent).toHaveLength(1)
+  expect(sockets[0].sent).toHaveLength(2)
+  expect(sockets[0].sent[1].stream).toBeGreaterThan(sockets[0].stream)
 })
 
 it('separates card identities and clears data synchronously on login change and logout', () => {
   const card = { ...subscription, id: order }
   const { result, rerender } = watch(card)
   sockets[0].ready()
-  expect(sockets[0].sent).toEqual([card])
+  expect(sockets[0].sent).toEqual([{ ...card, stream: sockets[0].stream }])
   const session = { ...card, csrfToken: 'other-session' }
   rerender(session)
   expect(result.current.rows).toEqual([])
   sockets[1].ready()
-  expect(sockets[1].sent).toEqual([session])
+  expect(sockets[1].sent).toEqual([{ ...session, stream: sockets[1].stream }])
   rerender({ ...session, id: other })
-  sockets[2].ready({ order: [other], items: [second] })
+  sockets[1].ready({ order: [other], items: [second] }, 1)
   sockets[1].delta(1, { order: [] })
   expect(result.current.rows).toEqual([second])
   rerender(null)
@@ -235,20 +257,22 @@ it.each(['revoked', 'resync'] as const)('clears %s subscriptions and waits for a
 it('reconnects with the latest query, ignores old sockets and cancels pending retries on unmount', async () => {
   const { result, rerender, unmount } = watch()
   sockets[0].ready()
+  const read = pendingRead()
   sockets[0].receive({ type: 'unavailable' })
   expect(result.current).toEqual({ status: 'reconnecting', rows: [] })
   const next = { ...subscription, query: { fields: [], offset: 40 } }
   rerender(next)
   act(() => vi.advanceTimersByTime(500))
   sockets[1].ready({ items: [second], order: [other] })
-  expect(sockets[1].sent).toEqual([next])
+  expect(sockets[1].sent).toEqual([{ ...next, stream: sockets[1].stream }])
   sockets[0].receive({ type: 'revoked' })
   expect(result.current.rows).toEqual([second])
-  act(() => sockets[1].onclose?.({ code: 1006 }))
+  sockets[1].interrupt()
   unmount()
   await Promise.resolve()
   act(() => vi.advanceTimersByTime(60000))
   expect(sockets).toHaveLength(2)
+  expect(read).toHaveBeenCalledTimes(3)
 })
 
 it.each([
@@ -262,4 +286,188 @@ it.each([
   sockets[0].ready()
   sockets[0].delta(1, page)
   expect(result.current).toEqual({ status: 'invalid', rows: [] })
+})
+
+function snapshot(row = first, cursor = 9) {
+  return Response.json({ type: 'ready', cursor, selection: 1, page: { items: [row], order: [row.id], nextCursor: '' } })
+}
+
+function deferRead() {
+  let resolve!: (response: Response) => void
+  const pending = new Promise<Response>(done => { resolve = done })
+  return { pending, resolve }
+}
+
+it('keeps an authorized HTTP card editable across failed upgrades, refreshing once after a confirmed write', async () => {
+  vi.stubGlobal('WebSocket', class { constructor() { throw new Error('WebSocket unavailable') } })
+  const saved = { ...first, version: 4, values: { name: 'Changed' } }
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(Response.json(saved)).mockResolvedValueOnce(snapshot(saved, 10))
+  vi.stubGlobal('fetch', fetch)
+  const { result } = watch({ ...subscription, id: order })
+  await act(async () => vi.advanceTimersByTimeAsync(65000))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+  expect(fetch).toHaveBeenCalledOnce()
+  const [path, init] = fetch.mock.calls[0]
+  expect(path).toBe('/api/web/live/snapshot')
+  expect(init).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': subscription.csrfToken } })
+  expect(JSON.parse(String(init?.body))).toEqual({ object: 'Order', id: order, query: subscription.query })
+  const save = createRecordPatcher({ ...subscription, id: order, version: first.version })
+  await act(async () => { await save(saved.values) })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/records/Order/' + order, path])
+  expect(result.current).toMatchObject({ status: 'ready', rows: [saved] })
+})
+
+it('retires late snapshot responses on window changes, live recovery and logout', async () => {
+  const old = deferRead()
+  const pending = deferRead()
+  const retired = deferRead()
+  const read = vi.fn<typeof fetch>().mockReturnValueOnce(old.pending).mockResolvedValueOnce(snapshot(second))
+    .mockReturnValueOnce(pending.pending).mockReturnValueOnce(retired.pending)
+  vi.stubGlobal('fetch', read)
+  const onReset = vi.fn()
+  const { result, rerender } = watch({ ...subscription, onReset })
+  sockets[0].interrupt()
+  const next = { ...subscription, onReset, query: { fields: ['name'], offset: 1 } }
+  await act(async () => rerender(next))
+  expect(read.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  expect(JSON.parse(String(read.mock.calls[1][1]?.body))).toEqual({ object: 'Order', query: next.query })
+  await act(async () => old.resolve(snapshot(first)))
+  expect(result.current).toMatchObject({ query: next.query, rows: [second] })
+  rerender({ ...subscription, onReset })
+  act(() => vi.advanceTimersByTime(500))
+  sockets[1].ready()
+  expect(read.mock.calls[2][1]?.signal?.aborted).toBe(true)
+  await act(async () => pending.resolve(Response.json({ type: 'revoked' })))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+  sockets[1].interrupt()
+  await act(async () => rerender(null))
+  expect(read.mock.calls[3][1]?.signal?.aborted).toBe(true)
+  await act(async () => retired.resolve(snapshot(first)))
+  expect(onReset).not.toHaveBeenCalled()
+  expect(result.current).toEqual({ status: 'idle', rows: [] })
+})
+
+it('refreshes only the HTTP list after draft creation without duplicating a connected read', async () => {
+  const read = vi.fn().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(Response.json(second))
+    .mockResolvedValueOnce(snapshot(second)).mockResolvedValueOnce(Response.json(first))
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  const draft = renderHook(() => useDraftSave(subscription.csrfToken, 'Order'))
+  await act(async () => sockets[0].interrupt())
+  expect(result.current.rows).toEqual([first])
+  await act(async () => { await draft.result.current(other, 4, undefined, false) })
+  expect(result.current.rows).toEqual([second])
+  act(() => vi.advanceTimersByTime(500))
+  sockets[1].ready()
+  await act(async () => { await draft.result.current(order, 5, undefined, false) })
+  expect(read.mock.calls.map(([url]) => url)).toEqual([
+    '/api/web/live/snapshot', '/api/web/records/Order/drafts/' + other + '/save',
+    '/api/web/live/snapshot', '/api/web/records/Order/drafts/' + order + '/save',
+  ])
+})
+
+it('retries only the unavailable channel and ignores late frames after unsubscribe', async () => {
+  const read = vi.fn().mockResolvedValueOnce(snapshot())
+  vi.stubGlobal('fetch', read)
+  const table = watch()
+  const card = watch({ ...subscription, id: order })
+  const [socket] = sockets
+  socket.ready()
+  const { stream } = socket.sent[1]
+  expect(Number.isSafeInteger(stream) && stream > socket.stream && socket.stream > 0).toBe(true)
+  await act(async () => socket.receive({ type: 'unavailable' }, stream))
+  expect(socket.sent[2]).toEqual({ stream, unsubscribe: true })
+  expect(socket.close).not.toHaveBeenCalled()
+  expect(card.result.current.rows).toEqual([first])
+  socket.delta(1, { items: [second], order: [other] })
+  expect(table.result.current.rows).toEqual([second])
+  act(() => vi.advanceTimersByTime(500))
+  expect(sockets).toHaveLength(1)
+  expect(socket.sent[3].stream).toBeGreaterThan(stream)
+  socket.ready({ items: [{ ...first, version: 4 }] }, 3)
+  socket.receive({ type: 'revoked' }, stream)
+  expect(card.result.current.rows[0].version).toBe(4)
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it.each(['revoked', 'resync'] as const)('stops retries when the HTTP fallback reports %s', async reason => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ type: reason })))
+  const onReset = vi.fn()
+  const { result } = watch({ ...subscription, onReset })
+  sockets[0].ready()
+  await act(async () => sockets[0].interrupt())
+  act(() => vi.advanceTimersByTime(60000))
+  expect(result.current).toEqual({ status: reason, rows: [] })
+  expect(onReset).toHaveBeenCalledWith(reason)
+  expect(sockets).toHaveLength(1)
+})
+
+it('starts a snapshot after one silent second without closing the socket, and rejects an older live cursor', async () => {
+  const newer = { ...first, version: 4, values: { name: 'Updated' } }
+  const read = vi.fn().mockResolvedValueOnce(snapshot(newer, 10))
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  const [socket] = sockets
+  socket.onopen?.()
+  act(() => vi.advanceTimersByTime(999))
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [newer], cursor: 10 })
+  expect(socket.close).not.toHaveBeenCalled()
+  socket.ready()
+  expect(socket.close).toHaveBeenCalledOnce()
+  expect(result.current).toMatchObject({ rows: [newer], cursor: 10 })
+  act(() => vi.advanceTimersByTime(500))
+  const replacement = sockets[1]
+  replacement.onopen?.()
+  replacement.receive({ type: 'ready', selection: 1, cursor: 11, page: { order: [other], items: [second], nextCursor: '' } })
+  expect(result.current).toMatchObject({ rows: [second], cursor: 11 })
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('retries temporary HTTP errors with backoff and stops reading after a successful snapshot', async () => {
+  vi.stubGlobal('WebSocket', class { constructor() { throw new Error('WebSocket unavailable') } })
+  const read = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ type: 'unavailable' })).mockResolvedValueOnce(snapshot())
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  await act(async () => vi.advanceTimersByTimeAsync(2999))
+  expect(read).toHaveBeenCalledTimes(2)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+  await act(async () => vi.advanceTimersByTimeAsync(90000))
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+})
+
+it('retires a stalled HTTP attempt even if the network delivers its response after the retry', async () => {
+  const late = deferRead()
+  const read = vi.fn<typeof fetch>().mockReturnValueOnce(late.pending).mockResolvedValueOnce(snapshot(second))
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  sockets[0].interrupt()
+  await act(async () => vi.advanceTimersByTimeAsync(16000))
+  expect(read.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  expect(read).toHaveBeenCalledTimes(2)
+  await act(async () => late.resolve(snapshot(first)))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [second] })
+})
+
+it('leaves a pending live subscription in place after a save and accepts only the confirmed version or later', async () => {
+  const saved = { ...first, version: 4, values: { name: 'Changed' } }
+  const stale = deferRead()
+  const read = vi.fn().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(Response.json(saved)).mockReturnValueOnce(stale.pending)
+  vi.stubGlobal('fetch', read)
+  const { result } = watch({ ...subscription, id: order })
+  await act(async () => sockets[0].interrupt())
+  act(() => vi.advanceTimersByTime(500))
+  sockets[1].onopen?.()
+  const save = createRecordPatcher({ ...subscription, id: order, version: first.version })
+  await act(async () => { await save(saved.values) })
+  expect(sockets[1].close).not.toHaveBeenCalled()
+  sockets[1].ready({ items: [saved] })
+  await act(async () => stale.resolve(snapshot(first)))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [saved] })
+  expect(read).toHaveBeenCalledTimes(3)
 })

@@ -1,9 +1,10 @@
+import { routeLive, unavailableSnapshots, type LiveStream } from './live-route'
 import { expectEntrySubmit } from './workspace-fixture'
 import { expect, test } from './iam'
 import { expectDanger, expectNonDestructive, resolvedColor } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
-import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
@@ -637,7 +638,7 @@ test('the card field picker publishes a related placement and reads its live val
     saved = { ...body, version: 1 }
     return route.fulfill({ json: saved })
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -696,7 +697,7 @@ test('the card follows the live window order and keeps its size when paging and 
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions })) },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let record: string | undefined
     let count = 0
     socket.onMessage(message => {
@@ -1051,7 +1052,7 @@ test('a read-only heading wraps at most twice and keeps the full value accessibl
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, fields: { ...fields, name: { ...fields.name, update: false } },
   } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
@@ -1596,7 +1597,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     await route.fulfill({ json: { revision: 'r', items: rows.filter(row => ids.includes(row.id))
       .map(({ id, version }) => ({ id, version, actions: id === third ? ['read'] : actions })) } })
   })
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       const body = JSON.parse(String(message))
@@ -1861,7 +1862,7 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   const order = { id, version: 1, values: { name: 'First', headline: 'Recording' } }
   const headerFields = ['name', 'status', 'priority', 'deadline']
   let updateRoot: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let cursor = 0
     let row: typeof root | typeof order = order
@@ -2703,7 +2704,7 @@ test('quick filters combine saved conditions without changing columns and save o
     return route.fulfill({ json: created, status: 201 })
   })
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3606,6 +3607,7 @@ test('a saved card restarts the primary inset on each change without interruptin
   await expect(marked).toHaveCount(0)
   row.values.stage = 'review'
   row.version++
+  await unavailableSnapshots(page, 'Order', 'fixture-session-csrf')
   publish('reconnect')
   await expect(stage).toContainText('review')
   expect(await marked.count()).toBe(0)
@@ -3618,7 +3620,7 @@ test('shows live discussion viewers and sends only field focus using the open ca
   await page.route('**/api/web/records/User/' + peer + '*', route => route.fulfill({
     json: { id: peer, version: 1, values: { name: 'Alex' } },
   }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+  await routeLive(page, ws => ws.onMessage(message => {
     const body = JSON.parse(String(message))
     if ('field' in body) return void reported.push(body)
     ws.send(JSON.stringify({
@@ -3776,7 +3778,7 @@ test('dynamic filter combines the current user with a saved comparison to a rela
     preferences: { version: 1, favorites: [favorite] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3877,7 +3879,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
     ...schema, object: 'Artist', fields: { name: title, qty: { ...quantity, settings: { label: 'Plays' } }, artist },
   } }))
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3966,7 +3968,7 @@ test('filter switches between the literal, a compatible field and two independen
     ] } })
   })
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -4025,7 +4027,7 @@ async function liveCard(page: Page, snapshot: () => { version: number }) {
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: [{ id, version: snapshot().version, actions: [...actions, 'relate'] }] },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let cursor = 0
     const send = (relations?: string[] | 'reconnect') => socket.send(JSON.stringify(relations === 'reconnect' ? { type: 'unavailable' } : {
@@ -4803,6 +4805,7 @@ for (const concurrent of [false, true, 'minimal', 'early', 'late', 'conflict'] a
   row.values.hours = 6
   row.version++
   cursor++
+  await unavailableSnapshots(page, 'Order', 'fixture-session-csrf')
   publish('reconnect')
   await expect(table.locator('tfoot')).toContainText('Sum · 6')
   await expect(table.locator('tbody').getByText('6', { exact: true })).toBeVisible()
@@ -5207,7 +5210,7 @@ for (const [view, source, target] of [
     await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: {
       revision: 'r', items: [{ id: person.id, version: 1, actions: ['read'] }],
     } }))
-    await page.routeWebSocket('**/api/web/live', ws => {
+    await routeLive(page, ws => {
       let selection = 0
       ws.onMessage(message => {
         const request = JSON.parse(String(message))
@@ -5769,7 +5772,7 @@ for (const mode of ['panel', 'dialog'] as const) {
     await page.route('**/api/web/records/Company/capabilities', route => route.fulfill({ json: {
       revision: 'r', items: [{ id: company, version: 1, actions: ['read'] }],
     } }))
-    await page.routeWebSocket('**/api/web/live', socket => {
+    await routeLive(page, socket => {
       let cursor = 0
       socket.onMessage(message => {
         const request = JSON.parse(String(message))
@@ -6046,7 +6049,7 @@ async function cardWithDescription(page: Page, { paragraphs = 0, calculated = fa
     content: Array.from({ length: paragraphs }, (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: 'Line ' + (i + 1) }] })),
   } } : null
   const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', checklist: [], description, tags: [] } }
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
@@ -6619,7 +6622,7 @@ test('comment edits and deletion reach a second reader and retain replies after 
   let version = 1
   let remaining = true
   let invalidate: (() => void) | undefined
-  await reader.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(reader, ws => {
     let selection = 0
     let cursor = 0
     ws.onMessage(message => {
@@ -6729,7 +6732,7 @@ test('card history keeps relation details after filtering and distinguishes an u
   const rows = [id, next.id].map(id => ({ id, version: 1, values: { name: 'Payment' } }))
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: { revision: 'r',
     items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const body = JSON.parse(String(message))
@@ -6793,7 +6796,7 @@ test('a retained incompatible selection in a nested draft blocks creation until 
 
 test('retires a revoked card once and leaves the list subscribed', async ({ page }) => {
   let reads = 0
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+  await routeLive(page, socket => socket.onMessage(message => {
     if (JSON.parse(String(message)).id === id) {
       reads++
       socket.send(JSON.stringify({ type: 'revoked' }))
