@@ -454,7 +454,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       })
     }
   } else {
-    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list), ...smart.groups)
+    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list))
     else if (inTasks && (hasAssignments || tasksEnabled && inInbox)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
@@ -480,6 +480,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         select: () => go('/' + item.object),
       })),
     })
+    if (inTasks && tasks) groups.push(...smart.groups)
   }
   const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
   async function create(values?: RecordValues, source?: 'calendar' | 'board', selection?: CalendarCreation & { target: string }) {

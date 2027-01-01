@@ -6,6 +6,7 @@ import { Resizable } from 'react-resizable'
 import { IconPickerButton } from '../ColorIconField'
 import { Hint } from '../Hint'
 import { FeedbackLayer, SaveFeedbackLayer } from '../feedback/FeedbackLayer'
+import { ButtonControl } from '../ActionControls'
 import { CheckboxControl } from '../ValueControls'
 import type { AvatarValue } from '../ControlAvatar'
 import { colorTransition } from '../button-preview'
@@ -145,23 +146,22 @@ export function ShellSidebar({
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
             {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1"
               preview={<span className={heading}>{group.label}</span>}>
-              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions
-                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.disclosure ?
-                <Button aria-expanded={group.disclosure.expanded} className="flex w-full cursor-pointer items-center gap-1 text-start"
+              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions || group.add
+                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>
+                {group.editor ?? group.label}
+                {group.disclosure && <Button aria-label={group.label} aria-expanded={group.disclosure.expanded}
+                  className="absolute inset-y-0 -start-3 end-8 flex cursor-pointer items-center"
                   onClick={group.disclosure.toggle}>
-                  <IconChevronDown aria-hidden className={'size-icon-sm ' + (group.disclosure.expanded ? '' : '-rotate-90')} />
-                  {group.label}
-                </Button> : group.editor ?? group.label}</h2>
-              {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
+                  <IconChevronDown aria-hidden className={`size-icon-sm opacity-0 group-hover/section:opacity-100 ${group.disclosure.expanded ? '' : '-rotate-90'}`} />
+                </Button>}
+              </h2>
+              {(group.actions || group.add) && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
                 {group.actions}
+                {group.add && <Hint content={group.add.label} trigger={
+                  <ButtonControl label={group.add.label} onClick={group.add.onClick} iconOnly leading={<IconPlus />}
+                    appearance={{ ...defaultAppearance, dark, size: 'xs', variant: 'ghost', tone: 'content' }} />
+                } />}
               </div>}
-              {group.add && <Hint content={group.add.label} trigger={
-                <Button aria-label={group.add.label} onClick={group.add.onClick}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted opacity-0 hover:bg-(--shell-menu-hover)
-                    hover:text-content group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
-                  <IconPlus className="size-icon-sm" aria-hidden />
-                </Button>
-              } />}
             </MenuSlot>}
             <div className={itemGroup}>
               {(compact || group.disclosure?.expanded !== false) && group.items.map((row, index) => {

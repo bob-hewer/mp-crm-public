@@ -1,7 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useMemo, useState, type Ref } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
-import { Tag } from '../ui/Tag'
 import { Alert } from '../ui/feedback/Feedback'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { FilterTags } from './Filter'
@@ -84,7 +83,6 @@ export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calenda
           warn(undefined)
           type(value)
         } }}>
-      {smart?.filter && <Tag shape="badge" appearance={{ ...action, variant: 'soft', tone: 'accent' }} label={smart.label} />}
       <FilterTags toolbar dark={dark} schema={schema} value={manual} active={active} baseFilter={baseFilter} favorites={favorites}
         edit={() => show(true)} change={patch => patch.quick ? setActive(patch.quick) : setManual(patch.filter)} />
     </ViewQueryToolbar>

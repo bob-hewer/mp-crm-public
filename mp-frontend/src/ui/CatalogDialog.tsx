@@ -3,7 +3,7 @@ import { IconGripVertical, IconPlus, IconRefresh, IconTrash } from '@tabler/icon
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
-import { CatalogIcon, ColorIconField } from './ColorIconField'
+import { CatalogIcon, ColorIconField, type ColorIconValue } from './ColorIconField'
 import { CrmField } from './CrmField'
 import { Hint } from './Hint'
 import { SettingsDialog } from './SettingsDialog'
@@ -24,6 +24,35 @@ const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral
 const blankPriority = { ...blank, icon: 'flag-filled' }
 const optionLayout = 'color-icon-picker relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--segment-width))_minmax(0,1fr)_auto] items-center gap-1'
 const valueColumns = 'grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
+
+const tagColumns = 'grid min-w-0 grid-cols-1 items-center gap-1 @min-[33rem]:grid-cols-2'
+
+export function CatalogOptionRow({ dark, option, display, label, appearance, change, rename, preview = 'pillSoft',
+  readOnly, saving, invalid, onKeyDown, autoFocus, grip, keyField, children }: {
+  dark: boolean; option: ColorIconValue; display: string; label: string; appearance: string; preview?: Preview
+  readOnly?: boolean; saving?: boolean; invalid?: boolean; autoFocus?: boolean; grip?: boolean
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void
+  change: (value: ColorIconValue) => void; rename: (name: string) => void
+  keyField?: ReactNode; children?: ReactNode
+}) {
+  return <div data-field-usage="admin" className={optionLayout}>
+    {grip && <IconGripVertical aria-hidden
+      className="absolute -left-3.5 top-1/2 size-3.5 -translate-y-1/2 touch-none text-muted opacity-0 in-[li:hover]:opacity-100" />}
+    <ColorIconField label={appearance} dark={dark} disabled={readOnly || saving}
+      color={option.color || 'neutral'} icon={option.icon} onChange={change} />
+    <div className={keyField ? valueColumns : tagColumns}>
+      {keyField}
+      <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={label}>
+        {control => <InputControl {...control} value={display} readOnly={readOnly} autoFocus={autoFocus}
+          autoComplete="off" onKeyDown={onKeyDown} aria-invalid={invalid} onValueChange={rename} />}
+      </CrmField>
+      <div className="pointer-events-none hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
+        <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
+      </div>
+    </div>
+    {children}
+  </div>
+}
 
 function ChoicePreview({ name, icon, color, mode, dark }: {
   name: string; icon?: string; color?: string; mode: Preview; dark: boolean
@@ -113,7 +142,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   const language: LabelLanguage = i18n.locale === 'ru' ? 'ru' : 'en'
   const caption = tags ? tagLabel : optionLabel
   const rowName = (option: CatalogOption) => tags ? tagLabel(option, language) : option.key || option.label
-  const columns = tags ? 'grid min-w-0 grid-cols-1 items-center gap-1 @min-[33rem]:grid-cols-2' : valueColumns
+  const columns = tags ? tagColumns : valueColumns
   const empty = priority ? blankPriority : blank
   const [entry, setEntry] = useState<CatalogOption>(empty)
   const draft: CatalogRow = { rowId: '$entry', option: entry, fixed: false }
@@ -188,31 +217,21 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
       update(rows.map(item => item.rowId === rowId ? { ...item, option: next } : item))
     }
     const display = adding ? option.label : option.labels?.[language] ?? caption(option, language)
-    return <div data-field-usage="admin" className={optionLayout}>
-      {!readOnly && !adding && <IconGripVertical aria-hidden
-        className="absolute -left-3.5 top-1/2 size-3.5 -translate-y-1/2 touch-none text-muted opacity-0 in-[li:hover]:opacity-100" />}
-      <ColorIconField label={b('appearance') + suffix} dark={dark} disabled={readOnly || saving}
-        color={option.color || 'neutral'} icon={option.icon} onChange={next => change({ ...option, ...next })} />
-      <div className={columns}>
-        {!tags && <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
-          <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={b('valueKey')}>
-            {control => <InputControl {...control} value={option.key} readOnly={!adding}
-              tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
-              autoComplete="off" aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
-              onValueChange={adding ? key => change({ ...option, key }) : undefined} />}
-          </CrmField>
-        </div>}
-        <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={b('valueInList')}>
-          {control => <InputControl {...control} value={display} readOnly={readOnly}
-            autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
-            aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
-            onValueChange={text => change(adding ? { ...option, label: text }
-              : { ...option, ...(tags && { label: text }), labels: { ...option.labels, [language]: text } })} />}
+    return <CatalogOptionRow dark={dark} option={option} display={display} preview={preview}
+      label={b('valueInList')} appearance={b('appearance') + suffix} readOnly={readOnly} saving={saving}
+      grip={!readOnly && !adding} onKeyDown={adding ? addOnEnter : undefined}
+      invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
+      change={next => change({ ...option, ...next })}
+      rename={text => change(adding ? { ...option, label: text }
+        : { ...option, ...(tags && { label: text }), labels: { ...option.labels, [language]: text } })}
+      keyField={!tags && <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
+        <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={b('valueKey')}>
+          {control => <InputControl {...control} value={option.key} readOnly={!adding}
+            tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
+            autoComplete="off" aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
+            onValueChange={adding ? key => change({ ...option, key }) : undefined} />}
         </CrmField>
-        <div className="pointer-events-none hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
-          <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
-        </div>
-      </div>
+      </div>}>
       {!readOnly && <div className={`flex justify-end gap-1 ${actions}`}>
         {option.active === false && <Hint content={b('activateChoice')} trigger={
           <ButtonControl label={b('activateChoice') + suffix} appearance={action} iconOnly leading={<IconRefresh />}
@@ -225,7 +244,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
             onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
         } />}
       </div>}
-    </div>
+    </CatalogOptionRow>
   }
   const list = { label: b('values'), emptyLabel: b('noChoices'), data: rows, rowId: (row: CatalogRow) => row.rowId }
   const cells = 'grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]:grid-cols-2'

@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RecordRequestError } from '../records'
-import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
-import { ColorIconField } from '../ui/ColorIconField'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { CatalogOptionRow } from '../ui/CatalogDialog'
+import { rowContent } from '../ui/records/RecordList'
 import { Modal } from '../ui/Modal'
 import { tagLabel } from '../ui/catalog-model'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
@@ -16,14 +17,14 @@ export type TagEdit = { source: TagCatalog; item?: TagOption }
 export function TaskTagDialog({ dark, csrfToken, edit: { source, item }, close }: {
   dark: boolean; csrfToken: string; edit: TagEdit; close: () => void
 }) {
-  const { t, i18n, input, primary } = useLabels(dark)
+  const { t, i18n, primary } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = useCardChoiceLabels(locale)
   const subject = useSubject()
   const client = useQueryClient()
   const original = item ? tagLabel(item, locale) : ''
   const [name, rename] = useState(original)
-  const [color, recolor] = useState(item?.color ?? 'neutral')
+  const [appearance, update] = useState({ color: item?.color ?? 'neutral', icon: item?.icon })
   const label = name.trim()
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('tags'), scope: { id: 'tag-catalog' },
@@ -32,8 +33,8 @@ export function TaskTagDialog({ dark, csrfToken, edit: { source, item }, close }
       // editor actually opened. A concurrent write requires a fresh decision.
       const change = { label, labels: { ...item?.labels, [locale]: label } }
       const items = item ? source.items.map(option => option.key === item.key ?
-        { ...option, color, ...label !== original && change } : option) :
-        [...source.items, { ...change, key: '', color, active: true }]
+        { ...option, ...appearance, ...label !== original && change } : option) :
+        [...source.items, { ...change, key: '', ...appearance, active: true }]
       const next = await saveTagCatalog(csrfToken, source.version, items)
       await storeTagCatalog(client, subject, next)
       await client.invalidateQueries({ queryKey: ['crm', 'schema', subject] })
@@ -48,13 +49,12 @@ export function TaskTagDialog({ dark, csrfToken, edit: { source, item }, close }
   const conflict = save.error instanceof RecordRequestError && save.error.status === 409
   const cancel = () => { if (!save.isPending) close() }
   return <Modal open onClose={cancel} title={item ? labels('tagName') : labels('addTag')}>
-    <form className="flex w-[min(24rem,95vw)] flex-col gap-3 p-3"
+    <form className="@container flex w-[min(36rem,calc(100vw-4rem))] flex-col gap-3 p-3"
       onSubmit={event => { event.preventDefault(); if (label && !conflict && !save.isPending) save.mutate() }}>
-      <div className="flex items-center gap-2">
-        <InputControl label={labels('tagName')} appearance={input} placeholder={labels('tagName')}
-          value={name} onValueChange={rename} disabled={save.isPending} autoFocus />
-        <ColorIconField dark={dark} only="color" label={labels('tagColor')} color={color} disabled={save.isPending}
-          onChange={value => recolor(value.color ?? 'neutral')} />
+      <div className={`rounded-lg border-card border-record-divider bg-record-row ${rowContent()}`}>
+        <CatalogOptionRow dark={dark} option={appearance} display={name}
+          label={labels('tagName')} appearance={i18n._('builder.appearance')} autoFocus readOnly={save.isPending}
+          rename={rename} change={({ color, icon }) => update({ color: color ?? 'neutral', icon })} />
       </div>
       {save.isError && <Alert tone="error" dark={dark} title={labels(conflict ? 'tagConflict' : 'tagEditError')} />}
       <div className="flex justify-end gap-2">
