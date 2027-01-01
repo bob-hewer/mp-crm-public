@@ -3837,14 +3837,32 @@ test('task card places the default fields and checklist above the description an
     }
     return route.fulfill({ json: { items: [next] } })
   })
-  await page.goto('/crm/Task/record/' + task)
+  // A late first row pushes Status down. Capture the first frame in the
+  // browser, since a polling assertion can miss the intermediate layout.
+  const captions = '[data-field-layout=linear] [data-field-caption]'
+  await page.addInitScript(selector => {
+    function capture() {
+      const main = document.querySelector('[data-card-block=main]')
+      if (!main?.querySelector('[data-placement=stage] [data-field-caption]')) {
+        requestAnimationFrame(capture)
+        return
+      }
+      const detail = Array.from(main.querySelectorAll(selector), node => node.textContent)
+      performance.mark('first-task-fields', { detail })
+    }
+    requestAnimationFrame(capture)
+  }, captions)
+  await Promise.all([page.waitForResponse('**/Task/layouts/compact'), page.goto('/crm/Task/record/' + task)])
   const card = page.getByRole('region', { name: 'Record' })
   const main = card.locator('[data-card-block=main]')
-  // Wait for this task's values before checking the order of the lazy CRM link and the other fields.
   await expect(main).toContainText('Studio')
   await expect(main).toContainText('Mixing')
-  const labels = main.locator('[data-field-layout=linear] [data-field-caption]')
-  await expect(labels).toHaveText(['CRM link', 'Status', 'List', 'Type', 'Assignee', 'Parent task', 'Board'])
+  const labels = main.locator(captions)
+  const expected = ['CRM link', 'Status', 'List', 'Type', 'Assignee', 'Parent task', 'Board']
+  const firstFrame = await page.waitForFunction(() =>
+    (performance.getEntriesByName('first-task-fields', 'mark')[0] as PerformanceMark | undefined)?.detail)
+  expect(await firstFrame.jsonValue()).toEqual(expected)
+  await expect(labels).toHaveText(expected)
   const description = main.locator('[data-card-description]')
   await expect(description).toBeVisible()
   await expect(main.locator('[data-card-checklist] + [data-card-description]')).toBeVisible()

@@ -31,6 +31,7 @@ This pre-release is intended for functional testing on an isolated installation.
 
 ### Fixed
 
+- On opening a task, the CRM link appears with the other fields. The status stays in place while the card loads.
 - The task digest respects access to individual schedule fields. A hidden task or an expired digest can no longer suppress today’s notification.
 - Quick entry in Today and Week respects default reminders. A colleague’s deadline change preserves a reminder being edited. A failed save keeps the booking choice for an identical retry.
 - Empty related tables show the full placeholder without a redundant scrollbar. Card and chat buttons align with their neighbors, and workflow actions retain their color in the menu.
