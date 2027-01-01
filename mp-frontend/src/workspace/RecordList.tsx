@@ -30,6 +30,7 @@ import { defaultPipelineLabel } from './pipeline'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import type { ViewSource } from './card-navigation'
 import { canEditMetadata, type WorkspaceSnapshot } from './preferences'
+import { useRecordTagFilters, type TagSelection } from './RecordTagFilters'
 import { FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
@@ -97,7 +98,7 @@ type Selection = {
   order?: LiveQuery['sort']
   checked?: CheckedRows
 }
-type Filters = { filter?: object; quick?: Preset[] }
+type Filters = { filter?: object; quick?: Preset[]; assigned?: TagSelection }
 
 function selectionKey(active: string, source?: Saved) {
   if (!source) return active
@@ -192,7 +193,10 @@ function RecordViews(props: Props & {
   const [dialog, show] = useState<Dialog>()
   // The funnel follows the object. Sorting, search and selected rows belong
   // to a page. A favorite activated only on one tab must stay on that tab.
-  const [global, setGlobal] = useState<Filters>(restored?.filters ?? {})
+  // A tag selection must outlive a schema refresh in this history entry.
+  // A revoked field will then block the query until the user clears it.
+  const [global, setGlobal] = useState<Filters>(restored?.filters ??
+    (previous?.entry === memory?.entry ? { assigned: previous?.filters.assigned } : {}))
   const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string } & Partial<PipelineColumn>>()
@@ -257,7 +261,9 @@ function RecordViews(props: Props & {
   const selected = saved.get(active)
   const builtin = automatic.get(active)
   const blocked = !!builtin && !!list.unavailable?.includes(active)
-  const presentation = builtin?.mode ?? savedMode(active)
+  const assigned = useRecordTagFilters({ schema, dark, active, selected: global.assigned,
+    change: assigned => changeFilters({ assigned }) })
+  const presentation = assigned?.table ? 'table' : builtin?.mode ?? savedMode(active)
   const { viewSource } = props
   useLayoutEffect(() => {
     if (!viewSource) return
@@ -383,7 +389,8 @@ function RecordViews(props: Props & {
   const pageFields = rows === 'list' ? listProjection(displaySchema, options) : fields
   const allPresets = useMemo(() => filterPresets(schema, catalog), [schema, catalog])
   const presets = allPresets.filter(item => item.id !== selected?.id && item.id !== reference)
-  const filter = combineFilter(global.filter, quick, baseFilter)
+  const combined = combineFilter(global.filter, quick, baseFilter)
+  const filter = assigned ? assigned.combine(combined) : combined
   const criteria = { search, filter }
   const canShareFilter = canCreatePersonal && workspace?.adminActions?.sharedFilters?.includes('update') === true
   const preset = !!selected?.filter && !selected.columns?.length && !selected.sort?.length
@@ -622,6 +629,7 @@ function RecordViews(props: Props & {
     const acknowledged = save.data?.version === item.version && updating.version === loaded.version
     return !save.isPending && !acknowledged
   })
+  if (assigned?.blocked) return assigned.blocked
   if (missingPreset) return <div className="flex flex-wrap items-center gap-2 shell-inset">
     <Alert dark={dark} tone="warning" title={t('missingFilter')} />
     <ButtonControl label={t('resetFilters')} appearance={{ ...action, size: 'md' }}
@@ -643,6 +651,7 @@ function RecordViews(props: Props & {
       for (const next of modes) if (next !== presentation) modeCommands.push({
         id: next, label: writeDefinition && !personalView ? t(next) : t(next) + ' · ' + t('localMode'), onClick: () => {
           setStatus('connecting')
+          if (assigned?.table && global.assigned) setGlobal({ ...global, assigned: { keys: global.assigned.keys } })
           updateSettings({ mode: next })
         },
       })
@@ -738,7 +747,7 @@ function RecordViews(props: Props & {
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation + ':' + workspace?.aclRevision}
           listPane={props.listPane} listGroupBy={options.listGroupBy} listGroupSum={options.listGroupSum} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
-          viewKey={key} scroll={scroll} pageKey={!search && !quick.length && !global.filter ? key : undefined}
+          viewKey={key} scroll={scroll} pageKey={!assigned && !search && !quick.length && !global.filter ? key : undefined}
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
@@ -757,6 +766,7 @@ function RecordViews(props: Props & {
       dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}
     {canQuery && <ViewQueryToolbar dark={dark} calendarRef={presentation === 'calendar' ? setToolbar : undefined}
       query={{ key, filtered: !!filter, open: () => show('filter'), search: typed, onSearch: searchView }}>
+      {assigned?.toolbar}
       <FilterTags toolbar dark={dark} schema={schema} active={quick} value={global.filter}
         baseFilter={baseFilter} editBase={canEditBase ? editBase : undefined}
         favorites={[...new Set([...favorites, ...localStars])].flatMap(id => presets.filter(item => item.id === id))}

@@ -8,6 +8,10 @@ Published sections describe their respective releases. For current installation 
 
 - [Task descriptions and rich text fields](docs/architecture/FIELD_VALUES_GO.md#versioned-documents) support columns, tables, inline images and players, YouTube and language-aware code editing.
 
+### Changed
+
+- Clicking a tag in CRM narrows the current table. **Show all** opens matching records across objects. In Tasks, tags and saved smart filters now open directly from the sidebar across all accessible lists.
+
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.
