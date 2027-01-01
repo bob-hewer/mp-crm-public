@@ -3036,3 +3036,59 @@ for (const early of [true, false]) test('a table cell receives a minimal receipt
   await expect.poll(capabilities).toBe(2)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { memo: 'Confirmed' } } }, writes[0]])
 })
+
+test('assigned table tags keep the live search, sort, disjunction, manual rule and favorite', async ({ page }) => {
+  const sort = [{ field: 'name', desc: true }]
+  const base = { op: 'or', args: ['new', 'work'].map(value => ({ field: 'stage', op: 'eq', value })) }
+  const favorite = { field: 'stage', op: 'eq', value: 'new' }
+  const manual = { field: 'name', op: 'eq', value: 'Studio One' }
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'Open', scope: 'personal', editable: true, version: 1, sort, filter: base },
+      { id, name: 'Priority', scope: 'shared', version: 1, editable: false, smartFilter: true, filter: favorite }],
+    preferences: { version: 1, defaultId: listId, favorites: [id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, tagField: 'tags', fields: { ...fields, tags: { type: 'multi_enum', multiple: true, create: true, update: true,
+      attributes: [{ key: 'tags', role: 'value', kind: 'json', sortable: false, operators: ['contains'] }] } },
+  } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
+    { key: 'first', label: 'Blue tag', color: 'blue', active: true },
+    { key: 'second', label: 'Red tag', color: 'red', active: true },
+  ] } }))
+  let query: unknown
+  await routeLive(page, socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const input = JSON.parse(String(message))
+      if (!input.query) return
+      query = input.query
+      const items = [{ id, version: 1, values: { name: 'Studio One', stage: 'new', tags: ['first', 'second'] } }]
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await filterView(page, 'Studio')
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Filter' })
+  await dialog.getByRole('combobox', { name: 'Value', exact: true }).fill('Studio One')
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Priority' }).click()
+  const match = async (...keys: string[]) => {
+    const args = [base, { op: 'and', args: [manual, favorite] }, ...keys.map(value => ({ field: 'tags', op: 'contains', value }))]
+    await expect.poll(() => query).toMatchObject({ search: 'Studio', sort, filter: { op: 'and', args } })
+    await expect(tools.getByRole('button', { name: 'Show all' })).toHaveCount(keys.length)
+  }
+  const row = page.getByRole('row').filter({ hasText: 'Studio One' })
+  await match()
+  await row.getByRole('button', { name: 'Blue tag' }).click()
+  await match('first')
+  await row.getByRole('button', { name: 'Blue tag' }).click()
+  await row.getByRole('button', { name: 'Red tag' }).click()
+  await match('first', 'second')
+  await tools.getByRole('button', { name: 'Remove · Blue tag' }).click()
+  await match('second')
+  await tools.getByRole('button', { name: 'Remove · Red tag' }).click()
+  await match()
+})

@@ -41,6 +41,7 @@ export type ShellMenuGroup = {
   editor?: ReactNode
   actions?: ReactNode
   fixed?: boolean
+  disclosure?: { expanded: boolean; toggle: () => void }
   place?: (id: string, parent: string | null, before?: string) => void
   add?: { label: string; onClick: () => void }
 }
@@ -145,7 +146,12 @@ export function ShellSidebar({
             {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1"
               preview={<span className={heading}>{group.label}</span>}>
               <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions
-                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.editor ?? group.label}</h2>
+                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.disclosure ?
+                <Button aria-expanded={group.disclosure.expanded} className="flex w-full cursor-pointer items-center gap-1 text-start"
+                  onClick={group.disclosure.toggle}>
+                  <IconChevronDown aria-hidden className={'size-icon-sm ' + (group.disclosure.expanded ? '' : '-rotate-90')} />
+                  {group.label}
+                </Button> : group.editor ?? group.label}</h2>
               {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
                 {group.actions}
               </div>}
@@ -158,7 +164,7 @@ export function ShellSidebar({
               } />}
             </MenuSlot>}
             <div className={itemGroup}>
-              {group.items.map((row, index) => {
+              {(compact || group.disclosure?.expanded !== false) && group.items.map((row, index) => {
                 const { id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled, actions } = row
                 if (checked !== undefined) {
                   const check = { checked, onCheckedChange: select }

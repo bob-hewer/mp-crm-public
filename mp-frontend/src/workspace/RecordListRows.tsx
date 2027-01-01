@@ -31,7 +31,7 @@ import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilityQueries, useLabels, type Screen } from './runtime'
 import { listAccessLost, ListViewport } from './ListViewport'
 import { usePageRights } from './page-rights'
-import { ListLine, RecordPriority, useListGrouping } from './ListLine'
+import { CompactTags, ListLine, RecordPriority, useListGrouping } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
 import { ViewError } from './ViewError'
 import { TableSurface } from './PendingRecordList'
@@ -524,6 +524,8 @@ function Table(props: Props) {
         onPagesChange={remember}
         editCell={props.canUpdate ? (row, id) => id !== title && id !== priority ? cell.activate(row, id) : undefined : undefined}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
+          id === schema.tagField ? <CompactTags schema={schema} name={id} row={row} access="denied"
+            csrfToken={props.csrfToken} dark={props.dark} /> :
           id === priority ? <RecordPriority raw={row.values[id]} dark={props.dark} field={schema.fields[id]} /> :
           id !== title ? cell.render(row, id, content) :
           <RecordTitleLink href={'/crm/' + schema.object + '/record/' + row.id} onOpen={() => open(row.id)}>
