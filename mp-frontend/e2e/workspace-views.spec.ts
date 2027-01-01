@@ -17,6 +17,18 @@ async function filterView(page: Page, text: string) {
   await expect(input).toHaveValue(text)
 }
 
+async function expectViewMenuOrigin(menu: Locator, trigger: { x: number; y: number; width: number; height: number }) {
+  await expect(menu).toHaveAttribute('data-align', 'start')
+  await expect(menu).toHaveAttribute('data-side', 'bottom')
+  await expect(menu).toHaveCSS('border-radius', '18px')
+  expect(trigger).toMatchObject({ width: 32, height: 32 })
+  // The 36px opening circle is centered on the 32px tab button.
+  const popup = (await menu.boundingBox())!
+  expect(popup.x + 18).toBeCloseTo(trigger.x + trigger.width / 2, 0)
+  expect(popup.y + 18).toBeCloseTo(trigger.y + trigger.height / 2, 0)
+  expect(popup.height).toBeGreaterThan(trigger.height)
+}
+
 test('the view menu filters and restores columns without losing personal widths or pinning', async ({ page, iam }) => {
   iam.preferences = { mode: 'light' }
   const personal = { 'recordViews.Order': { columnLayouts: { table: [
@@ -40,12 +52,9 @@ test('the view menu filters and restores columns without losing personal widths 
   await expect(options).toHaveCSS('background-color', popupColor)
   await options.click()
   const menu = page.locator('[data-expanding-menu=vertical]')
-  await expect(menu).toHaveAttribute('data-align', 'start')
   await expect(menu).toHaveCSS('animation-name', 'menu-unfold')
   expect(await options.boundingBox()).toEqual(origin)
-  const surface = (await menu.boundingBox())!
-  expect(surface.x + 18).toBeCloseTo(origin!.x + origin!.width / 2, 0)
-  expect(surface.y + 18).toBeCloseTo(origin!.y + origin!.height / 2, 0)
+  await expectViewMenuOrigin(menu, origin!)
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   const popup = page.locator('[data-visible-fields]')
   const surfaceColor = await menu.evaluate(node => getComputedStyle(node).backgroundColor)
@@ -2543,14 +2552,12 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
   await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
   await expectListFit(filters, row)
   const options = bar.getByRole('button', { name: 'View options' })
+  const trigger = (await options.boundingBox())!
   await options.click()
   const menu = page.getByRole('menu')
   await expect(menu).toBeInViewport({ ratio: 1 })
-  const trigger = (await options.boundingBox())!
-  const popup = (await menu.boundingBox())!
-  expect(Math.abs(popup.x - trigger.x)).toBeLessThanOrEqual(1)
-  expect(Math.abs(popup.y - trigger.y)).toBeLessThanOrEqual(1)
-  expect(popup.height).toBeGreaterThan(trigger.height)
+  expect(await options.boundingBox()).toEqual(trigger)
+  await expectViewMenuOrigin(menu, trigger)
   await menu.getByRole('menuitem', { name: 'Configure' }).click()
   const dialog = page.getByRole('dialog', { name: 'Configure' })
   await expect(dialog).toBeInViewport({ ratio: 1 })
