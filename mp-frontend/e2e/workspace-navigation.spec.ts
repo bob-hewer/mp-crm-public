@@ -88,6 +88,14 @@ async function navigationEditor(page: Page) {
   const folder = button('Sales')
   const add = button('Add · Objects')
   const reportActions = button('More · Reports')
+  async function hoverSubmenu(name: string) {
+    const trigger = command(name)
+    // Menu entries move and temporarily ignore the pointer during the reveal.
+    await trigger.evaluate(async item => {
+      await Promise.all(item.getAnimations().map(animation => animation.finished))
+    })
+    await trigger.hover()
+  }
   const nameInput = menu.getByRole('textbox', { name: 'Menu label', exact: true })
   const shown = (action: Locator) => action.evaluate(node => node.checkVisibility({ checkOpacity: true }))
   const avatar = button('User menu')
@@ -137,13 +145,13 @@ async function navigationEditor(page: Page) {
   await expect(layout).toHaveCount(0)
   await page.evaluate(() => document.fonts.ready)
   return {
-    logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+    logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions, hoverSubmenu,
     shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure,
   }
 }
 
 test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page }) => {
-  const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+  const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions, hoverSubmenu,
     shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure } = await navigationEditor(page)
   await edit()
   await addNamed(add, 'Section', 'Reports')
@@ -155,7 +163,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const glyph = reports.locator('.tabler-icon-briefcase').first()
   await expect(glyph).toBeVisible()
   await button('More · Sales').click()
-  await command('Icon color').hover()
+  await hoverSubmenu('Icon color')
   const rose = page.getByRole('menuitemradio', { name: 'rose', exact: true })
   const swatch = await rose.locator('span[style*=background]').evaluate(element => getComputedStyle(element).backgroundColor)
   await rose.click()
@@ -167,7 +175,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(page.getByRole('menuitem')).toHaveText(['Delete'])
   await page.keyboard.press('Escape')
   await reportActions.click()
-  await command('Add object').hover()
+  await hoverSubmenu('Add object')
   await expect(command('Customer')).toBeVisible()
   await expect(command('User')).toHaveCount(0)
   await command('Customer').click()
