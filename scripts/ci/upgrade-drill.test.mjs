@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { deploymentName, sha256 } from './deployment-artifact.mjs';
 import {
   composeTransitions,
   releaseCatalog,
   releaseCompatibility,
-  transitionImages,
+  runComposeTransitions,
+  transitionInputs,
   upgradeQualification,
 } from './upgrade-drill.mjs';
 
@@ -300,7 +303,7 @@ test('historical preview images resolve only from matching published tags and im
     assert.equal(args[3], `ghcr.io/example/crm:${v3}`);
     return JSON.stringify({ digest });
   };
-  const images = transitionImages(run, candidate, v4, cases);
+  const { images } = transitionInputs(run, candidate, v4, cases);
   assert.deepEqual(images.get(v3), {
     version: v3,
     tag,
@@ -312,9 +315,135 @@ test('historical preview images resolve only from matching published tags and im
   assert.equal(images.get(v4).image, candidate);
   published[0] = { ...firstPreview, draft: true };
   assert.throws(
-    () => transitionImages(run, candidate, v4, cases),
+    () => transitionInputs(run, candidate, v4, cases),
     /requires a published image/,
   );
+});
+
+function archiveFixture() {
+  const repository = 'bob-hewer/mp-crm-public';
+  const released = [v3, v4, v5, v6, v7];
+  const candidate = 'ghcr.io/' + repository + '@sha256:' + 'b'.repeat(64);
+  const cases = composeTransitions(
+    beta,
+    catalog(releaseCatalog().transitions.slice(0, 5)),
+  );
+  const files = new Map();
+  const downloads = [];
+  const lookups = [];
+  const versions = released.map((version) => {
+    const name = deploymentName(version);
+    return {
+      tag_name: 'v' + version,
+      published_at: '2026-01-02T00:00:00Z',
+      draft: false,
+      prerelease: true,
+      assets: [name, name + '.sha256', 'release-artifact.json'].map((file) => {
+        const bytes = Buffer.from(version + '/' + file);
+        files.set(
+          `https://github.com/${repository}/releases/download/v${version}/${file}`,
+          bytes,
+        );
+        return { name: file, digest: sha256(bytes) };
+      }),
+    };
+  });
+  const run = (command, args) => {
+    if (command === 'git') {
+      if (args[0] === 'remote')
+        return 'https://github.com/' + repository + '.git';
+      if (args[0] === 'ls-remote') return 'a'.repeat(40) + '\t' + args.at(-1);
+      assert.equal(args[0], 'merge-base');
+      return '';
+    }
+    if (command === 'gh') {
+      lookups.push(args);
+      return JSON.stringify([versions]);
+    }
+    if (command === 'docker')
+      return JSON.stringify({ digest: 'sha256:' + 'c'.repeat(64) });
+    assert.equal(command, 'curl');
+    const url = args.at(-1);
+    assert.ok(files.has(url), url);
+    const target = args[args.indexOf('--output') + 1];
+    downloads.push({ target, url });
+    writeFileSync(target, files.get(url));
+    return '';
+  };
+  return {
+    versions,
+    files,
+    downloads,
+    lookups,
+    cases,
+    exercise: (verify) =>
+      runComposeTransitions(run, candidate, beta, cases, verify),
+  };
+}
+
+test('the matrix uses one authenticated release listing and one verified file set per source', async () => {
+  const { cases, exercise, downloads, files, lookups } = archiveFixture();
+  const visited = [];
+  const { images, evidence } = await exercise(
+    (run, previous, next, route, assets) => {
+      visited.push(route);
+      assert.equal(previous.version, route.source);
+      assert.equal(next.version, route.forward);
+      assert.ok(existsSync(join(assets, deploymentName(route.source))));
+      return { checked: true };
+    },
+  );
+  assert.deepEqual(visited, cases);
+  assert.deepEqual(lookups, [
+    [
+      'api',
+      '--paginate',
+      '--slurp',
+      'repos/bob-hewer/mp-crm-public/releases?per_page=100',
+    ],
+  ]);
+  assert.equal(downloads.length, 15);
+  assert.deepEqual(
+    new Set(downloads.map(({ url }) => url)),
+    new Set(files.keys()),
+  );
+  assert.deepEqual(
+    evidence,
+    cases.map((route) => ({ ...route, checked: true })),
+  );
+  assert.ok(images.every((image) => !('assets' in image)));
+  assert.ok(downloads.every(({ target }) => !existsSync(dirname(target))));
+});
+
+test('every source asset requires a unique trusted GitHub digest before use and on reuse', async () => {
+  for (const index of [0, 1, 2]) {
+    for (const issue of [
+      'missing',
+      'duplicate',
+      'no digest',
+      'changed',
+      'cache',
+    ]) {
+      const { versions, files, downloads, exercise } = archiveFixture();
+      const { assets } = versions[0];
+      const file = assets[index];
+      if (issue === 'missing') assets.splice(index, 1);
+      if (issue === 'duplicate') assets.push(file);
+      if (issue === 'no digest') delete file.digest;
+      if (issue === 'changed')
+        files.set([...files.keys()][index], Buffer.from('changed'));
+      let calls = 0;
+      await assert.rejects(
+        exercise((run, source, next, route, directory) => {
+          calls++;
+          writeFileSync(join(directory, file.name), 'changed');
+        }),
+        /GitHub asset/,
+      );
+      assert.equal(calls, issue === 'cache' ? 1 : 0);
+      assert.ok(downloads.every(({ target }) => !existsSync(dirname(target))));
+    }
+  }
 });
 
 test('publication metadata exposes declared boundaries, route support, and a digest of the complete catalog', () => {

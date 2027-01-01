@@ -478,15 +478,22 @@ export async function exerciseTransition(
   };
 }
 
-export async function verifyComposeTransition(run, previous, next, route) {
+export async function verifyComposeTransition(
+  run,
+  previous,
+  next,
+  route,
+  assets,
+) {
   const { installation } = await import('./lifecycle.mjs');
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-'));
   try {
     const image = run('python3', [
       '-I',
       'deploy/release.py',
-      'fetch',
+      'unpack',
       previous.version,
+      assets,
       directory,
     ]).trim();
     assert.equal(image, previous.image);

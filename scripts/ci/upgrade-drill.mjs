@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256 } from './deployment-artifact.mjs';
+import { deploymentName, sha256 } from './deployment-artifact.mjs';
 import {
   publishedReleaseRecords,
   resolvePublishedRelease,
@@ -191,7 +199,7 @@ export function releaseCompatibility(candidateVersion, catalogBytes) {
   };
 }
 
-export function transitionImages(run, candidate, candidateVersion, cases) {
+export function transitionInputs(run, candidate, candidateVersion, cases) {
   const versions = new Set(
     cases.flatMap(({ source, forward, rollback }) =>
       [source, forward, rollback].filter(
@@ -202,7 +210,8 @@ export function transitionImages(run, candidate, candidateVersion, cases) {
   const images = new Map([
     [candidateVersion, { image: candidate, version: candidateVersion }],
   ]);
-  if (!versions.size) return images;
+  const archives = new Map();
+  if (!versions.size) return { images, archives };
   const origin = run('git', ['remote', 'get-url', 'origin']).trim();
   const repository = origin.match(
     /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?$/,
@@ -225,8 +234,94 @@ export function transitionImages(run, candidate, candidateVersion, cases) {
       ...resolvePublishedRelease(run, repository, releases[0]),
       version,
     });
+    archives.set(version, {
+      base: `https://github.com/${repository}/releases/download/v${version}/`,
+      assets: releases[0].assets,
+    });
   }
-  return images;
+  return { images, archives };
+}
+
+// Trust the digests from the authenticated listing. Fetch only public asset
+// URLs and never send credentials to a release download redirect.
+function sourceArchive(run, cache, version, { base, assets }) {
+  const name = deploymentName(version);
+  const directory = join(cache, version);
+  const cached = existsSync(directory);
+  if (!cached) mkdirSync(directory);
+  for (const file of [name, name + '.sha256', 'release-artifact.json']) {
+    const matches = assets?.filter((asset) => asset.name === file);
+    if (
+      matches?.length !== 1 ||
+      !/^sha256:[a-f0-9]{64}$/.test(matches[0].digest)
+    )
+      throw new Error(
+        `Missing or ambiguous GitHub asset digest for ${version}/${file}`,
+      );
+    const target = join(directory, file);
+    if (!cached)
+      run('curl', [
+        '--disable',
+        '--fail',
+        '--silent',
+        '--show-error',
+        '--location',
+        '--proto',
+        '=https',
+        '--proto-redir',
+        '=https',
+        '--connect-timeout',
+        '10',
+        '--max-time',
+        '120',
+        '--max-filesize',
+        String(16 << 20),
+        '--retry',
+        '2',
+        '--output',
+        target,
+        base + file,
+      ]);
+    assert.equal(
+      sha256(readFileSync(target)),
+      matches[0].digest,
+      `GitHub asset digest mismatch for ${version}/${file}`,
+    );
+  }
+  return directory;
+}
+
+export async function runComposeTransitions(
+  run,
+  candidate,
+  version,
+  cases,
+  verify = verifyComposeTransition,
+) {
+  const { images, archives } = transitionInputs(run, candidate, version, cases);
+  const cache = mkdtempSync(join(tmpdir(), 'mp-crm-archives-'));
+  try {
+    const evidence = [];
+    for (const route of cases) {
+      const assets = sourceArchive(
+        run,
+        cache,
+        route.source,
+        archives.get(route.source),
+      );
+      const result = await verify(
+        run,
+        images.get(route.source),
+        images.get(route.forward),
+        route,
+        assets,
+      );
+      evidence.push({ ...route, ...result });
+    }
+    return { images: [...images.values()], evidence };
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -259,23 +354,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     compatibility.catalogDigest,
     'Candidate embeds a different deployment catalog',
   );
-  const images = transitionImages(run, candidate, version, cases);
   mkdirSync(reportDirectory, { recursive: true });
-  const evidence = [];
-  for (const route of cases) {
-    const result = await verifyComposeTransition(
-      run,
-      images.get(route.source),
-      images.get(route.forward),
-      route,
-    );
-    evidence.push({ ...route, ...result });
-  }
+  const { images, evidence } = await runComposeTransitions(
+    run,
+    candidate,
+    version,
+    cases,
+  );
   const result = {
     candidate,
     version,
     compatibility,
-    images: [...images.values()],
+    images,
     cases,
     evidence,
     legacyConversion: null,
