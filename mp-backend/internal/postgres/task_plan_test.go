@@ -450,7 +450,7 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	archived := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Archived"})
 	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
 		"priority": "high", "allDay": true,
-		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5})
+		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5, "reminderOffsets": []any{"15"}})
 	catalog.Items = catalog.Items[:2]
 	if _, err := f.SaveTagCatalog(ctx, f.admin, catalog); err != nil {
 		t.Fatal(err)
@@ -460,6 +460,12 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		offsets := projection.Values["reminderOffsets"]
+		delete(projection.Values, "reminderOffsets")
+		if _, err = tx.repeatTemplate(projection); !errors.Is(err, records.ErrForbidden) {
+			t.Errorf("masked reminders must block recurrence, got %v", err)
+		}
+		projection.Values["reminderOffsets"] = offsets
 		delete(projection.Values, tagField)
 		if _, err = tx.repeatTemplate(projection); !errors.Is(err, records.ErrForbidden) {
 			t.Errorf("a masked, nonempty system tag field must block recurrence, got %v", err)
@@ -533,9 +539,119 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		}
 	}
 	var reminders int
-	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_reminder'").Scan(&reminders); err != nil || reminders != 2 {
+	if err = f.pool.QueryRow(ctx, "SELECT count(*) FROM "+recordInbox+" WHERE category='task_reminder'").Scan(&reminders); err != nil || reminders != 4 {
 		t.Fatal(reminders, err)
 	}
+}
+
+func TestTaskRemindersCheckOffsets(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Call", "start": "2099-02-03T09:00:00Z", "reminderMinutes": 0})
+	for _, values := range []map[string]any{
+		{"reminderOffsets": []any{"0"}}, {"reminderOffsets": []any{"15", "15"}},
+		{"reminderOffsets": []any{"-1"}}, {"reminderOffsets": []any{"525601"}},
+		{"reminderOffsets": []any{"001"}}, {"reminderOffsets": []any{"10 "}},
+		{"reminderOffsets": []any{"10.5"}}, {"reminderOffsets": []any{"+5"}},
+		{"reminderOffsets": []any{"20"}, "reminderMinutes": nil},
+		{"reminderOffsets": []any{"20"}, "start": nil},
+	} {
+		edit := tasks.Edit{ID: row.ID, Version: row.Version, Values: values}
+		if _, err := f.TaskPlan(ctx, f.admin, []tasks.Edit{edit}, true); !errors.Is(err, records.ErrInvalid) {
+			t.Fatalf("invalid preview accepted: %v, %v", values, err)
+		}
+	}
+	if _, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version,
+		Values: map[string]any{"reminderOffsets": []any{"525600"}}}); err != nil {
+		t.Fatal("valid reminder for an unassigned task", err)
+	}
+}
+
+func TestTaskRemindersFieldAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	user := discussionMember(t, repo, admin, "scheduler@example.com")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Scheduler", "key": "scheduler", "users": []any{map[string]any{"id": user.SubjectID}},
+	})
+	limits := map[string]metadata.AccessLevel{"reminderOffsets": metadata.AccessOwn}
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: limits},
+		{RoleID: role.ID, Action: "update", Scope: "all", FieldAccess: limits},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	row := fCreate(t, repo, admin, "Task", map[string]any{
+		"name": "Call", "start": "2099-02-03T09:00:00Z", "reminderMinutes": 0, "reminderOffsets": []any{"15"},
+	})
+	view, err := repo.Get(ctx, user, "Task", row.ID)
+	if err != nil || view.Values["reminderMinutes"] != int64(0) {
+		t.Fatal(view, err)
+	}
+	if _, exposed := view.Values["reminderOffsets"]; exposed {
+		t.Fatal("additional reminders must be hidden")
+	}
+	if _, err = repo.Update(ctx, user, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"reminderOffsets": []any{}}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("expected the field grant to block clearing hidden reminders", err)
+	}
+}
+
+func TestTaskRemindersCheckpointsAndCancellation(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Second).Add(30 * time.Minute)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Call", "start": start.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
+		"reminderMinutes": 0, "reminderOffsets": []any{"45", "60"},
+	})
+	check := func(delivered int, minutes int) {
+		t.Helper()
+		var due *time.Time
+		var n int
+		err := f.pool.QueryRow(ctx, "SELECT reminder_at,(SELECT count(*) FROM "+recordInbox+" WHERE record_id=$1 AND category='task_reminder') FROM "+taskState+" WHERE id=$1", row.ID).Scan(&due, &n)
+		if err != nil || n != delivered || (due == nil) != (minutes < 0) || due != nil && !due.Equal(start.Add(-time.Duration(minutes)*time.Minute)) {
+			t.Fatalf("got %d notifications and next %v, expected %d and offset %d: %v", n, due, delivered, minutes, err)
+		}
+	}
+	update := func(values map[string]any) {
+		t.Helper()
+		var err error
+		row, err = f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(done bool) {
+		t.Helper()
+		job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed || step.Done != done {
+			t.Fatal(step, err)
+		}
+		if _, err = f.RunTaskJob(ctx, job); !errors.Is(err, jobs.ErrLeaseLost) {
+			t.Fatal("repeated step", err)
+		}
+	}
+	check(0, 60)
+	run(false)
+	check(1, 45)
+	// Rearranging the rows must not deliver 60 again or lose the overdue 45.
+	update(map[string]any{"reminderMinutes": 60, "reminderOffsets": []any{"0", "45"}})
+	check(1, 45)
+	run(true) // stale generation
+	check(1, 45)
+	run(false)
+	check(2, 0)
+	update(map[string]any{"reminderOffsets": []any{"45"}})
+	check(2, -1)
+	start = start.Add(-time.Hour)
+	update(map[string]any{"start": start.Format(time.RFC3339)})
+	check(2, 60)
+	update(map[string]any{"reminderMinutes": nil, "reminderOffsets": []any{}})
+	run(true)
+	check(2, -1)
 }
 
 func TestTaskRecurrenceKeepsCRMTreeProtected(t *testing.T) {

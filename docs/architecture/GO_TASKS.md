@@ -321,7 +321,15 @@ Manual boards create the next task without reserving time. For a positive interv
 
 Insufficient capacity, a resource WIP limit or closed working hours put the new task in the [resource calendar backlog](GO_RESOURCES.md#browser-operations) with its shifted start, end and duration. No resource is occupied. An existing deadline shifts normally and the requested interval can anchor the series even without a deadline. New series still need an explicit anchor. A permissions failure or invalid reservation rolls back the job. A competing write can force the transaction to repeat the availability decision.
 
-An assignment can generate `task_assignment` in the recipient's [inbox](GO_COLLABORATION.md). Set `reminderMinutes` for a `task_reminder` that many minutes before the anchor. An active assignment with a deadline schedules a `task_digest` at 08:00 UTC on the due date. A recipient gets at most one digest signal per UTC day. Open the digest query to resolve the current list. Delivery and inbox reads recheck visibility. [Task workflow events](GO_WORKFLOWS.md#triggers-and-human-work) use the same journal as ordinary record changes.
+An assignment can generate `task_assignment` in the recipient's [inbox](GO_COLLABORATION.md). The assignee receives a separate `task_reminder` for each reminder on an open task. Each offset counts whole minutes before the schedule anchor. Zero means the anchor itself.
+
+Keep the first offset in the integer field `reminderMinutes`. The protected factory field `reminderOffsets` is a `string_array` of additional offsets in display order. A task with `{"reminderMinutes":15,"reminderOffsets":["60","0"]}` sends reminders one hour before the anchor, fifteen minutes before it and at the anchor. All offsets must be distinct and in the range 0 to 525600 inclusive. Additional offsets use decimal digits without signs, spaces or leading zeros. Send an empty list or null to clear the additional reminders. To remove all reminders, clear the first offset in the same write. Preview and save reject a nonempty list without a first offset.
+
+The standard schema upgrade adds a nullable column. Existing single reminders and queued jobs remain valid. A legacy import keeps distinct relative reminders for the assignee when their anchor matches the task schedule. It skips elapsed reminders and warns about unsupported rules.
+
+The worker stores the next pending instant in `task_state.reminder_at`. It commits delivery, cursor advancement and rescheduling of the same queue job together. A delayed worker catches up in chronological order. Editing or reordering reminders keeps an overdue pending step without replaying earlier deliveries. Removing a reminder, moving the anchor, changing the assignee, completing, cancelling or deleting the task invalidates the old schedule. An unassigned task retains its settings without sending reminders. Each recurrence copies the offsets using the same field permissions as the rest of the template.
+
+An active assignment with a deadline schedules a `task_digest` at 08:00 UTC on the due date. A recipient gets at most one digest signal per UTC day. Open the digest query to resolve the current list. Delivery and inbox reads recheck visibility. [Task workflow events](GO_WORKFLOWS.md#triggers-and-human-work) use the same journal as ordinary record changes.
 
 ## List boards and backlog
 

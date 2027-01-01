@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -105,13 +106,11 @@ func (p *RestorePlan) taskReminder(task any, row map[string]any) error {
 		return nil
 	}
 	values := property(task, "values")
-	if len(rules) != 1 || recipient != assignee || values["reminderMinutes"] != nil {
+	if recipient != assignee || values["reminderMinutes"] != nil || values["reminderOffsets"] != nil {
 		p.Warn("legacy_task_reminder")
 		return nil
 	}
-	// Go exposes one relative offset against the first of start, due and end.
-	// Do not turn an absolute or another user's alarm into an assignment alarm.
-	rule, _ := rules[0].(map[string]any)
+	// Only relative alarms with the same anchor keep their meaning.
 	anchor := ""
 	switch {
 	case values["startAt"] != nil:
@@ -121,16 +120,32 @@ func (p *RestorePlan) taskReminder(task any, row map[string]any) error {
 	case values["scheduledEndAt"] != nil:
 		anchor = "before_end"
 	}
-	if anchor == "" || rule["kind"] != anchor {
-		p.Warn("legacy_task_reminder")
-		return nil
+	seen := make(map[int64]bool)
+	var offsets []any
+	for _, raw := range rules {
+		rule, _ := raw.(map[string]any)
+		if anchor == "" || rule["kind"] != anchor {
+			p.Warn("legacy_task_reminder")
+			continue
+		}
+		number, ok := rule["minutes"].(json.Number)
+		minutes, err := number.Int64()
+		if !ok || err != nil || minutes < 0 || minutes > 43200 {
+			return SectionError("legacy_collaboration")
+		}
+		if seen[minutes] {
+			continue
+		}
+		if len(seen) == 0 {
+			values["reminderMinutes"] = number
+		} else {
+			offsets = append(offsets, strconv.FormatInt(minutes, 10))
+		}
+		seen[minutes] = true
 	}
-	number, ok := rule["minutes"].(json.Number)
-	minutes, err := number.Int64()
-	if !ok || err != nil || minutes < 0 || minutes > 43200 {
-		return SectionError("legacy_collaboration")
+	if len(offsets) > 0 {
+		values["reminderOffsets"] = offsets
 	}
-	values["reminderMinutes"] = number
 	return nil
 }
 

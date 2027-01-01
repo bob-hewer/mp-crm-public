@@ -111,7 +111,7 @@ func TestTransferCollaborationTaskSeries(t *testing.T) {
 		return item
 	}
 	reminder := func(id string) obj {
-		return obj{"task_id": id, "recipient": admin, "rules": []obj{{"kind": "before_deadline", "minutes": 20}}}
+		return obj{"task_id": id, "recipient": admin, "rules": []obj{{"kind": "before_deadline", "minutes": 5}, {"kind": "before_deadline", "minutes": 20}}}
 	}
 	const anchor = "2099-01-31T12:00:00Z"
 	const due = "2099-02-28T12:00:00Z"
