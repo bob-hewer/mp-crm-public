@@ -75,7 +75,7 @@ func (t *recordTx) checkTarget(v storage.Target) (bool, error) {
 		return false, t.checkAccess(ref, "attach", nil)
 	}
 	_, kind, ok := t.cat.RecordField(v.Object, v.Field)
-	if !ok || (kind.Component != "attachments" && kind.Component != "image") {
+	if !ok || (kind.Component != "attachments" && kind.Component != "image" && kind.Component != "rich_text") {
 		return false, records.ErrInvalid
 	}
 	newRecord := ref.ID == ""

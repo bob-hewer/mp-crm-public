@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/records"
 )
 
@@ -625,6 +626,20 @@ func TestOpenAPIRootRecordLimits(t *testing.T) {
 	for name, field := range map[string]string{"CapabilityRequest": "ids", "SelectionRequest": "exclude", "BatchCommand": "items"} {
 		if objectAt(t, schemas, name, "properties", field)["maxItems"] != float64(200) {
 			t.Errorf("wrong bound for %s.%s", name, field)
+		}
+	}
+}
+
+func TestOpenAPIDocumentNodes(t *testing.T) {
+	node := objectAt(t, openAPI(t), "components", "schemas", "DocumentNode", "properties", "type")
+	names, _ := node["enum"].([]any)
+	declared := document.Describe().Nodes
+	if len(names) != len(declared) {
+		t.Fatalf("OpenAPI has %d node types, record API has %d", len(names), len(declared))
+	}
+	for _, name := range declared {
+		if !slices.Contains(names, any(name)) {
+			t.Errorf("missing document node %s", name)
 		}
 	}
 }

@@ -37,6 +37,8 @@ For an `attachments` field submit the complete ordered array of unique IDs, incl
 
 Omitting the field leaves it untouched. Send `[]` to remove all files. Draft previews check each receipt. The [record transaction](../../mp-backend/internal/postgres/upload_binding.go) binds files only on successful save. Keep valid staged receipts across validation failures. Report `invalid_attachment` or `invalid_image` on the field. Refresh on `409 FILE_CONFLICT` before retrying. Never invent IDs to replace a lost receipt.
 
+To embed a file, stage it against the actual `rich_text` field. Put its UUID in a [media node](FIELD_VALUES_GO.md#versioned-documents), for example `{"type":"media","attrs":{"kind":"video","fileId":"efb08c13-034f-416a-b0a2-78bc4c05ab87"}}`. The record transaction binds each distinct ID once. Moving a block or copying it inside the same field preserves the binding. Removing the last occurrence releases it for cleanup. Copying an ID to a different record or field cannot confer ownership. Stage a new file there with the required grants. Editing plain text without bindings requires no file grants. The existing draft expiry and discard rules apply to all uncommitted media.
+
 ## Images and avatars
 
 For [avatars and covers in collections](GO_IMAGES.md#record-images-in-collections), use the returned variant ID. A thumbnail on a closed link needs [the source relation parameters](GO_IMAGES.md#avatars-on-closed-relations) on the byte download. Supply all three together. They apply only to `GET /attachments/{id}`.

@@ -23,7 +23,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	var catalog struct{ Revision string }
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, obj{"revision": catalog.Revision, "objects": obj{
-		"Asset":  obj{"fields": obj{"picture": obj{"type": "image", "settings": obj{"mode": "avatar"}}, "files": obj{"type": "attachments"}}},
+		"Asset":  obj{"fields": obj{"body": obj{"type": "rich_text"}, "picture": obj{"type": "image", "settings": obj{"mode": "avatar"}}, "files": obj{"type": "attachments"}}},
 		"Poster": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover"}}}},
 		"Task": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover",
 			"rules": obj{"visible": []obj{{"field": "name", "op": "eq", "value": "Hidden"}}}}}}},
@@ -84,12 +84,28 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 		t.Fatal(photo)
 	}
 	path := web.recordsPath("Asset")
+	// P0: repeated references share one claim. A document cannot adopt a
+	// receipt from another field, actor, or record.
+	rich := func(id string) obj {
+		media := obj{"type": "media", "attrs": obj{"kind": "image", "fileId": id}}
+		return obj{"schemaVersion": 1, "doc": obj{"type": "doc", "content": []obj{media, media}}}
+	}
+	rejectDocument := func(id string) {
+		web.call("POST", path, obj{"values": obj{"name": "Document", "body": rich(id)}}, 400, nil)
+	}
+	rejectDocument(file.ID)
+	inline := upload("body", buf.Bytes())
+	legacyGet("GET", "/api/v1/attachments/"+inline.ID, nil, 404)
 	web.call("POST", path, obj{"values": obj{"name": "bad", "files": []string{file.ID, rawID}}}, 400, nil)
 	tampered := *photo.Value
 	tampered.Image.Crop.Width = 1
 	web.call("POST", path, obj{"values": obj{"name": "bad", "picture": tampered}}, 400, nil)
 	var row records.Row
-	web.call("POST", path, obj{"values": obj{"name": "One", "files": []string{file.ID}, "picture": photo.Value}}, 201, &row)
+	web.call("POST", path, obj{"values": obj{"name": "One", "body": rich(inline.ID), "files": []string{file.ID}, "picture": photo.Value}}, 201, &row)
+	if !bytes.Equal(legacyGet("GET", "/api/v1/attachments/"+inline.ID, nil, 200), buf.Bytes()) {
+		t.Fatal("record media changed")
+	}
+	rejectDocument(inline.ID)
 	web.call("POST", path, obj{"values": obj{"name": "Two", "files": []string{file.ID}}}, 400, nil)
 	if !bytes.Equal(transfer("GET", base+"/"+file.ID, nil, 200), plain) {
 		t.Fatal("file changed")
@@ -108,7 +124,9 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	transfer("GET", base+"/"+file.ID, nil, 404)
 	transfer("GET", base+"/"+photo.Value.Image.Preview.ID, nil, 404)
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
-	checkRecordImages(t, web, row.ID, roleID, next.Value, buf.Bytes(), transfer, legacyGet)
+	checkRecordImages(t, web, row.ID, roleID, inline.ID, next.Value, buf.Bytes(), transfer, legacyGet)
+	web.call("PATCH", path+"/"+row.ID, obj{"version": row.Version, "values": obj{"body": nil}}, 200, &row)
+	transfer("GET", base+"/"+inline.ID, nil, 404)
 	checkTaskCover(t, web, transfer("POST", base+"?object=Task&name=art.png&field=banner", buf.Bytes(), 201))
 	comment := upload("$comment&recordId="+row.ID, plain)
 	tree := path + "/" + row.ID + "/attachment-tree"
@@ -133,14 +151,18 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 			t.Fatal(err)
 		}
 		transfer("GET", base+"/"+staged.ID, nil, 200)
-		values := obj{"name": "From draft", "files": []string{staged.ID}}
+		embedded := upload("body&draftId="+draft, buf.Bytes())
+		values := obj{"name": "From draft", "files": []string{staged.ID}, "body": rich(embedded.ID)}
 		web.call("POST", path, obj{"values": values}, 400, nil)
 		web.call("PATCH", prefix, obj{"revision": 1, "values": values}, 200, nil)
 		web.call("POST", prefix+"/save", obj{"revision": 2}, 201, nil)
 		transfer("GET", base+"/"+staged.ID, nil, 200)
+		transfer("GET", base+"/"+embedded.ID, nil, 200)
 		second := web.draft("Asset")
+		discarded := upload("body&draftId="+second, buf.Bytes())
 		abandoned := upload("files&draftId="+second, plain)
 		web.call("DELETE", path+"/drafts/"+second+"?revision=1", nil, 204, nil)
+		transfer("GET", base+"/"+discarded.ID, nil, 404)
 		transfer("GET", base+"/"+abandoned.ID, nil, 404)
 		transfer("POST", base+"?object=Asset&name=bad&field=files&draftId="+second, plain, 404)
 	}
@@ -209,7 +231,7 @@ func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, s
 	transfer("POST", path+"?object=Asset&field=files&name=sample&draftId="+records.NewID(), body, 400)
 }
 
-func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
+func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID, embedded string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
 	t.Helper()
 	type obj = map[string]any
 	const base = "/api/web/attachments"
@@ -349,6 +371,7 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID string
 			t.Fatal(err)
 		}
 	}
+	apiTransfer("GET", endpoint+embedded, nil, 403)
 	apiTransfer("GET", endpoint+small.ID, nil, 403)
 	for _, file := range []string{photo.ID, photo.Image.Preview.ID, preview.ID} {
 		apiTransfer("GET", endpoint+file+via+"asset", nil, 404)

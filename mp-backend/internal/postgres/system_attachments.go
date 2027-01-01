@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
@@ -146,7 +147,7 @@ func bindSystemFiles(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, data s
 			}
 		} else if field != storage.CommentField {
 			_, kind, ok := c.RecordField(object, field)
-			if !ok || kind.Component != "attachments" && kind.Component != "image" {
+			if !ok || kind.Component != "attachments" && kind.Component != "image" && kind.Component != "rich_text" {
 				return systemError("attachment")
 			}
 		}
@@ -186,7 +187,7 @@ func (data systemSnapshot) matchSystemFiles(c *metadata.Catalog, uploads map[str
 	for object, definition := range definitions.Objects {
 		for field, descriptor := range definition.Fields {
 			kind := definitions.FieldTypes[descriptor.Type]
-			if kind.Component != "attachments" && kind.Component != "image" {
+			if kind.Component != "attachments" && kind.Component != "image" && kind.Component != "rich_text" {
 				continue
 			}
 			for _, record := range data.Tables[systemObject(object)] {
@@ -195,9 +196,18 @@ func (data systemSnapshot) matchSystemFiles(c *metadata.Catalog, uploads map[str
 					continue
 				}
 				target := record.text("id")
-				if kind.Component == "attachments" {
+				if kind.Component == "attachments" || kind.Component == "rich_text" {
 					var ids []string
-					if json.Unmarshal(value, &ids) != nil {
+					if kind.Component == "rich_text" {
+						var raw any
+						if json.Unmarshal(value, &raw) != nil {
+							return false
+						}
+						// Preserve legacy documents that predate version validation.
+						// An invalid value cannot authorize any claims.
+						doc, _ := document.Parse(raw)
+						ids = doc.FileIDs()
+					} else if json.Unmarshal(value, &ids) != nil {
 						return false
 					}
 					for _, id := range ids {
