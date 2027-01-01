@@ -239,6 +239,73 @@ it('keeps hidden task names and status values out of the row and its controls', 
   expect(screen.queryByRole('button', { name: /Prepare notes/ })).toBeNull()
 })
 
+it('discloses open and completed tasks independently, including cancelled work', async () => {
+  const { wrapper, fetch } = setup('ru')
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    task,
+    { id: second, version: 1, values: { name: 'Delivered', status: 'completed' } },
+    { id: list, version: 1, values: { name: 'Abandoned', status: 'cancelled' } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  const open = await screen.findByRole('button', { name: 'Открытые', expanded: true })
+  const done = screen.getByRole('button', { name: 'Завершённые', expanded: false })
+  expect(screen.getByText('Prepare notes')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Delivered' })).toBeNull()
+  await userEvent.click(done)
+  expect(screen.getByText('Prepare notes')).toBeVisible()
+  expect(screen.getByText('Delivered')).toBeVisible()
+  await userEvent.click(open)
+  expect(screen.queryByRole('button', { name: 'Prepare notes' })).toBeNull()
+  expect(screen.getByText('Abandoned')).toBeVisible()
+  expect(done).toHaveAttribute('aria-expanded', 'true')
+})
+
+it('keeps completed descendants with their accessible root until switching to the flat list', async () => {
+  const { wrapper, fetch } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { id: list, version: 3, values: { name: 'Leaf', status: 'completed', parentTaskId: second } },
+    { id: second, version: 2, values: { name: 'Child', status: 'cancelled', parentTaskId: first } },
+    task,
+    { id: member, version: 2, values: { name: 'Private link', status: 'completed', parentTaskId: first },
+      relationAccess: { parentTask: { canOpen: false } } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  await screen.findByText('Prepare notes')
+  expect(screen.getByText('Leaf').closest('li')).toHaveAttribute('aria-level', '3')
+  expect(screen.queryByRole('button', { name: 'Private link' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
+  expect(screen.queryByRole('button', { name: 'Leaf' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Completed' }))
+  expect(screen.getByText('Leaf')).toBeVisible()
+  expect(screen.getByText('Child')).toBeVisible()
+  expect(screen.getByText('Private link').closest('li')).not.toHaveAttribute('data-parent')
+})
+
+it('keeps a closed child in the open section while its filtered root is on another page', async () => {
+  const { wrapper, fetch } = setup()
+  const fields = { ...descriptor.fields, parentTask: relation('parentTask', 'Task') }
+  fetch.mockImplementation(async (url, options) => {
+    if (url.endsWith('/schema')) return Response.json({ ...descriptor, fields })
+    if (url.endsWith('/views')) return Response.json(emptyViews)
+    if (!url.endsWith('/tasks/query')) return failures()
+    const { treeSections, offset } = JSON.parse(String(options.body))
+    if (!treeSections) return failures()
+    if (offset) return Response.json({ items: [task] })
+    return Response.json({ items: [
+      { id: second, version: 2, values: { name: 'Child', status: 'completed', parentTaskId: first } },
+    ], treeSections: { [second]: false }, nextOffset: 1 })
+  })
+  render(<Tasks {...props} catalog={[{ object: 'Task', navigation: false, actions: ['read'] }]} scope="all" open={vi.fn()} />, { wrapper })
+  const child = await screen.findByRole('button', { name: 'Child' })
+  expect(child.closest('li')).toHaveAttribute('aria-level', '1')
+  scrollToEnd()
+  await screen.findByText('Prepare notes')
+  expect(screen.getByRole('button', { name: 'Child' }).closest('li')).toHaveAttribute('aria-level', '2')
+  expect(screen.getByRole('button', { name: 'Completed' })).toHaveAttribute('aria-expanded', 'false')
+})
+
 it('nests visible tasks across pages and changes hierarchy through the list tab without offering drag or selection', async () => {
   const { wrapper, fetch } = setup()
   fetch.mockResolvedValueOnce(Response.json({ items: [
@@ -541,8 +608,9 @@ it('keeps the status label out of the task list when column options omit the cur
   loadTasks(() => failures(), 'all', { ...descriptor, fields: { ...descriptor.fields, status } },
     { ...task, values: { ...task.values, status: 'open' } })
   await screen.findByText('Prepare notes')
-  expect(screen.queryByText('Open')).toBeNull()
-  expect(screen.queryByText('open')).toBeNull()
+  const row = within(screen.getByRole('listitem'))
+  expect(row.queryByText('Open')).toBeNull()
+  expect(row.queryByText('open')).toBeNull()
 })
 
 it.each<{ field: string; values: RecordValues; allowed: string; revoked?: string }>([
@@ -943,6 +1011,7 @@ it.each([
     expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
   }, 'all', descriptor, current)
+  if (next === 'open') await userEvent.click(await screen.findByRole('button', { name: 'Completed' }))
   const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
   await waitFor(() => expect(checkbox).toBeEnabled())
   if (next === 'open') {
@@ -1181,6 +1250,7 @@ it.each([['open', 'Complete task', 'completed'], ['completed', 'Reopen task', 'o
       expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: target } }] })
       return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, status: target } }] })
     }, 'all', descriptor, { ...task, values: { ...task.values, status } })
+    if (status === 'completed') await click('Completed')
     await click('Task actions · Prepare notes')
     await click(label, 'menuitem')
     await waitFor(() => expect(commands).toEqual([...(target === 'open' ? [] : ['POST tasks/preview']), 'POST tasks/apply']))

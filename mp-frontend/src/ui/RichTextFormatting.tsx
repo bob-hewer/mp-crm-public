@@ -21,7 +21,7 @@ const tools = [
   ['blockquote', IconBlockquote, (e: Editor) => e.chain().focus().toggleBlockquote().run()],
 ] as const
 
-export type RichTextLabels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undoEdit' | 'redoEdit' | 'formatting' | 'descriptionPlaceholder') => string
+export type RichTextLabels = (key: Parameters<BlockLabels>[0] | typeof tools[number][0] | 'undoEdit' | 'redoEdit' | 'formatting' | 'fieldCopyFailed' | 'descriptionPlaceholder') => string
 
 type LinkAction = { label: string; prompt: string }
 

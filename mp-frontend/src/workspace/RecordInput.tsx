@@ -103,7 +103,7 @@ export function RecordInput(props: RecordInputProps) {
   const complete = roles.length === field.attributes.length && roles.every(role =>
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
-  const readableControl = description || kind === 'checklist'
+  const readableControl = kind === 'rich_text' || kind === 'checklist'
   const tags = props.cardTags && kind === 'multi_enum'
   // Catalog commands need a real draft identity. The graph node's UUID
   // only becomes a record identity after the source card saves.

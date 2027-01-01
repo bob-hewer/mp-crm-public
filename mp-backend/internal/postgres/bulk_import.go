@@ -112,7 +112,7 @@ func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*p
 		}
 		plan := g.nodes[root.ID]
 		for key := range plan.data.Columns {
-			if _, ft, ok := t.cat.RecordField(object, key); ok && (ft.Component == "image" || ft.Component == "attachments") {
+			if _, ft, ok := t.cat.RecordField(object, key); ok && (ft.Component == "image" || ft.Component == "attachments" || ft.Component == "rich_text") {
 				return nil, nil
 			}
 		}

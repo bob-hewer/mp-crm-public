@@ -372,7 +372,13 @@ The [value codec](../../mp-backend/internal/core/document/document.go) checks th
 
 | Node | Children and attributes |
 | --- | --- |
-| `doc`, `blockquote` | One or more blocks. Blocks can be paragraphs, headings, quotes, code blocks, horizontal rules or lists. |
+| `doc`, `blockquote`, `column` | One or more blocks. Blocks can be paragraphs, headings, quotes, code blocks, horizontal rules, lists, `columns`, `table`, `media` or `youtube`. |
+| `columns` | Two, three or four `column` children in reading order. |
+| `table` | One or more `tableRow` children with equal cell counts. |
+| `tableRow` | One or more `tableCell` or `tableHeader` children. |
+| `tableCell`, `tableHeader` | One or more blocks. Optional Tiptap defaults are `colspan: 1`, `rowspan: 1`, `colwidth: null` and `align: null`. |
+| `media` | A leaf. Set `attrs.kind` to `image`, `audio` or `video`. Supply exactly one non-null source, either `fileId` from a [staged upload](GO_ATTACHMENTS.md#stage-a-file) or a direct `src` beginning with `https://` under the link URL restrictions below. |
+| `youtube` | A leaf. Only `attrs.videoId` is accepted, with exactly 11 ASCII letters, digits, hyphens or underscores. |
 | `paragraph`, `heading` | Zero or more text, hard break or mention nodes. A heading requires integer `attrs.level` from 1 through 6. |
 | `bulletList`, `orderedList` | One or more `listItem` children. An ordered list can set integer `attrs.start` from 0 through 10,000 and `attrs.type` to `1`, `a`, `A`, `i` or `I` as a string. |
 | `taskList` | One or more `taskItem` children. |
@@ -383,6 +389,8 @@ The [value codec](../../mp-backend/internal/core/document/document.go) checks th
 | `text` | Nonempty UTF-8 text. Optional marks are unique by type. |
 
 Text marks are `bold`, `italic`, `strike`, `underline`, `code` and `link`. Inline code must be the only mark on that span. A link requires `attrs.href` of up to 4,096 bytes. Use an HTTP or HTTPS URL with host and without user information, or a local `/records/{Object}/{uuid}` path. Spaces, controls, backslashes and angle brackets are rejected. An optional title takes up to 1,000 Unicode code points. Target can be `_blank` or `_self`, rel can be `noopener noreferrer` or `noopener noreferrer nofollow`, and class may only be null. Record permissions still apply when following a link.
+
+These nodes extend version 1. Upgrade readers before writing new blocks. Plain text, previews and [search](GO_METADATA.md#global-search-fields) visit visible text in column and cell order, including code. File IDs and media URLs contribute no searchable text. Record history keeps the structured value under normal access checks. Historical IDs grant no right to retrieve detached files. Conversion flattens layouts and omits media from Markdown, reporting the round-trip loss while returning the complete original document.
 
 A value saved by an older system can fail the current validation rules. An authorized record read omits that field and returns `invalid_document` as a warning. The original remains in storage. Convert an exported original separately and review any warnings before replacing the value.
 

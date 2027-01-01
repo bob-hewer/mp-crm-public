@@ -3965,6 +3965,14 @@
               "heading",
               "blockquote",
               "codeBlock",
+              "columns",
+              "column",
+              "table",
+              "tableRow",
+              "tableCell",
+              "tableHeader",
+              "media",
+              "youtube",
               "horizontalRule",
               "bulletList",
               "orderedList",
@@ -3978,7 +3986,7 @@
           },
           "attrs": {
             "type": "object",
-            "description": "Type-specific attributes only. Heading requires level 1..6. Mention requires a canonical UUID."
+            "description": "Type-specific attributes only. Heading requires level 1..6. Mention requires a canonical UUID. Media requires kind (image, audio, video) and one source (HTTPS src or attachment fileId). YouTube requires an 11-character videoId."
           },
           "text": {
             "type": "string",

@@ -221,6 +221,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				return imported
 			}
 		}
+		if err := reconcileWorkflowAssignments(ctx, tx, c); err != nil {
+			return err
+		}
 		// An archive can supply its own boards. Resolve missing owners only
 		// after those records and their links are present. Exercise the same
 		// inserts before rolling back a successful archive preview.

@@ -492,7 +492,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish", "/admin/outgoing/preview", "/admin/outgoing/test"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-tasks/{id}/cancel", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish", "/admin/outgoing/preview", "/admin/outgoing/test"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -525,7 +525,7 @@ func TestWebContract(t *testing.T) {
 	for name, extra := range map[string]obj{
 		"WorkflowEntry":  {"diagnostic": ref("DiagnosticEvent"), "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
 		"WorkflowLaunch": {"inline": obj{"type": "boolean"}},
-		"WorkflowRun": {"waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
+		"WorkflowRun": {"taskId": ref("RecordId"), "waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},
 			"actorLabel": obj{"type": "string"}, "canControl": obj{"type": "boolean"},
 			"taskMove": obj{"type": "object", "additionalProperties": false, "required": []string{"field"}, "properties": obj{
@@ -630,6 +630,11 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
+	props := schemas["Record"]["properties"].(obj)
+	if dump(props["workflowTask"]) != dump(obj{"type": "object", "additionalProperties": false, "properties": obj{"runId": ref("RecordId"), "canCancel": obj{"type": "boolean"}}}) || public.Components.Schemas["Record"]["properties"].(obj)["workflowTask"] != nil {
+		t.Fatal("workflow assignment controls must be browser-only")
+	}
+	delete(props, "workflowTask")
 	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
 		properties := schemas[name]["properties"].(obj)
 		if dump(properties["columnRules"]) != dump(ref("TaskColumnRules")) || public.Components.Schemas[name]["properties"].(obj)["columnRules"] != nil {

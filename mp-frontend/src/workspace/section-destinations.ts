@@ -27,7 +27,8 @@ export function sectionPath(area: Area, target: Destination, access: {
   if (area === 'crm' && object === 'dashboard') return '/dashboard'
   if (area === 'tasks' && object === 'tasks' && access.tasks) {
     if (!section) return '/tasks'
-    if (taskScopes.includes(section) || z.guid().safeParse(section).success ||
+    if (/^tag-[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(section) || section.startsWith('filter-') && z.guid().safeParse(section.slice(7)).success ||
+      taskScopes.includes(section) || z.guid().safeParse(section).success ||
       section.startsWith('crm-') && access.taskSource(section.slice(4))) return '/tasks/' + section
     return
   }

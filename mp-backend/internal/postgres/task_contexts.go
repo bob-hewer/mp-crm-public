@@ -67,7 +67,7 @@ func (t *recordTx) taskContextLink(id string) (taskLink, error) {
 func (t *recordTx) taskContextAt(id string, changes map[string]any) (taskLink, error) {
 	args := []any{id}
 	read := t.scopeFilter("Task", t.decisions["Task"], "read", &args)
-	parent := t.visibleTaskParent(&args)
+	parent := t.visibleTaskAttribute("parentTaskId", &args)
 	parentID := "o." + attr("parentTaskId")
 	if value, changed := changes["parentTaskId"]; changed {
 		parentID = "(CASE WHEN o.id=$1 THEN " + addArg(&args, value) + "::uuid ELSE " + parentID + " END)"

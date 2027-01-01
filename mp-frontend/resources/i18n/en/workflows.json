@@ -307,6 +307,8 @@
   "workflows.user": "Specific user",
   "workflows.binding": "Reference or formula",
   "workflows.assignSelf": "Assign to me",
+  "workflows.taskTemplate": "Task template",
+  "workflows.actionText": "Action text",
   "workflows.taskTitle": "Task title",
   "workflows.taskDescription": "Task description",
   "workflows.approveLabel": "Approve label",

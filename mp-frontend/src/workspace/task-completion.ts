@@ -1,6 +1,7 @@
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow } from '../records'
+import { AnswerAssignment } from './assignment-answer'
 import { quiet, useSubject } from './runtime'
 import { fieldVisible, options, type Schema } from './schema'
 import { canPlanTaskField, editableTaskField, taskName, refreshTaskViews, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
@@ -79,6 +80,7 @@ export function useTaskLock() {
 
 export function useTaskToggle(options: ToggleOptions) {
   const client = useQueryClient()
+  const answer = useContext(AnswerAssignment)
   const { mutationKey, pending, locked, project } = useTaskLock()
   const [failure, setFailure] = useState<Toggle & { error: Error }>()
   const latest = useRef(options)
@@ -125,6 +127,13 @@ export function useTaskToggle(options: ToggleOptions) {
   })
   function toggle(target: Toggle) {
     if (locked(target.id)) return
+    const current = latest.current.current(target.id).row
+    if (current?.workflowTask) {
+      if (current.workflowTask.runId && current.version === target.version && target.status === 'completed') {
+        answer({ id: current.workflowTask.runId, taskId: current.id })
+      }
+      return
+    }
     const row = authorized(target)
     if (!row) return
     setFailure(undefined)
@@ -146,7 +155,7 @@ export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, g
   if (!schema || typeof row.values.status !== 'string') return
   const state = taskCompletion(schema, row)
   if (!state || !fieldVisible(schema.fields.status, 'list')) return
-  const disabled = pending || busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
+  const disabled = pending || busy || (row.workflowTask ? !row.workflowTask.runId : !state.available || !canPlanTaskField(schema, row, grant, 'status'))
   return {
     dark, pending, label: text(state.mode) + ' · ' + taskName(row), checked: state.checked, cancelled: state.cancelled, disabled,
     onChange(checked: boolean) {

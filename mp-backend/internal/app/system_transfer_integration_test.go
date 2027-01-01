@@ -180,7 +180,7 @@ func TestSystemTransferAttachments(t *testing.T) {
 	web := systemFileClient(t, source)
 	var revision struct{ Revision string }
 	web.call("GET", "/api/web/admin/metadata", nil, 200, &revision)
-	web.call("POST", "/api/web/admin/metadata", obj{"revision": revision.Revision, "objects": obj{"Evidence": obj{"fields": obj{"files": obj{"type": "attachments"}}}}}, 200, nil)
+	web.call("POST", "/api/web/admin/metadata", obj{"revision": revision.Revision, "objects": obj{"Evidence": obj{"fields": obj{"files": obj{"type": "attachments"}, "body": obj{"type": "rich_text"}}}}}, 200, nil)
 	upload := func(field, data string) storage.Attachment {
 		var file storage.Attachment
 		b := transferSystemFile(t, web, "POST", "?object=Evidence&name=sample.txt&field="+field, data, 201)
@@ -190,9 +190,12 @@ func TestSystemTransferAttachments(t *testing.T) {
 		return file
 	}
 	file := upload("files", "private copy")
+	inline := upload("body", "media bytes")
+	media := obj{"type": "media", "attrs": obj{"kind": "video", "fileId": inline.ID}}
+	doc := obj{"schemaVersion": 1, "doc": obj{"type": "doc", "content": []obj{media, media}}}
 	path := web.recordsPath("Evidence")
 	var row records.Row
-	web.call("POST", path, obj{"values": obj{"name": "Evidence", "files": []string{file.ID}}}, 201, &row)
+	web.call("POST", path, obj{"values": obj{"name": "Evidence", "files": []string{file.ID}, "body": doc}}, 201, &row)
 	comment := upload("$comment&recordId="+row.ID, "attached to a comment")
 	thread := path + "/" + row.ID + "/comments"
 	commentID := records.NewID()
@@ -216,7 +219,7 @@ func TestSystemTransferAttachments(t *testing.T) {
 	var review transfer.NativeReview
 	destination.call("POST", systemRoute+"preview", body, 200, &review)
 	body["digest"] = review.Digest
-	// Failure after both files reached the provider must roll back IAM,
+	// Failure after all files reached the provider must roll back IAM,
 	// model and bindings. A new preview can safely retry the same package.
 	if _, err := target.pool.Exec(target.ctx, "ALTER TABLE mpcrm_records.uploads ADD CONSTRAINT reject_system_file CHECK (bound_to IS NULL)"); err != nil {
 		t.Fatal(err)
@@ -231,13 +234,18 @@ func TestSystemTransferAttachments(t *testing.T) {
 	body["digest"] = review.Digest
 	destination.call("POST", systemRoute+"apply", body, 200, nil)
 	restored := loginAfterTransfer(t, destination, source.credentials)
-	restored.get("Evidence", row.ID)
+	restoredRow := restored.get("Evidence", row.ID)
+	before, _ := json.Marshal(doc)
+	after, _ := json.Marshal(restoredRow.Values["body"])
+	if string(before) != string(after) {
+		t.Fatalf("document claims changed during restore: %s", after)
+	}
 	var page records.CommentPage
 	restored.call("GET", thread, nil, 200, &page)
 	if len(page.Items) != 1 || page.Items[0].ID != commentID || !slices.Equal(page.Items[0].Attachments, []string{comment.ID}) {
 		t.Fatal(page)
 	}
-	for id, want := range map[string]string{file.ID: "private copy", comment.ID: "attached to a comment"} {
+	for id, want := range map[string]string{file.ID: "private copy", inline.ID: "media bytes", comment.ID: "attached to a comment"} {
 		if string(transferSystemFile(t, restored, "GET", "/"+id, "", 200)) != want {
 			t.Fatal("wrong attachment", id)
 		}

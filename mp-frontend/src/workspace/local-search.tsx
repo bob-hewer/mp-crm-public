@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { LiveQuery } from '../record-live'
 import type { TableScroll } from '../ui/records/table-window'
+import type { TagSelection } from './RecordTagFilters'
 import type { Preset } from './filter-model'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
 import { LocalSearch } from '../ui/shell/ShellSearch'
@@ -10,7 +11,7 @@ export type ListPosition = TableScroll & { pages?: { criteria: string; starts: n
 type ListQuery = {
   entry: string
   revision: string
-  filters: { filter?: object; quick?: Preset[] }
+  filters: { filter?: object; quick?: Preset[]; assigned?: TagSelection }
   tags: Record<string, Preset[]>
   sort?: { key: string; order?: LiveQuery['sort'] }
   view: string

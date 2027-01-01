@@ -26,6 +26,7 @@ type LineProps = {
   topRight?: readonly ReactNode[]
   bottomRight?: readonly ReactNode[]
   workspace?: boolean
+  muted?: boolean
   endBadge?: ReactNode
   notice?: string
   onOpen: () => void
@@ -33,12 +34,12 @@ type LineProps = {
   completion?: LineCheck
 }
 
-function lineCheck(control?: LineCheck) {
+function lineCheck(control?: LineCheck, muted?: boolean) {
   return control && (
     <div className="flex w-control-md shrink-0 justify-center">
       <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: control.dark }} label={control.label}
         checked={control.checked} pending={control.pending} indicator={control.cancelled ? 'cross' : undefined}
-        checkedTone={control.cancelled ? 'neutral' : undefined} disabled={control.disabled} onCheckedChange={control.onChange}>{false}</CheckboxControl>
+        checkedTone={muted || control.cancelled ? 'neutral' : undefined} disabled={control.disabled} onCheckedChange={control.onChange}>{false}</CheckboxControl>
     </div>
   )
 }
@@ -55,10 +56,10 @@ function rightFields(fields?: readonly ReactNode[]) {
 }
 
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount,
-  tags, topRight, bottomRight, workspace, endBadge, notice, onOpen, selection, completion }: LineProps) {
+  tags, topRight, bottomRight, workspace, muted, endBadge, notice, onOpen, selection, completion }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
-      <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium text-role-primary
+      <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium ${muted ? 'text-muted' : 'text-role-primary'}
         ${completion?.checked && !completion.cancelled ? 'line-through' : 'no-underline'}`}
         onClick={onOpen}>{title}</Button>
     } />
@@ -67,9 +68,9 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   // Align the branch button's leading icon slot with the checkbox glyph.
   const branchInset = 'ps-[calc((var(--spacing-control-md)-var(--spacing-icon-sm))/2)]'
   if (workspace) {
-    return <div className="@container/line min-w-0 flex-1">
+    return <div data-muted-line={muted || undefined} className="@container/line min-w-0 flex-1">
       <div className="flex min-w-0 items-center gap-1.5 @sm/line:gap-[13px]">
-        {checkbox}{lineCheck(completion)}
+        {checkbox}{lineCheck(completion, muted)}
         {name}
         {date && <div className="ms-auto min-w-0 max-w-2/5 shrink-0 @md/line:max-w-1/2">{date}</div>}
       </div>
@@ -89,7 +90,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
     const controls = selection || completion
     return (
       <div className={`@container/line grid min-w-0 flex-1 items-center gap-1 whitespace-nowrap ${controls ? 'grid-cols-[auto_minmax(0,1fr)]' : 'grid-cols-1'}`}>
-        {controls && <div className="flex gap-1">{checkbox}{lineCheck(completion)}</div>}
+        {controls && <div className="flex gap-1">{checkbox}{lineCheck(completion, muted)}</div>}
         <div className="flex h-control-md min-w-0 items-center gap-2">
           {layout === 'singleLine' && branch}
           {icon && <span className="hidden shrink-0 text-muted @md/line:inline-flex">{icon}</span>}

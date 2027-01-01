@@ -18,10 +18,6 @@ export const buttonSchema = z.strictObject({
   variant: z.enum(['outline', 'solid', 'soft', 'ghost', 'link']).optional(),
 }).refine(button => !button.hideIcon || !button.icon && !button.iconOnly)
 export type WorkflowButton = z.infer<typeof buttonSchema>
-export const taskSchema = z.strictObject({
-  decision: z.enum(['approve', 'reject']).optional(), template: z.boolean().optional(),
-  title: z.string().optional(), description: z.string().optional(), approve: z.string().optional(), reject: z.string().optional(),
-})
 export type Parameters = z.infer<typeof parameters>
 export const stepGroups = {
   records: ['create', 'read', 'update', 'transition', 'compound-command'],
@@ -73,6 +69,11 @@ const binding = z.codec(
   },
 )
 const bindings = z.record(z.string(), binding)
+export const taskSchema = z.strictObject({
+  fields: bindings.optional(),
+  decision: z.enum(['approve', 'reject']).optional(), template: z.boolean().optional(),
+  title: z.string().optional(), description: z.string().optional(), approve: z.string().optional(), reject: z.string().optional(),
+})
 const httpEntry = z.strictObject({ key: binding, value: binding })
 export const httpPeriods = z.enum(['second', 'minute', 'hour'])
 export const maxHTTPBatchSize = 200

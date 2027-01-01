@@ -25,6 +25,7 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/actions/review/run", "POST", false, false},
 		{"/webhooks/review", "POST", false, true},
 		{"/admin/workflow-assignments", "GET", true, false},
+		{"/workflow-tasks/" + records.NewID() + "/cancel", "POST", true, false},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
 		{"/admin/workflow-actions", "GET", true, false},
@@ -94,6 +95,12 @@ func (p *workflowProbe) RespondWorkflow(_ context.Context, _ iam.Principal, _, _
 	return nil
 }
 
+func (p *workflowProbe) CancelWorkflowTask(_ context.Context, _ iam.Principal, id string, version int64) error {
+	p.key = id
+	p.draft.Revision = version
+	return nil
+}
+
 func TestWorkflowCommandBodies(t *testing.T) {
 	probe := &workflowProbe{}
 	handler := &Handler{Repository: probe}
@@ -120,6 +127,16 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	}
 	if err := call("POST", view, "", "opening"); err != nil || probe.view.Object != "Note" || probe.view.ID != viewID || probe.key != "opening" {
 		t.Fatal(probe.view, probe.key, err)
+	}
+	taskID := records.NewID()
+	cancelTask := "/workflow-tasks/" + taskID + "/cancel"
+	for _, bad := range []string{`{"version":3}`, `{"version":3,"confirm":false}`, `{"confirm":true}`} {
+		if call("POST", cancelTask, bad) == nil || probe.key == taskID {
+			t.Fatal("accepted unconfirmed cancellation", bad)
+		}
+	}
+	if err := call("POST", cancelTask, `{"version":3,"confirm":true}`); err != nil || probe.key != taskID || probe.draft.Revision != 3 {
+		t.Fatal("workflow task cancellation", probe.key, probe.draft.Revision, err)
 	}
 	const draft = "/admin/workflows/testAction"
 	const action = `{"revision":0,"definition":{"label":"Review","object":"Ticket","scope":"record","actionKey":"review","start":"","nodes":{}}}`

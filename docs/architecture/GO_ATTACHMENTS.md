@@ -37,6 +37,8 @@ For an `attachments` field submit the complete ordered array of unique IDs, incl
 
 Omitting the field leaves it untouched. Send `[]` to remove all files. Draft previews check each receipt. The [record transaction](../../mp-backend/internal/postgres/upload_binding.go) binds files only on successful save. Keep valid staged receipts across validation failures. Report `invalid_attachment` or `invalid_image` on the field. Refresh on `409 FILE_CONFLICT` before retrying. Never invent IDs to replace a lost receipt.
 
+To embed a file, stage it against the actual `rich_text` field. Put its UUID in a [media node](FIELD_VALUES_GO.md#versioned-documents), for example `{"type":"media","attrs":{"kind":"video","fileId":"efb08c13-034f-416a-b0a2-78bc4c05ab87"}}`. The record transaction binds each distinct ID once. Moving a block or copying it inside the same field preserves the binding. Removing the last occurrence releases it for cleanup. Copying an ID to a different record or field cannot confer ownership. Stage a new file there with the required grants. Editing plain text without bindings requires no file grants. The existing draft expiry and discard rules apply to all uncommitted media.
+
 ## Images and avatars
 
 For [avatars and covers in collections](GO_IMAGES.md#record-images-in-collections), use the returned variant ID. A thumbnail on a closed link needs [the source relation parameters](GO_IMAGES.md#avatars-on-closed-relations) on the byte download. Supply all three together. They apply only to `GET /attachments/{id}`.
@@ -73,13 +75,13 @@ Send `{}` for the first page. An order with an image, receipts, a readable discu
 }
 ```
 
-Preserve server order. Image fields come first, then ordinary file fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
+Preserve server order. Image fields come first, then ordinary file fields, rich text fields, the discussion folder and business relations. Within a group the server orders folders by field key. A visible field can have an empty folder. By default the initial request reads metadata and access decisions without looking up folder contents. Personal profile avatars have their own API.
 
 When the URL root is a `Task`, the [repository](../../mp-backend/internal/postgres/attachment_tree.go) returns `maxDepth: 0`. The top level includes only that task's own readable file fields and discussion. The [count](../../mp-backend/internal/postgres/attachment_total.go) uses the same boundary. A parent, subtask, dependency or other linked record cannot contribute files through a task relation. A nonempty `path` returns 400. To see the files of a subtask, request that task as the root.
 
 The [file tree](../../mp-frontend/src/workspace/Activity.tsx) resolves folder captions from the localized schema of the record at the end of the current path. It reads a related schema only when that record is expanded. If the field has no caption, use the tree label, the localized catalog name of a single relation target when available, then the field key. Only the tree response determines which folders exist. Navigation continues to use the original keys.
 
-Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
+Send `{"field":"receipts"}` to open the order's receipts. The server lists saved originals in field order. An image folder has at most one original. A rich text folder has kind `attachments` and lists each uploaded original once, in order of first occurrence in the document. External links contribute no files. Prepared image sizes are available through the [image contract](GO_IMAGES.md#record-images-in-collections).
 
 ### Discussion files
 

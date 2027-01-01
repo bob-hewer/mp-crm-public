@@ -37,6 +37,8 @@ Changing the selection invalidates the previous confirmation. After changing a m
 
 The [native package](../../mp-backend/internal/core/transfer/native.go) contains logical definitions, source record UUIDs and writable values. Selective export includes authored overrides of open factory objects. Factory originals, protection rules, accounts, credentials, histories, personal views and attachment contents stay outside this package. Treat the file as confidential because its record values, selected permissions and automation inputs are readable. The [record adapter](../../mp-backend/internal/core/transfer/native_rows.go) leaves system tags and their dictionary local to each installation. It omits tags on export and ignores incoming tag values before matching records. Generated and calculated outputs are recomputed by the destination. All field types and other platform facilities used by a definition must already exist there. New objects follow the destination's ordinary [role initialization](ACL.md#role-templates-creation-and-migration).
 
+The selective package supports [structured documents](FIELD_VALUES_GO.md#versioned-documents), including external media. A document with local media IDs requires an encrypted whole-system package. Selective export or import of such a value reports `invalid_package_value` on the field. Whole-system preview verifies every referenced ID against its record, field and file bytes. Repeated uses of a single ID within one document travel together.
+
 ### Export a selection
 
 Send the definition keys and the record IDs independently to `/export`. This example exports a customer and its order.

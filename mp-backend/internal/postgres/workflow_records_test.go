@@ -505,3 +505,38 @@ func TestWorkflowTaskBooking(t *testing.T) {
 		t.Fatal("stale resource resulted in a partial change", current, err)
 	}
 }
+
+func TestWorkflowTaskMoveAssignmentCanRetryAfterListRestore(t *testing.T) {
+	ctx := t.Context()
+	f := workflowDB(t)
+	list := fCreate(t, f.RecordRepository, f.admin, "TaskList", map[string]any{"name": "Review"})
+	board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", map[string]any{"name": "Target", "requireOutcome": true})
+	task := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Pending", "boardId": board.ID})
+	f.publish("resolve", fmt.Sprintf(`{"label":"Resolve","object":"Task","scope":"record","placements":["button"],"start":"move","nodes":{
+	"move":{"kind":"command","delivery":"inline","task":{"fields":{"listId":{"literal":%q}}},
+	"commands":[{"op":"update","object":"Task","id":{"ref":"context.id"},"version":{"ref":"context.version"},"values":{"status":{"literal":"completed"}}}]}}}`, list.ID))
+	if err := f.Delete(ctx, f.admin, "TaskList", list.ID, list.Version); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.StartWorkflow(ctx, f.admin, "resolve", "run", wf.Input{ID: task.ID}, "move")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if failed := f.run(run.ID); failed.Status != "failed" || failed.TaskID != "" || failed.Assignee != "" {
+		t.Fatal(failed)
+	}
+	if page, err := f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "all"}); err != nil || len(page.Items) != 1 || page.Items[0].Version != task.Version {
+		t.Fatal("partial move or assignment", page, err)
+	}
+	if _, err := f.Restore(ctx, f.admin, "TaskList", list.ID, list.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RespondWorkflow(ctx, f.admin, run.ID, "retry", wf.Answer{}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if waiting := f.run(run.ID); waiting.Status != "waiting" || waiting.TaskID == "" || waiting.TaskMove == nil || waiting.TaskMove.Field != "outcome" {
+		t.Fatal(waiting)
+	}
+}

@@ -405,3 +405,34 @@ func TestNativeRetiredCreationExceptions(t *testing.T) {
 func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[string]json.RawMessage, keepExisting []string, packaged map[string]json.RawMessage) (ImportDefinitions, error) {
 	return out.mergeSelected(current, objects, keepExisting, packaged, nil)
 }
+
+// P0: a selective package has no file store or ownership proof. Never
+// export a document with unusable references, or accept a borrowed claim.
+func TestPortableDocument(t *testing.T) {
+	c := entityCatalog(t, fstest.MapFS{"definition/objects/Article.json": {Data: []byte(`{"fields":{"body":{"type":"rich_text"}}}`)}})
+	attrs := map[string]any{"kind": "video", "src": "https://example.test/demo.mp4"}
+	value := map[string]any{"schemaVersion": 1, "doc": map[string]any{"type": "doc", "content": []any{map[string]any{"type": "media", "attrs": attrs}}}}
+	row := records.Row{ID: records.NewID(), Values: map[string]any{"name": "Portable", "body": value}}
+	if _, ok := zipValue("rich_text", value["doc"]); !ok {
+		t.Error("legacy ZIP rejected external media")
+	}
+	node, err := portableRow(c, access.Principal{}, "Article", row)
+	if err != nil || node.Values["body"] == nil {
+		t.Fatal(node, err)
+	}
+	var review NativeReview
+	if _, _, err := (NativeImport{}).resolve(c, []records.Node{node}, &review); err != nil {
+		t.Fatal(err)
+	}
+	delete(attrs, "src")
+	attrs["fileId"] = records.NewID()
+	if _, ok := zipValue("rich_text", value["doc"]); ok {
+		t.Error("legacy ZIP accepted a local file without a binding")
+	}
+	if _, err := portableRow(c, access.Principal{}, "Article", row); err == nil {
+		t.Error("selective export retained a local file")
+	}
+	if _, _, err := (NativeImport{}).resolve(c, []records.Node{node}, &review); err == nil {
+		t.Error("selective import accepted a local file")
+	}
+}

@@ -8,8 +8,8 @@ export type RecordHierarchy<T> = {
   completed?: (record: T) => boolean
   countLabel?: string
   toggleLabel: (record: T, expanded: boolean) => string
-  expandAllLabel: string
-  collapseAllLabel: string
+  expandAllLabel?: string
+  collapseAllLabel?: string
   rootLabel: string
   onParentChange?: (record: T, parent: T | undefined) => void
 }

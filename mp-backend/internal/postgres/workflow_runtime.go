@@ -42,7 +42,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 		return nil, records.ErrInvalid
 	}
 	sql := `SELECT key,version,actor::text,credential,status,node,iteration,coalesce(parent::text,''),cause,depth,
- coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
+ coalesce(task_id::text,''),coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
 	if lock {
 		sql += " FOR UPDATE"
 	}
@@ -50,7 +50,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	s.ID = id
 	var actor, key string
 	var raw []byte
-	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
+	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.TaskID, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *continuation) save(t *recordTx) error {
 		return records.ErrInvalid
 	}
 	_, err = t.Exec(t.ctx, `UPDATE `+workflowRuns+` SET status=$2,node=$3,iteration=$4,frame=$5,
- assignee=NULLIF($6,'')::uuid,wake_at=$7,attempt=$8,acl_revision=$9 WHERE id=$1`,
+ task_id=CASE WHEN $2='waiting' AND $6<>'' THEN task_id END,assignee=NULLIF($6,'')::uuid,wake_at=$7,attempt=$8,acl_revision=$9 WHERE id=$1`,
 		s.ID, s.Status, s.Node, s.iteration, raw, s.Assignee, s.WakeAt, s.attempt, s.revision)
 	return err
 }
@@ -253,7 +253,9 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 	if err = jobs.BeginAtomicStep(ctx); err != nil {
 		return jobs.Step{}, err
 	}
-	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
+	var preparingMove, moveRejected bool
+	finish := func(t *recordTx) error {
+		preparingMove = false
 		step = jobs.Step{Done: true, Processed: 1}
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
@@ -276,8 +278,17 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 		}
 		if s.eligible(ticket) {
-			if err := s.outcome(t, send, outcome); err != nil {
-				return err
+			if send == nil && !moveRejected {
+				var issue error
+				preparingMove, issue = s.requestTaskMoveInput(t, outcome)
+				if issue != nil {
+					return issue
+				}
+			}
+			if !preparingMove {
+				if err := s.outcome(t, send, outcome); err != nil {
+					return err
+				}
 			}
 		} else if send != nil && s.Status == "cancelled" {
 			// Cancellation cannot recall a request already in flight. Preserve
@@ -293,7 +304,14 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 		}
 		return finishReservedJobTx(ctx, t.Tx, j, step)
-	})
+	}
+	err = r.runMutation(ctx, p, "", finish)
+	if preparingMove && workflowRejection(err) {
+		// The prompt and any partial task writes rolled back together. Record
+		// the rejection on the original continuation under the same job lease.
+		outcome, moveRejected = err, true
+		err = r.runMutation(ctx, p, "", finish)
+	}
 	if err != nil {
 		return jobs.Step{}, err
 	}
@@ -331,9 +349,6 @@ func (s *continuation) bindHTTPResponse(t *recordTx, response workflows.HTTPResp
 }
 
 func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) error {
-	if wait, issue := s.requestTaskMoveInput(t, err); wait || issue != nil {
-		return issue
-	}
 	status, delivery := "failed", ""
 	if send != nil {
 		delivery = send.id

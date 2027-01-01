@@ -278,6 +278,7 @@ func TestQueryPageBound(t *testing.T) {
 		}
 	}
 	for _, row := range []records.Row{
+		{WorkflowTask: &records.WorkflowTask{RunID: records.NewID()}},
 		{Warnings: []records.FieldError{{Code: "test"}}},
 		{RuleStates: map[string]records.RuleState{"team": {}}},
 		{Values: map[string]any{"raw": json.RawMessage("null")}},

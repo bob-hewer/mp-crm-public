@@ -111,8 +111,8 @@ func (n Node) draftIssue() string {
 	if n.Mode != "" && (n.Kind != "call" || n.Mode != "inputs" && n.Mode != "context" || n.Mode == "context" && len(n.With) != 0) {
 		return "mode"
 	}
+	move := n.Kind == "command" && len(n.Commands) == 1 && n.Commands[0].MovesTask()
 	if n.Delivery != "" {
-		move := n.Kind == "command" && len(n.Commands) == 1 && n.Commands[0].MovesTask()
 		if n.Kind != "form" && !move || n.Delivery != "inline" && n.Delivery != "task" {
 			return "delivery"
 		}
@@ -161,7 +161,10 @@ func (n Node) draftIssue() string {
 	if n.Kind == "approval" && (n.Form["approved"].Kind != "" || n.Form["comment"].Kind != "") {
 		return "form"
 	}
-	if n.Kind != "form" && n.Kind != "approval" && n.Task != (Task{}) {
+	if n.Task.Fields != nil && !n.Task.Fields.validDraft() {
+		return "task"
+	}
+	if n.Kind != "form" && n.Kind != "approval" && !move && n.Task != (Task{}) {
 		return "task"
 	}
 	if utf8.RuneCountInString(n.Task.Title) > 256 || utf8.RuneCountInString(n.Task.Description) > 4096 {

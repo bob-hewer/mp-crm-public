@@ -88,6 +88,18 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 			return err
 		}
 	}
+	var bound bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass AND attname='task_id' AND NOT attisdropped)`, workflowRuns).Scan(&bound); err != nil {
+		return err
+	}
+	if !bound {
+		if !migrate {
+			return migrationNeeded("workflow assignments")
+		}
+		if _, err := tx.Exec(ctx, "ALTER TABLE "+workflowRuns+" ADD COLUMN task_id uuid; CREATE UNIQUE INDEX workflow_wait_task ON "+workflowRuns+"(task_id) WHERE task_id IS NOT NULL"); err != nil {
+			return err
+		}
+	}
 	if err := checkWorkflowVersions(ctx, tx, migrate); err != nil {
 		return err
 	}

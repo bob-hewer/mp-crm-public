@@ -178,7 +178,7 @@ export function useTaskHeader(props: Props) {
     schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
     current: id => {
       if (disabled || draft || !row?.version || row.id !== id ||
-        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
+        !schema.fields.status || !row.workflowTask && !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
       return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
     },
     saved: saved => {
@@ -204,7 +204,7 @@ export function useTaskHeader(props: Props) {
   const completion = taskCompletion(schema, completionChange.project(row))
   if (completion && (draft || typeof values.status === 'string')) {
     const { checked, mode, target } = completion
-    const disabled = locked || !completion.available || !writable('status')
+    const disabled = locked || (row.workflowTask ? !row.workflowTask.runId : !completion.available || !writable('status'))
     task.completionRef = snapshot && highlight(snapshot, 'status')
     task.completion = { checked, pending: completionChange.pending.has(row.id), indicator: completion.cancelled ? 'cross' : undefined,
       label: i18n._('tasks.' + mode), disabled, onCheckedChange() {
