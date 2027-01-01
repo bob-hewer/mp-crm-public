@@ -70,10 +70,19 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 				return err
 			}
 		}
+		out.Task.Fields = nil
+		if out.TaskID != "" {
+			if err := t.checkAccess(records.Ref{Object: "Task", ID: out.TaskID}, "read", nil); err != nil {
+				if !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
+					return err
+				}
+				out.TaskID = ""
+			}
+		}
 		if p.KeyID != "" {
 			out.Approval = false
 			out.TaskMove = nil
-			out.Delivery, out.Root = "", ""
+			out.Delivery, out.Root, out.TaskID = "", "", ""
 			out.Task = workflows.Task{}
 			out.Form = integrationParameters(out.Form)
 		}
@@ -405,7 +414,7 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 		// Use only the routed object, record ID, task copy and form schema. The caller never
 		// needs the execution inputs or other nodes to render a pending task.
 		const projection = `SELECT r.created_at,(SELECT count(*) FROM ` + workflowHistory + ` WHERE run_id=r.id),
-    r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
+    coalesce(r.task_id::text,''),r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
     v.definition->>'object',coalesce(r.frame->'context.id'->>'Data',''),
     v.definition->>'label',coalesce(v.definition->'nodes'->r.node->>'label',''),
     v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form',
@@ -420,7 +429,7 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 		out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.Run, error) {
 			var at time.Time
 			s := workflows.Run{Status: "waiting", Assignee: p.SubjectID, History: []workflows.Entry{}}
-			err := row.Scan(&at, &s.WaitRevision, &s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID,
+			err := row.Scan(&at, &s.WaitRevision, &s.TaskID, &s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID,
 				&s.ProcessLabel, &s.NodeLabel, &s.NodeKind, &s.Form, &s.Task, &s.Delivery, &s.Root)
 			created = append(created, at)
 			if s.NodeKind == "approval" {
@@ -440,6 +449,7 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 		// after the page and its current record permissions have been applied.
 		filtered := out[:0]
 		for i := range out {
+			out[i].Task.Fields = nil
 			if !out[i].Task.Template && out[i].Form != nil {
 				filtered = append(filtered, out[i])
 				continue
@@ -466,6 +476,9 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 			}
 			filtered = append(filtered, out[i])
 		}
+		if err := t.projectAssignmentIDs(filtered); err != nil {
+			return err
+		}
 		page.Items = filtered
 		visibleRuns := make([]*workflows.Run, len(filtered))
 		for i := range filtered {
@@ -479,13 +492,21 @@ func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Pri
 // A task can be addressed to somebody other than the executor. A template
 // grants no access to the latter's historical reads. For another reader,
 // project a referenced record again and require the exact visible version.
-func (s *continuation) renderTask(t *recordTx) (workflows.Task, error) {
+func (s *continuation) renderTask(t *recordTx) (task workflows.Task, err error) {
+	err = s.withTaskVisibility(t, func(visible func(string) bool) error {
+		task, err = s.Task.Render(s.frame, visible)
+		return err
+	})
+	return
+}
+
+func (s *continuation) withTaskVisibility(t *recordTx, render func(func(string) bool) error) error {
 	if t.actor.SubjectID == s.actor.SubjectID && s.actor.KeyID == "" {
 		err := s.authorize(t)
 		if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
-			return workflows.Task{}, err
+			return err
 		}
-		return s.Task.Render(s.frame, func(string) bool { return err == nil })
+		return render(func(string) bool { return err == nil })
 	}
 	reads := map[string]records.Row{}
 	var failure error
@@ -527,11 +548,11 @@ func (s *continuation) renderTask(t *recordTx) (workflows.Task, error) {
 		_, readable := row.Values[key]
 		return readable
 	}
-	task, err := s.Task.Render(s.frame, visible)
+	err := render(visible)
 	if failure != nil {
-		return workflows.Task{}, failure
+		return failure
 	}
-	return task, err
+	return err
 }
 
 func approvalForm(extra workflows.Parameters) workflows.Parameters {
@@ -632,6 +653,10 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
 			if err := s.checkAnswer(t, prefix); err != nil {
 				return err
 			}
+			t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
+			if err := t.finishAssignment(s.TaskID, "completed"); err != nil {
+				return err
+			}
 			n := s.d.Nodes[s.Node]
 			next := n.Next
 			decision := "answered"
@@ -669,16 +694,39 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
 			}
 			return s.advance(t, s.Node, s.iteration)
 		case "cancel":
-			if s.Status == "completed" || s.Status == "cancelled" || s.Parent != "" {
-				return records.ErrConflict
-			}
-			// Include effects of descendants that have already committed. Waiting
-			// for an answer or reading data alone requires no compensation.
-			var effected bool
-			if err := t.QueryRow(ctx, `WITH RECURSIVE tree(id) AS (
+			return s.cancel(t)
+		}
+		return records.ErrInvalid
+	})
+}
+
+func (s *continuation) cancel(t *recordTx) error {
+	if s.Status == "completed" || s.Status == "cancelled" || s.Parent != "" {
+		return records.ErrConflict
+	}
+	// Include effects of descendants that have already committed. Waiting
+	// for an answer or reading data alone requires no compensation.
+	var effected bool
+	rows, err := t.Query(t.ctx, `WITH RECURSIVE tree(id) AS (
+ SELECT id FROM `+workflowRuns+` WHERE id=$1 UNION ALL SELECT r.id FROM `+workflowRuns+` r JOIN tree ON r.parent=tree.id
+ ) SELECT task_id::text FROM `+workflowRuns+` JOIN tree USING(id) WHERE task_id IS NOT NULL ORDER BY task_id FOR UPDATE`, s.ID)
+	if err != nil {
+		return err
+	}
+	tasks, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
+	for _, task := range tasks {
+		if err := t.finishAssignment(task, "cancelled"); err != nil {
+			return err
+		}
+	}
+	if err := t.QueryRow(t.ctx, `WITH RECURSIVE tree(id) AS (
       SELECT id FROM `+workflowRuns+` WHERE id=$1 UNION ALL SELECT r.id FROM `+workflowRuns+` r JOIN tree ON r.parent=tree.id
     ), cancelled AS (
-       UPDATE `+workflowRuns+` SET status='cancelled',assignee=NULL,wake_at=NULL
+       UPDATE `+workflowRuns+` SET status='cancelled',assignee=NULL,task_id=NULL,wake_at=NULL
        WHERE id IN (SELECT id FROM tree) AND status NOT IN ('cancelled','completed')
     )
     SELECT EXISTS (SELECT FROM tree JOIN `+workflowRuns+` r USING(id)
@@ -686,22 +734,49 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
       JOIN `+workflowHistory+` h ON h.run_id=r.id
       WHERE h.status='delivered' OR (h.status='completed' AND
         v.definition->'nodes'->h.node->>'kind' IN ('command','compound-command')))`, s.ID).Scan(&effected); err != nil {
-				return err
-			}
-			var compensation string
-			if key := s.d.Compensation; key != "" && effected {
-				child, err := t.process(key, s.d.Children[key])
-				if err != nil {
-					return err
-				}
-				receipt, err := t.beginProcess(child, child.InitialFrame(), launch{Cause: "compensation:" + id, Depth: s.depth + 1})
-				if err != nil {
-					return err
-				}
-				compensation = receipt.ID
-			}
-			return s.remember(t, "cancelled", compensation, "")
+		return err
+	}
+	var compensation string
+	if key := s.d.Compensation; key != "" && effected {
+		child, err := t.process(key, s.d.Children[key])
+		if err != nil {
+			return err
 		}
-		return records.ErrInvalid
-	})
+		receipt, err := t.beginProcess(child, child.InitialFrame(), launch{Cause: "compensation:" + s.ID, Depth: s.depth + 1})
+		if err != nil {
+			return err
+		}
+		compensation = receipt.ID
+	}
+	return s.remember(t, "cancelled", compensation, "")
+}
+
+// A delegated inbox reader can answer without receiving a task identifier
+// when the task is outside the reader's current object, row or list grants.
+func (t *recordTx) projectAssignmentIDs(runs []workflows.Run) error {
+	byID := map[string]*workflows.Run{}
+	for i := range runs {
+		if id := runs[i].TaskID; id != "" {
+			byID[id] = &runs[i]
+			runs[i].TaskID = ""
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	if err := t.allow("Task", "read"); err != nil {
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	plan := t.baseSelection("Task")
+	stmt := "SELECT o.id::text" + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, sortedKeys(byID)) + "::text[]::uuid[])"
+	rows, err := t.Query(t.ctx, stmt, plan.args...)
+	if err != nil {
+		return err
+	}
+	var id string
+	_, err = pgx.ForEachRow(rows, []any{&id}, func() error { byID[id].TaskID = id; return nil })
+	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -35,10 +36,14 @@ type Query struct {
 	To            string                `json:"to,omitempty"`
 	Limit         int                   `json:"limit,omitempty"`
 	Offset        int                   `json:"offset,omitempty"`
+	TreeSections  bool                  `json:"treeSections,omitempty"`
 	IncludeTotal  bool                  `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {
+	if q.TreeSections && (q.GroupBy != "" || !slices.Contains(q.Fields, "status") || !slices.Contains(q.Fields, "parentTask")) {
+		return false
+	}
 	if q.ExcludeRoots && (q.Scope != "crm" || q.From == "") {
 		return false
 	}
@@ -179,12 +184,13 @@ type Column struct {
 }
 
 type Page struct {
-	ACL        int64         `json:"acl,omitempty"`
-	Columns    []Column      `json:"columns,omitempty"`
-	Items      []records.Row `json:"items"`
-	Unseen     []string      `json:"unseen,omitempty"`
-	NextOffset *int          `json:"nextOffset,omitempty"`
-	Total      *int64        `json:"total,omitempty"`
+	ACL          int64           `json:"acl,omitempty"`
+	Columns      []Column        `json:"columns,omitempty"`
+	Items        []records.Row   `json:"items"`
+	TreeSections map[string]bool `json:"treeSections,omitempty"`
+	Unseen       []string        `json:"unseen,omitempty"`
+	NextOffset   *int            `json:"nextOffset,omitempty"`
+	Total        *int64          `json:"total,omitempty"`
 }
 
 type Repository interface {

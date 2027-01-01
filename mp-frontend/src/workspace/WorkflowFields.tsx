@@ -307,7 +307,8 @@ export function TemplateField({ dark, label, value, change, insertLabel, kinds }
     insertLabel={insertLabel} clearLabel={t('clear')} fxLabel={t('formulaMode')} value={value} onValueChange={change} />
 }
 
-export function BindingField({ dark, label, value, change, kind, field, literal }: Props & {
+export function BindingField({ dark, label, value, change, kind, field, literal, allowFx }: Props & {
+  allowFx?: boolean
   value?: Binding; change: (value: Binding) => void; kind?: string; field?: FieldInfo
   literal?: NonNullable<ComponentProps<typeof ExpressionField>['filter']>['literal']
 }) {
@@ -351,7 +352,7 @@ export function BindingField({ dark, label, value, change, kind, field, literal 
   return <>
     <ExpressionField dark={dark} label={label} fieldType="dynamicFilter" widthUnits="full" fields={fields} formulas={formulas}
       clearLabel={t('clear')} fxLabel={t('formulaMode')} insertLabel={t(fx ? 'insertFormula' : 'insertField')}
-      filter={{ fx, emptyLabel: t('empty'), literal: reference ? undefined : literal ?? enter, onFxChange: next => {
+      filter={{ fx, allowFx, emptyLabel: t('empty'), literal: reference ? undefined : literal ?? enter, onFxChange: next => {
         setAlternate(value)
         change(alternate ?? (next ? { expression: '' } : blank()))
       } }}

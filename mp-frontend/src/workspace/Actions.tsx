@@ -2,6 +2,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { IconMathFunction, IconRoute, IconX } from '@tabler/icons-react'
 import { useContext, useRef, useState } from 'react'
 import { z } from 'zod'
+import { refreshLiveRecords } from '../record-live'
+import { refreshTaskViews } from './task-model'
 import { request, RecordRequestError, UnconfirmedWrite } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
@@ -32,7 +34,7 @@ export const actionSchema = receipt.extend({
 })
 export const runSchema = z.object({
   id: z.guid(), object: z.string(), recordId: z.guid().optional(), node: z.string(), process: name,
-  waitRevision: z.int().positive().optional(), recordLabel: z.string().optional(), processLabel: z.string().optional(),
+  taskId: z.guid().optional(), waitRevision: z.int().positive().optional(), recordLabel: z.string().optional(), processLabel: z.string().optional(),
   nodeLabel: z.string().optional(), nodeKind: z.string().optional(),
   status: z.enum(['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
   delivery: z.enum(['task', 'inline']).optional(), root: z.guid().optional(),
@@ -550,6 +552,10 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         await request('workflow-runs/' + task.id + '/answer', {
           method: 'POST', csrfToken, body: { node: task.node, waitRevision: task.waitRevision, values },
         })
+        if (task.taskId) {
+          refreshLiveRecords({ object: 'Task', csrfToken })
+          void refreshTaskViews(client)
+        }
         setAnswered(true)
         onAnswer?.()
         void refreshAssignments()

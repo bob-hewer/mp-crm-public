@@ -53,7 +53,7 @@ func TestTaskQueryWebContract(t *testing.T) {
 	if paths["$ref"] != "#/components/schemas/RelatedFields" || slices.Contains(query["required"].([]string), "relatedFields") {
 		t.Error("task projections must accept the shared optional related display paths", query)
 	}
-	for _, flag := range []string{"includeTotal", "deadlineWeek"} {
+	for _, flag := range []string{"includeTotal", "deadlineWeek", "treeSections"} {
 		include := query["properties"].(obj)[flag].(obj)
 		if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), flag) {
 			t.Error("task query flag must be opt-in", flag, query)
@@ -66,6 +66,10 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	if page["properties"].(obj)["columns"] == nil || page["properties"].(obj)["acl"] == nil {
 		t.Error("missing column counts, continuations or access revision")
+	}
+	sections, _ := page["properties"].(obj)["treeSections"].(obj)
+	if sections["type"] != "object" || sections["additionalProperties"].(obj)["type"] != "boolean" {
+		t.Error("missing task section hints", sections)
 	}
 	total := page["properties"].(obj)["total"].(obj)
 	if total["type"] != "integer" || total["minimum"] != 0 || slices.Contains(page["required"].([]string), "total") {

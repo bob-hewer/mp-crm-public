@@ -32,6 +32,8 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   const { t, problem, action, primary, i18n } = useLabels(dark)
   const retire = useContext(RetireCard)
   const path = 'records/' + schema.object + '/' + row.id
+  const cancellation = operation !== 'restore' && schema.object === 'Task' && row.workflowTask
+  const client = useQueryClient()
   const [fields, show] = useState<string[]>([])
   const [values, edit] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
@@ -72,6 +74,9 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     ...quiet,
     mutationFn: async (_retire: typeof retire) => {
       const { body, key: idempotencyKey } = preview.data!
+      if (cancellation) return request('workflow-tasks/' + row.id + '/cancel', {
+        method: 'POST', csrfToken, body: { confirm: true, version: body.version },
+      })
       if (operation === 'delete') return request(path + '?version=' + body.version, { method: 'DELETE', csrfToken, idempotencyKey })
       return request(operation === 'restore' ? 'records/' + schema.object + '/trash/' + row.id + '/restore' : path + '/archive',
         { method: 'POST', csrfToken, idempotencyKey, body })
@@ -80,6 +85,11 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     onSuccess(_, retireAtSubmission) {
       reset()
       refreshLiveRecords({ object: schema.object, csrfToken })
+      if (cancellation) {
+        for (const key of ['workflowAssignments', 'task-workspace', 'tasks', 'trash-overview']) {
+          void client.invalidateQueries({ queryKey: ['crm', key] })
+        }
+      }
       if (operation !== 'restore') retireAtSubmission(schema.object, row.id, true)
       done()
     },
@@ -145,8 +155,8 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     </Modal>}
     {preview.data && <MessageDialog open dark={dark} tone={restoring ? 'warning' : 'error'} title={t(operation)}
       busy={submit.isPending} icon={restoring ? undefined : IconTrash}
-      description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join('\u00a0×\u00a0')).join(', ') + ')'}
-      confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate(retire) } }}
+      description={(cancellation ? i18n._('tasks.cancelRunWarning') + ' ' : '') + t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join('\u00a0×\u00a0')).join(', ') + ')'}
+      confirm={{ label: cancellation ? i18n._('tasks.cancelRun') : t('confirm'), disabled: !!cancellation && (!cancellation.canCancel || operation !== 'delete'), onClick: () => { if (!submit.isPending) submit.mutate(retire) } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
     {!correcting && !!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {onDismiss && !correcting && !!error && <ButtonControl label={t('close')} appearance={action} onClick={cancel} />}

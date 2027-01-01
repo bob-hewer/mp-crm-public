@@ -26,6 +26,7 @@ export const recordRow = recordImages.extend({
   version,
   values: attributes,
   relatedValues: attributes.optional(),
+  workflowTask: z.object({ runId: z.guid().optional(), canCancel: z.boolean().optional() }).optional(),
   bookingActions: z.array(z.enum(['update', 'delete'])).optional(),
   bookingRestricted: z.boolean().optional(),
   warnings: z.array(issue).optional(),
@@ -268,7 +269,11 @@ const fileItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), id: record.shape.id, name: z.string(), size: z.int().nonnegative() }),
 ])
 const treePage = offsetPage.extend({ items: fileItem.array(), maxDepth: z.int().nonnegative() })
-export const taskPage = offsetPage.extend({ items: recordRow.array(), unseen: record.shape.id.array().optional() })
+export const taskPage = offsetPage.extend({
+  items: recordRow.array(),
+  unseen: record.shape.id.array().optional(),
+  treeSections: z.record(record.shape.id, z.boolean()).optional(),
+})
 
 export type AttachmentItem = z.infer<typeof fileItem>
 type CardSource = Pick<z.infer<typeof record>, 'object' | 'id' | 'csrfToken'>

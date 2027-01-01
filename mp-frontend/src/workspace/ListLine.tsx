@@ -16,7 +16,7 @@ import { RecordInput } from './RecordInput'
 import { catalogOnly, options, type FieldInfo, type Schema } from './schema'
 import { useCardDisplay } from './useCardRelations'
 
-type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion' | 'notice'> & {
+type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion' | 'notice' | 'muted'> & {
   row: RecordRow
   dark: boolean
   schema?: Schema

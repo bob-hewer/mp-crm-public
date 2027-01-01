@@ -991,6 +991,8 @@ test('human task templates display captions while retaining exact references aft
   iam.state = 'authenticated'
   iam.canManageTheme = true
   await configureOrders(page)
+  await targetSchema(page, 'Task')
+  await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [] } }))
   const definition = { label: 'Ask for review', scope: 'object', object, start: 'form1',
     parameters: { comment: { kind: 'text', label: 'Review note' } },
     nodes: { form1: { kind: 'approval', delivery: 'inline', task: { template: true, title: 'Review {{input.comment}}' } } } }
@@ -1001,18 +1003,21 @@ test('human task templates display captions while retaining exact references aft
   })
   await page.goto('/crm/workflows/ask')
   const inspector = page.getByRole('tabpanel', { name: 'Step settings' })
-  // The insertion controls become available when the lazy editors have their models.
-  const append = inspector.getByRole('button', { name: 'Append to description' })
-  await expect(inspector.getByRole('button', { name: 'Append to title' })).toBeEnabled({ timeout: 15_000 })
-  await expect(inspector.getByText('Input parameters.Review note', { exact: true })).toBeVisible()
-  await expect(append).toBeEnabled()
-  await append.click()
+  await inspector.getByRole('button', { name: 'Task template' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Task template' })
+  await expect(dialog.locator('.monaco-editor')).toHaveCount(0)
+  await expect(dialog.getByLabel('Task title', { exact: true })).toHaveValue('Review {{input.comment}}')
+  const action = dialog.getByLabel('Action text', { exact: true })
+  await action.fill('Before  after')
+  await action.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(7, 7))
+  await dialog.getByRole('button', { name: / · Action text$/ }).click()
   await page.getByRole('menuitem', { name: 'Input parameters' }).hover()
   await page.getByRole('menuitem', { name: 'Review note', exact: true }).click()
-  await expect(inspector.getByText('Input parameters.Review note', { exact: true })).toHaveCount(2)
+  await expect(action).toHaveValue('Before {input.comment} after')
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => saved).toMatchObject({ nodes: { form1: { task: {
-    title: 'Review {{input.comment}}', description: '{{input.comment}}', template: true,
+    title: 'Review {{input.comment}}', description: 'Before {input.comment} after', template: true,
   } } } })
 })
 

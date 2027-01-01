@@ -49,12 +49,13 @@ type Button struct {
 }
 
 type Task struct {
-	Template    bool   `json:"template,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Approve     string `json:"approve,omitempty"`
-	Reject      string `json:"reject,omitempty"`
-	Decision    string `json:"decision,omitempty"`
+	Fields      *Bindings `json:"fields,omitempty"`
+	Template    bool      `json:"template,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Description string    `json:"description,omitempty"`
+	Approve     string    `json:"approve,omitempty"`
+	Reject      string    `json:"reject,omitempty"`
+	Decision    string    `json:"decision,omitempty"`
 }
 
 type Parameters map[string]Parameter
@@ -373,6 +374,7 @@ type Run struct {
 	Node         string        `json:"node"`
 	Parent       string        `json:"parent,omitempty"`
 	Cause        string        `json:"cause,omitempty"`
+	TaskID       string        `json:"taskId,omitempty"`
 	Assignee     string        `json:"assignee,omitempty"`
 	Form         Parameters    `json:"form,omitempty"`
 	TaskMove     *TaskMoveForm `json:"taskMove,omitempty"`
@@ -421,6 +423,7 @@ type Repository interface {
 	WorkflowActions(context.Context, access.Principal) ([]Action, error)
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)
+	CancelWorkflowTask(context.Context, access.Principal, string, int64) error
 	RespondWorkflow(context.Context, access.Principal, string, string, Answer) error
 	WorkflowMonitor(context.Context, access.Principal, string, int) (Page[AssignmentSummary], error)
 	WorkflowAssignments(context.Context, access.Principal, InboxQuery) (Page[Run], error)

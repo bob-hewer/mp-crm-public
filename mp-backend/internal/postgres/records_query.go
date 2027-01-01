@@ -43,6 +43,9 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 		}
 		var err error
 		page, err = t.queryPage(object, q)
+		if err == nil && r.transaction == nil && object == "Task" {
+			return t.displayAssignments(page.Items)
+		}
 		if isCalculationOverflow(err) && (len(q.Filter) > 0 || q.FilterText != "") {
 			path := "/filter"
 			if q.FilterText != "" {

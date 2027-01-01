@@ -857,6 +857,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			}
 		}
 	}
+	if object == "Task" {
+		if err := t.projectAssignments(out); err != nil {
+			return nil, err
+		}
+	}
 	if object == "Task" && bookingColumn >= 0 {
 		for i := range out {
 			if out[i].BookingRestricted {

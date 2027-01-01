@@ -31,7 +31,12 @@ type RelationAccess struct {
 	CanOpen bool                     `json:"canOpen"`
 }
 
+type WorkflowTask struct {
+	RunID     string `json:"runId,omitempty"`
+	CanCancel bool   `json:"canCancel,omitempty"`
+}
 type Row struct {
+	WorkflowTask      *WorkflowTask             `json:"workflowTask,omitempty"`
 	ColumnRules       *ColumnRules              `json:"columnRules,omitempty"`
 	BookingActions    []string                  `json:"bookingActions,omitempty"`
 	BookingRestricted bool                      `json:"bookingRestricted,omitempty"`

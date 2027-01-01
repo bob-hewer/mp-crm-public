@@ -898,6 +898,8 @@ it('saves action appearance and human step instructions with the selected user I
     decide: { kind: 'approval', next: 'end', else: 'end', assignee: { ref: 'context.actor' } } } }
   mount(true, (path, init) => {
     if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition: body })
+    if (path === 'GET records/Task/schema') return Response.json({ object: 'Task', revision: 'r', maxHops: 1, fields: {} })
+    if (path === 'GET expressions/functions') return Response.json({ functions: [] })
     if (path === 'GET records/User/schema') return Response.json({ object: 'User', revision: 'r', maxHops: 1,
       titleField: 'name', fields: { name: { type: 'short_text', create: true, update: true,
         multiple: false, attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] } } })
@@ -929,14 +931,20 @@ it('saves action appearance and human step instructions with the selected user I
   await userEvent.click(appearance)
   expect(screen.getByLabelText('Button text')).toHaveValue('Check')
   fireEvent.click(await screen.findByLabelText('Approval', { selector: '.react-flow__node' }))
+  await click('Task template')
+  await screen.findByRole('dialog', { name: 'Task template' })
   fill('Task title', 'Review')
-  fill('Task description', 'Review terms')
+  fill('Action text', 'Review terms')
   fill('Approve label', 'Accept')
   fill('Reject label', 'Return')
   expect(screen.getByRole('combobox', { name: 'Assigned user' })).toHaveValue('Run initiator')
   await click('Clear')
   await userEvent.click(screen.getByRole('combobox', { name: 'Assigned user' }))
   await click('Alex', 'option')
+  await click('Apply')
+  await click('Task template')
+  expect(await screen.findByLabelText('Task title')).toHaveValue('Review')
+  await click('Apply')
   await click('Save')
   await screen.findByText('Draft saved')
   expect(saved).toBe(true)

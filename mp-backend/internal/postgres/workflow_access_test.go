@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -115,6 +117,9 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.publishACL(ctx, p, "Task", records.ObjectACL{Grants: []records.RoleGrant{grant, {RoleID: role.ID, Action: "delete", Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
 	note := fCreate(t, r, p, "Note", map[string]any{"name": "Visible"})
 	memo := fCreate(t, r, p, "PrivateMemo", map[string]any{"name": "Restricted"})
 	if _, err := f.Get(ctx, reviewer, "PrivateMemo", memo.ID); err == nil {
@@ -123,7 +128,7 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	f.publish("assign", fmt.Sprintf(`{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"note","nodes":{
 	"note":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"memo"},
 	"memo":{"kind":"read","object":"PrivateMemo","id":{"literal":%q},"fields":["name"],"next":"ask"},
-	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}"},"next":"done","else":"done"},
+	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}","fields":{"description":{"literal":{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"From {note.name}, {memo.name}"}]}]}}}}},"next":"done","else":"done"},
 	"done":{"kind":"end"}}}`, memo.ID, reviewer.SubjectID))
 	run, err := f.StartWorkflow(ctx, p, "assign", "run", wf.Input{ID: note.ID}, "request")
 	if err != nil {
@@ -139,6 +144,17 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	}
 	if detail, err := f.WorkflowRun(ctx, reviewer, run.ID); err != nil || detail.Task != inbox[0].Task {
 		t.Fatal("detail projection", detail, err)
+	}
+	row, err := f.Get(ctx, reviewer, "Task", inbox[0].TaskID)
+	description, _ := json.Marshal(row.Values["description"])
+	if err != nil || row.WorkflowTask == nil || row.WorkflowTask.CanCancel || row.Values["name"] != "Review Visible" || !strings.Contains(string(description), "From Visible, …") {
+		t.Fatal("ordinary card", row, err)
+	}
+	if err = f.CancelWorkflowTask(ctx, reviewer, row.ID, row.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an assignee with task deletion rights cancelled the run", err)
+	}
+	if err = f.RespondWorkflow(ctx, reviewer, run.ID, "answer", wf.Answer{Node: "ask", WaitRevision: inbox[0].WaitRevision, Values: map[string]any{"approved": true}}); err != nil {
+		t.Fatal("reviewer with no task update grant", err)
 	}
 }
 

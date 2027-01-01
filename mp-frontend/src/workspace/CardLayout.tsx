@@ -66,7 +66,7 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
   taskOwner?: string
   tasksEnabled?: boolean
   historyEnabled?: boolean
-  disabled?: boolean; publishing?: (busy: boolean) => void; focusComments?: string; stages?: ReactNode
+  disabled?: boolean; publishing?: (busy: boolean) => void; focusComments?: string; stages?: ReactNode; assignment?: ReactNode
 }
 
 const CardAnalyticsWidget = lazy(() => import('./CardAnalyticsWidget'))
@@ -815,6 +815,7 @@ export function CardLayoutContent({ source, fieldRef: bind, ...props }: Props & 
             })}
           </>,
         })}>
+        {props.assignment}
         {mainRows(fields, showDescription ? 'before' : undefined)}
         {legacyEditor && <div style={{ paddingInline: metrics.padding }}>{legacyEditor}</div>}
       </CardBody>

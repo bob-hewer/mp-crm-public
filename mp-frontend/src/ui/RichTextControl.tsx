@@ -13,7 +13,7 @@ import { useBlockMenu } from './RichTextBlocks'
 import StarterKit from '@tiptap/starter-kit'
 import { IconGripVertical } from '@tabler/icons-react'
 import { documentClasses, Formatting, type RichTextLabels } from './RichTextFormatting'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useEffect, useMemo, useRef, useState } from 'react'
 import type { FieldControl } from './CrmField'
 import { controlProps } from './control-appearance'
 import { useFieldContent } from './field-presentation'
@@ -42,7 +42,8 @@ function firstLine(block: Element) {
   } }
 }
 
-export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription, upload, onUploading }: FieldControl & {
+export function RichTextControl({ appearance, disabled, label, t, value, onValueChange, fillHeight, cardDescription, upload, onUploading, insertTextRef }: FieldControl & {
+  insertTextRef?: Ref<(text: string) => void>
   upload?: Upload
   onUploading?: () => () => void
   fillHeight?: boolean
@@ -158,6 +159,10 @@ export function RichTextControl({ appearance, disabled, label, t, value, onValue
       onValueChange(local.current)
     },
   })
+  useImperativeHandle(insertTextRef, () => (text: string) => {
+    if (!editor || disabled) return
+    editor.chain().focus().insertContent({ type: 'text', text }).run()
+  }, [editor, disabled])
   // With deferred creation the subscription still holds null until the first
   // transaction. Use the mounted editor for the initial empty paragraph too.
   const content = useEditorState({ editor, selector: () => {

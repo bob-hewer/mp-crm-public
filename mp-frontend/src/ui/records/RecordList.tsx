@@ -131,7 +131,8 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
       className={`${group ? 'border-t border-record-divider' : panel}
         ${workspace ? 'flex min-h-[55px] items-center' : ''}
-        ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
+        ${slot || branch?.dropParent ? 'bg-record-selection/10' : `bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5
+          has-[[data-muted-line]]:bg-elevated! has-[[data-muted-line]]:hover:bg-accented! has-[[data-muted-line]]:focus-within:bg-accented!`}
         ${branch ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
         ${dragSurface && label !== undefined ? 'cursor-grab [&_.tag-frame]:cursor-grab' : ''}
         ${branch?.dropParent ? 'inset-ring-2 inset-ring-record-selection/70' : ''}
@@ -188,7 +189,7 @@ function groupRecords<T>(data: readonly T[], grouping: RecordGrouping<T>) {
   return [...groups].sort(([, a], [, b]) => grouping.compare(a[0], b[0]))
 }
 
-export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseAllLabel: string }) {
+export function useBranchDisclosure(labels?: { expandAllLabel?: string; collapseAllLabel?: string }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   function toggle(ids: string[], collapse: boolean) {
     setCollapsed(previous => {
@@ -201,7 +202,7 @@ export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseA
     })
   }
   function controls(ids: string[]) {
-    if (!ids.length || !labels) return null
+    if (!ids.length || !labels?.expandAllLabel || !labels.collapseAllLabel) return null
     const allCollapsed = ids.every(id => collapsed.has(id))
     const Toggle = allCollapsed ? IconChevronsDown : IconChevronsUp
     return (
