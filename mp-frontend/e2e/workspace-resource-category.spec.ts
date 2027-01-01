@@ -133,6 +133,7 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
   })
   const objects = ['ResourceSection', 'PlanningResource', 'Task', ...(wip ? [] : ['Booking', 'Occupancy'])]
   const requests: string[] = []
+  let failSecondPage = true
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
     const req = route.request()
@@ -145,6 +146,9 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
       case '/ResourceSection/query': return reply({ items: [folder] })
       case '/PlanningResource/query': {
         expect(req.postDataJSON().filter).toEqual({ op: 'has', field: 'section', value: category })
+        if (req.postDataJSON().cursor === 'second' && failSecondPage) {
+          return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        }
         if (req.postDataJSON().cursor) return reply({ items: [resource(other, 'Second', category)] })
         return reply({ items: [resource(member, 'First', category), resource(other, 'Foreign', other)], nextCursor: 'second' })
       }
@@ -173,7 +177,13 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
   await expect(page.getByText(wip ? 'Tasks in progress limit (WIP) · 1' : 'Concurrent bookings · 1')).toBeVisible()
   await expect(page.getByText('Foreign')).toHaveCount(0)
   await page.getByRole('button', { name: 'Next resources' }).click()
+  const failure = page.getByRole('tabpanel').locator('[data-view-error=failed]')
+  await expect(failure).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Previous resources' })).toBeEnabled()
+  failSecondPage = false
+  await failure.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByRole('button', { name: 'Second', exact: true })).toBeVisible()
+  await expect(failure).toHaveCount(0)
   await page.getByRole('button', { name: 'Previous resources' }).click()
   await expect(first).toBeVisible()
   await page.setViewportSize({ width: 1650, height: 900 })

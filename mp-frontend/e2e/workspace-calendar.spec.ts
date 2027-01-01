@@ -79,6 +79,75 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await expect(page.getByText('Continuation', { exact: true })).toHaveCount(0)
 })
 
+test('a failed month stays selected and retries inside the calendar without replacing the toolbar', async ({ page }) => {
+  const requests: { from: string }[] = []
+  let fail = false
+  await page.route('**/api/web/presentation/calendar', route => {
+    const body = route.request().postDataJSON()
+    requests.push(body)
+    if (fail) return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    const start = new Date(Date.parse(body.from) + 10 * 86400000)
+    const row = { id, version: 3, values: { name: 'Selected month', start: start.toISOString(), end: new Date(+start + 3600000).toISOString() } }
+    return route.fulfill({ json: { scope, items: [{ source: 0, row, allDay: false }], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  const event = page.getByText('Selected month', { exact: true })
+  await expect(event).toBeVisible()
+  const bar = page.locator('[data-shell=filters]')
+  const next = bar.getByRole('button', { name: 'Next month' })
+  const title = bar.getByRole('heading', { level: 2 })
+  const initial = await title.textContent()
+  fail = true
+  await next.click()
+  const calendar = page.getByRole('region', { name: 'Calendar', exact: true })
+  const failure = calendar.locator('[data-view-error=failed]')
+  await expect(failure).toContainText('Could not complete the request')
+  await expect(failure).not.toContainText('404')
+  await expect(calendar.locator('.crm-calendar')).toBeHidden()
+  await expect(event).toHaveCount(0)
+  await expect(next).toBeEnabled()
+  await expect(title).not.toHaveText(initial!)
+  const month = await title.textContent()
+  const request = requests.at(-1)
+  expect(request?.from).not.toBe(requests[0].from)
+  fail = false
+  await failure.getByRole('button', { name: 'Refresh' }).click()
+  await expect(event).toBeInViewport()
+  await expect(failure).toHaveCount(0)
+  await expect(title).toHaveText(month!)
+  expect(requests.at(-1)).toEqual(request)
+})
+
+test('a calendar continuation retries its cursor from the alert and keeps the accepted events', async ({ page }) => {
+  const cursors: (string | undefined)[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    const { sources, from } = route.request().postDataJSON()
+    const { cursor } = sources[0].query
+    cursors.push(cursor)
+    if (cursor && cursors.length === 2) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    const start = new Date(Date.parse(from) + (cursor ? 11 : 10) * 86400000)
+    const row = { id: cursor ? resource : id, version: 3, values: {
+      name: cursor ? 'Later' : 'First', start: start.toISOString(), end: new Date(+start + 3600000).toISOString(),
+    } }
+    return route.fulfill({ json: { scope, items: [{ source: 0, row, allDay: false }], sources: [cursor ? {} : { nextCursor: 'next' }] } })
+  })
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await page.getByRole('button', { name: 'Load more events' }).click()
+  const alert = page.getByRole('alert')
+  const retry = alert.getByRole('button', { name: 'Refresh' })
+  await expect(retry).toBeVisible()
+  await expect(alert.getByRole('button', { name: 'Dismiss message' })).toHaveCount(0)
+  await expect(page.getByText('First', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-view-error]')).toHaveCount(0)
+  await retry.click()
+  await expect(page.getByText('Later', { exact: true })).toBeVisible()
+  await expect(page.getByText('First', { exact: true })).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  expect(cursors).toEqual([undefined, 'next', 'next'])
+})
+
 test('workspace progress follows the requested calendar range and ignores periodic refreshes', async ({ page }) => {
   await page.clock.install()
   const releases: (() => void)[] = []
@@ -535,6 +604,35 @@ test('global source visibility, field choices, layout and selected week survive 
   expect(calls.at(-1)).not.toHaveProperty('endField')
 })
 
+test('a global calendar failure keeps settings and date navigation active', async ({ page }) => {
+  await useMeetingCalendar(page)
+  const dates: string[] = []
+  let available = false
+  await page.route('**/api/web/presentation/calendar', route => {
+    dates.push(route.request().postDataJSON().from)
+    return available ? route.fulfill({ json: { scope, items: [], sources: [{}] } }) :
+      route.fulfill({ status: 503, json: { error: 'unavailable' } })
+  })
+  await page.goto('/crm/calendar')
+  const failure = page.locator('[data-view-error=failed]')
+  await expect(failure).toBeInViewport()
+  await expect(failure).toContainText('Service unavailable')
+  await page.getByRole('button', { name: 'Calendar settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Calendar settings' })
+  await expect(settings).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next month' }).click()
+  await expect.poll(() => dates.at(-1)).not.toBe(dates[0])
+  await expect(failure).toBeVisible()
+  const selected = dates.at(-1)
+  available = true
+  await failure.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.locator('.crm-calendar [data-date]').first()).toBeVisible()
+  await expect(failure).toHaveCount(0)
+  expect(dates.at(-1)).toBe(selected)
+})
+
 test('restores a reviewed selection of two resources using fresh resource rows', async ({ page }) => {
   const ids = [resource, id]
   const queries: string[][] = []
@@ -591,6 +689,9 @@ test('a rejected calendar drag reverts the event and submits only one move', asy
   await event.dragTo(page.locator('.crm-calendar [data-date]').nth(12), { steps: 14 })
   await expect(page.getByText(/The data has changed/)).toBeVisible()
   await expect.poll(() => event.evaluate(node => node.getBoundingClientRect().x)).toBeCloseTo(x, 0)
+  await page.getByRole('alert').getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(event).toBeVisible()
   expect(moves).toHaveLength(1)
   expect(moves[0]).toMatchObject({ id, object: 'Task', version: 3, startField: 'start', endField: 'end' })
 })

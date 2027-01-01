@@ -87,6 +87,7 @@ function restoreHeaderFocus(element: Element | null) {
 type TableProps<T extends object> = {
   label: string
   emptyLabel: ReactNode
+  failure?: ReactNode
   busy?: boolean
   foreground?: boolean
   data: T[]
@@ -117,7 +118,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, busy, foreground, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, isSelected, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, failure, busy, foreground, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, isSelected, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
@@ -225,7 +226,7 @@ export function RecordTable<T extends object>({
   const pageStart = virtual?.pageOnly ? virtual.offset ?? 0 : 0
   const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
-  const framed = !!pagination || virtual?.pageOnly
+  const framed = !!pagination || virtual?.pageOnly || !!failure
   const emptyWindow = virtual && !framed && !view.total
   // Separate borders stay visible under sticky cells. Paint each rule once.
   const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-transparent' : 'border-record-divider'
@@ -366,7 +367,7 @@ export function RecordTable<T extends object>({
               </TableRow>
             )
           })}
-          {!view.total && !!emptyLabel && (
+          {!failure && !view.total && !!emptyLabel && (
             <TableRow className="hover:bg-transparent">
               {/* A compact virtual table reserves one row below its header. */}
               <TableCell className={`text-center text-muted ${emptyWindow ? 'h-10 p-0' : 'p-6'}`}
@@ -396,9 +397,11 @@ export function RecordTable<T extends object>({
   // Keep the focused page button outside the scrolling rows so Tab cannot undo a scroll reset.
   // Compact tables share their top edge with the widget heading.
   const body = framed ? <div data-table-frame="" style={{ maxHeight: virtual?.height }}
-    className={`relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden ${pagination?.compact ? 'rounded-b-lg after:border-x after:border-b' : 'rounded-lg after:border'}
+    className={`relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden ${failure ? 'flex-1 bg-record-row' : ''} ${pagination?.compact ? 'rounded-b-lg after:border-x after:border-b' : 'rounded-lg after:border'}
       after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border-record-divider`}>
     {content}
+    {/* Keep recovery actions in the viewport even on a horizontally scrolled table. */}
+    {failure}
     {navigation}
   </div> : content
   if (!editable) return body

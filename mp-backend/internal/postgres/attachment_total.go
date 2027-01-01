@@ -32,7 +32,7 @@ func (t *recordTx) attachmentTotal(root records.Ref) (int64, error) {
 						}
 						continue
 					}
-					from, _ := attachmentOriginals(object, folder.item.Field, folder.item.Kind)
+					from, _ := folder.originals(object)
 					var n int64
 					if err := t.QueryRow(t.ctx, "SELECT count(DISTINCT u.id)"+from, group, object, folder.item.Field).Scan(&n); err != nil {
 						return 0, err

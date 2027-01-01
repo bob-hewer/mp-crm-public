@@ -107,7 +107,7 @@ export function RecordTags(props: RecordInputProps & { control: FieldControl; ed
       <CardTags compact={compact} control={control} locale={locale} dark={dark} value={value.filter(key => available.has(key))}
         onTagClick={search && (id => {
           const item = choices.find(item => item.key === id)
-          if (item) search(id, tagLabel(item, locale))
+          if (item) search(id, tagLabel(item, locale), row.object)
         })}
         onTagEdit={admin && catalog.isSuccess ? (id, patch) => edit.mutate({ id, patch }) : undefined}
         options={choices.map(item => ({ id: item.key, name: item.label, labels: item.labels, color: item.color, icon: item.icon,

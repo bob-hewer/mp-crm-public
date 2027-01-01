@@ -8,6 +8,7 @@ import { CrmField } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
+import { moveTimeoutMs } from './board-move'
 import { usePlanningLabels } from './planning-labels'
 import { quiet, useSubject } from './runtime'
 import { taskPlan, type TaskChange } from './task-model'
@@ -22,6 +23,7 @@ type Prompt = z.infer<typeof details> & {
   listTask?: string
   confirm: (choice: Rebooking) => Promise<void>
   cancel: () => void
+  timeout?: () => void
 }
 
 function rebookingRequest(error: unknown) {
@@ -38,43 +40,57 @@ export function useTaskRebooking(dark: boolean, csrfToken: string) {
   const [prompt, show] = useState<Prompt>()
   const current = useRef<Prompt | undefined>(undefined)
   useEffect(() => () => current.current?.cancel(), [])
-  const ask = useCallback(<T,>(info: z.infer<typeof details> & { listTask?: string }, assignee: string, confirm: (choice: Rebooking) => Promise<T>) =>
-    new Promise<T | undefined>(accept => {
-      function finish(result?: T) {
+  const ask = useCallback(<T,>(info: z.infer<typeof details> & { listTask?: string }, assignee: string,
+    confirm: (choice: Rebooking) => Promise<T>, stopMove?: (error: unknown) => boolean) =>
+    new Promise<T | undefined>((accept, reject) => {
+      function finish(result?: T, error?: unknown) {
         if (current.current !== next) return
         current.current = undefined
         show(undefined)
-        accept(result)
+        if (error) reject(error)
+        else accept(result)
       }
-      const next: Prompt = { ...info, assignee, cancel: () => finish(), confirm: async choice => finish(await confirm(choice)) }
+      const next: Prompt = {
+        ...info, assignee, cancel: () => finish(),
+        timeout: stopMove && (() => finish(undefined, new DOMException('Board move timed out', 'TimeoutError'))),
+        async confirm(choice) {
+          try { finish(await confirm(choice)) } catch (error) {
+            // A role conflict can be corrected here. Never repeat a submitted move.
+            if (!stopMove?.(error)) throw error
+            finish(undefined, error)
+          }
+        },
+      }
       current.current = next
       show(next)
     }), [])
-  const resolve = useCallback((error: unknown, changes: TaskChange[]) => {
+  const resolve = useCallback(<T,>(error: unknown, changes: TaskChange[], check: (next: TaskChange[]) => Promise<T>,
+    stopMove?: (error: unknown) => boolean) => {
     const info = rebookingRequest(error)
     const change = changes.find(item => item.id === info.task && !item.rebook)
     const assignee = change?.values.assigneeId
     if (typeof assignee !== 'string' || current.current) throw error
-    return ask<TaskPreview>(info, assignee, async rebook => {
-      const next = changes.map(item => item.id === info.task ? { ...item, rebook } : item)
-      return { changes: next, rows: await taskPlan(next, csrfToken), key: crypto.randomUUID() }
-    })
-  }, [ask, csrfToken])
+    return ask(info, assignee, rebook =>
+      check(changes.map(item => item.id === info.task ? { ...item, rebook } : item)), stopMove)
+  }, [ask])
   function resolveAssignment(error: unknown, assignee: string, choices: Record<string, Rebooking>) {
     const info = rebookingRequest(error)
     if (Object.hasOwn(choices, info.task) || current.current) throw error
     return ask({ ...info, listTask: info.task }, assignee, async rebook => ({ task: info.task, rebook }))
   }
+  const check = useCallback(async (changes: TaskChange[], signal?: AbortSignal): Promise<TaskPreview> =>
+    ({ changes, rows: await taskPlan(changes, csrfToken, undefined, signal), key: crypto.randomUUID() }), [csrfToken])
   async function preview(changes: TaskChange[]) {
     try {
-      return { changes, rows: await taskPlan(changes, csrfToken), key: crypto.randomUUID() }
+      return await check(changes)
     } catch (error) {
-      return resolve(error, changes)
+      return resolve(error, changes, check)
     }
   }
   const resolveRebooking = useCallback<ResolveRebooking>(async (error, change) =>
-    (await resolve(error, [change]))?.changes[0].rebook, [resolve])
-  return { preview, resolveRebooking, resolveAssignment, dialog: prompt && <TaskRebooking key={prompt.bookingId} prompt={prompt} dark={dark} csrfToken={csrfToken} /> }
+    (await resolve(error, [change], check))?.changes[0].rebook, [resolve, check])
+  return { preview, check, resolve, resolveRebooking, resolveAssignment,
+    dialog: prompt && <TaskRebooking key={prompt.bookingId} prompt={prompt} dark={dark} csrfToken={csrfToken} /> }
 }
 
 function TaskRebooking({ prompt, dark, csrfToken }: { prompt: Prompt; dark: boolean; csrfToken: string }) {
@@ -93,6 +109,11 @@ function TaskRebooking({ prompt, dark, csrfToken }: { prompt: Prompt; dark: bool
   const grouped = people.some(sectionIdOf)
   const sections = useResourceSections(csrfToken, grouped)
   const loading = task.isLoading || board.loading || resources.isLoading || grouped && sections.isPending
+  useEffect(() => {
+    if (!loading || !prompt.timeout) return
+    const timer = setTimeout(prompt.timeout, moveTimeoutMs)
+    return () => clearTimeout(timer)
+  }, [loading, prompt])
   const roles = people.filter(row => !isWipOnly(row, sections.data))
   const [selected, choose] = useState<string>()
   const role = roles.length === 1 ? roles[0] : roles.find(row => row.id === selected)

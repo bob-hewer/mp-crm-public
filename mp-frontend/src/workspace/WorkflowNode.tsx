@@ -3,15 +3,14 @@ import { useContext, useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
-import { useSubject } from './runtime'
+import { WorkflowTaskTemplate } from './WorkflowTaskTemplate'
 import { label, type CatalogItem, type FieldInfo, type Schema } from './schema'
 import { taskSections } from './task-model'
 import {
   BindingField, Bindings, BindingSources, describeStep, Entry, inspectorGrid, ObjectChoice, OptionalChoice,
-  ParameterFields, ProcessChoice, TemplateField, Toggle, useWorkflowLabels,
+  ParameterFields, ProcessChoice, useWorkflowLabels,
 } from './WorkflowFields'
 import { useWorkflowFields, WorkflowServiceField } from './WorkflowServiceFields'
-import { WorkflowTargets } from './WorkflowTargets'
 import { workflowChoices, workflowStages } from './WorkflowChoices'
 import { taskPlacementFields, WorkflowTaskPlacement } from './WorkflowTaskPlacement'
 import { WorkflowRequest } from './WorkflowRequest'
@@ -150,32 +149,11 @@ function WorkflowCommand({ dark, csrfToken, items, command, single, delivery, ch
       {command.op === 'update' && schema.revision && <WorkflowServiceField key={command.object} dark={dark}
         csrfToken={csrfToken} object={command.object} revision={schema.revision}
         created={key => patchValues({ ...command.values, [key]: { json: 'null' } })} />}
-      {single && movesTask(command) && <>
-        <Choice dark={dark} label={w('valueMoveMode')} items={['task', 'inline']} value={delivery ?? 'task'}
-          display={key => w(key === 'inline' ? 'valueAskNow' : 'deliveryTask')}
-          change={key => change({ ...command, moveResponsible: undefined }, key === 'inline' ? 'inline' : 'task')} />
-        {delivery !== 'inline' && <Choice dark={dark} label={w('moveConflict')} items={['moveDefault', 'moveSelected']} display={w}
-          value={command.moveResponsible ? 'moveSelected' : 'moveDefault'}
-          change={choice => edit({ moveResponsible: choice === 'moveSelected' ? { literal: '' } : undefined })} />}
-        {delivery !== 'inline' && command.moveResponsible && <RecordBinding dark={dark} csrfToken={csrfToken} object="User" label={w('moveResponsible')}
-          value={command.moveResponsible} change={moveResponsible => edit({ moveResponsible })} />}
-      </>}
+      {single && movesTask(command) && <Choice dark={dark} label={w('valueMoveMode')} items={['task', 'inline']} value={delivery ?? 'task'}
+        display={key => w(key === 'inline' ? 'valueAskNow' : 'deliveryTask')}
+        change={key => change({ ...command, moveResponsible: undefined }, key === 'inline' ? 'inline' : 'task')} />}
     </>}
   </div>
-}
-
-function Assignment({ dark, csrfToken, value, change }: {
-  dark: boolean; csrfToken: string; value?: Binding; change: (value: Binding) => void
-}) {
-  const { w, action } = useWorkflowLabels(dark)
-  const subject = useSubject()
-  return <>
-    <BindingField dark={dark} label={w('assignee')} value={value} change={change}
-      literal={control => <WorkflowTargets control={control} dark={dark} csrfToken={csrfToken} object="User" multiple={false}
-        disabled={false} value={value && 'literal' in value ? value.literal : undefined} change={ids => change({ literal: ids[0] ?? '' })} />} />
-    {subject && value && 'literal' in value &&
-      <ButtonControl label={w('assignSelf')} appearance={action} onClick={() => change({ literal: subject })} />}
-  </>
 }
 
 function bindingSources(definition: Definition, name: string, inherited?: string[],
@@ -323,33 +301,8 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
             edit({ delivery: 'inline', assignee: undefined })
           } else edit({ delivery: 'task', assignee: actor ?? { ref: 'context.actor' } })
         }} />}
-      {node.delivery !== 'inline' &&
-        <Assignment dark={dark} csrfToken={csrfToken} value={node.assignee} change={assignee => edit({ assignee })} />}
-      {(['title', 'description'] as const).map(field => {
-        const input = {
-          dark, label: w(field === 'title' ? 'taskTitle' : 'taskDescription'), value: node.task?.[field] ?? '',
-          change: (text: string) => edit({ task: { ...node.task, [field]: text } }),
-        }
-        return <div key={field} className={field === 'title' ? '@min-[600px]/inspector:col-span-3!' : 'col-span-full!'}>
-          {node.task?.template
-            ? <TemplateField {...input} kinds={kinds} insertLabel={w(field === 'title' ? 'insertIntoTitle' : 'insertIntoDescription')} />
-            : <Entry {...input} multiline={field === 'description'} />}
-        </div>
-      })}
-      <Toggle dark={dark} label={w('useTemplate')} value={!!node.task?.template}
-        change={template => edit({ task: { ...node.task, template } })} />
-      {kind === 'approval' && <>
-        <Toggle dark={dark} label={w('approveAllowed')} value={node.task?.decision !== 'reject'}
-          change={enabled => edit({ task: { ...node.task, decision: enabled ? undefined : 'reject' } })} />
-        <Toggle dark={dark} label={w('rejectAllowed')} value={node.task?.decision !== 'approve'}
-          change={enabled => edit({ task: { ...node.task, decision: enabled ? undefined : 'approve' } })} />
-        <Entry dark={dark} label={w('approveLabel')} value={node.task?.approve ?? ''}
-          disabled={node.task?.decision === 'reject'}
-          change={approve => edit({ task: { ...node.task, approve } })} />
-        <Entry dark={dark} label={w('rejectLabel')} value={node.task?.reject ?? ''}
-          disabled={node.task?.decision === 'approve'}
-          change={reject => edit({ task: { ...node.task, reject } })} />
-      </>}
+      <WorkflowTaskTemplate dark={dark} csrfToken={csrfToken} node={node} kinds={kinds} targets={values}
+        change={edit} />
     </>}
     {(kind === 'form' || kind === 'approval') && <div className="col-span-full!">
       <ParameterFields dark={dark} objects={items} value={node.form ?? {}} change={form => edit({ form })}
@@ -384,7 +337,11 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
           change={(item, delivery = node.delivery) => edit({
             commands: commands.map((current, index) => index === i ? item : current),
             delivery: singleCommand && movesTask(item) ? delivery : undefined,
+            task: singleCommand && movesTask(item) ? node.task : undefined,
           })} />
+        {singleCommand && movesTask(command) && <WorkflowTaskTemplate dark={dark} csrfToken={csrfToken}
+          node={{ ...node, assignee: command.moveResponsible }} kinds={kinds} targets={values}
+          change={({ task, assignee }) => edit({ task, commands: [{ ...command, moveResponsible: assignee }] })} />}
         {commands.length > 1 && <ButtonControl label={w('removeCommand')} appearance={{ ...action, tone: 'danger' }}
           onClick={() => edit({ commands: commands.filter((_, index) => index !== i) })} />}
       </div>)}

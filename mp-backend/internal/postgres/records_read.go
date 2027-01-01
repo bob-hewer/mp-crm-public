@@ -418,6 +418,7 @@ type selection struct {
 	includeCover       bool
 	skipHints          bool
 	taskOutcome        bool
+	displayAssignments bool
 	liveRules          *liveRulePlan
 	usesClock          bool
 	source             *records.QuerySource
@@ -855,6 +856,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				state.Editable = new(false)
 				row.RuleStates[field] = state
 			}
+		}
+	}
+	if object == "Task" {
+		if err := t.projectAssignments(out); err != nil {
+			return nil, err
 		}
 	}
 	if object == "Task" && bookingColumn >= 0 {

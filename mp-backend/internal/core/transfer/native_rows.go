@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -21,7 +22,31 @@ func portableField(c *metadata.Catalog, p access.Principal, object, key string) 
 	return !relation || !b.Reversed
 }
 
+// Only a whole-system package carries verified bytes and a binding for
+// each receipt. A portable package cannot transfer installation-local IDs.
+func localDocument(kind string, value any) bool {
+	if kind != "rich_text" || value == nil {
+		return false
+	}
+	doc, err := document.Parse(value)
+	return err != nil || len(doc.FileIDs()) != 0
+}
+
 func portableRow(c *metadata.Catalog, p access.Principal, object string, row records.Row) (records.Node, error) {
+	for attr, value := range row.Values {
+		key, ok := c.RecordInputField(object, attr)
+		if !ok || !portableField(c, p, object, key) {
+			continue
+		}
+		_, ft, _ := c.RecordField(object, key)
+		if localDocument(ft.Component, value) {
+			return records.Node{}, &records.FieldError{Object: object, ID: row.ID, Field: key, Path: "/values", Code: "invalid_package_value"}
+		}
+	}
+	return selectedRow(c, p, object, row)
+}
+
+func selectedRow(c *metadata.Catalog, p access.Principal, object string, row records.Row) (records.Node, error) {
 	var empty records.Node
 	graph, err := records.NewGraph(c, object, records.Row{ID: row.ID})
 	if err != nil {
@@ -96,6 +121,9 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 				return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Path: "/values", Code: "invalid_package_value"}
 			}
 			_, ft, _ := c.RecordField(n.Object, key)
+			if localDocument(ft.Component, n.Values[attr]) {
+				return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Field: key, Path: "/values", Code: "invalid_package_value"}
+			}
 			if ft.Relation != "" {
 				links[key] = true
 			}
@@ -211,7 +239,9 @@ func (in NativeImport) reconcileRows(ctx context.Context, p access.Principal, re
 			return nil, records.ErrConflict
 		}
 		for _, row := range existing[object] {
-			prior, err := portableRow(c, p, object, row)
+			// Compare only submitted values. A local document with a bound
+			// file does not prevent importing unrelated fields of this record.
+			prior, err := selectedRow(c, p, object, row)
 			if err != nil {
 				return nil, err
 			}

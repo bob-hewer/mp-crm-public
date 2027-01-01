@@ -658,28 +658,58 @@ async function checkTaskCompletion(page: Page, marker: string) {
   const child = 'proof-' + marker
   const row = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name: title, exact: true }) })
   const toggle = (title: string) => row(title).getByRole('checkbox')
-  await row(name).getByRole('button', { name: /^(Task actions|Действия с задачей) · / }).click()
-  const label = /^(Add subtask|Добавить подзадачу)$/
-  await page.getByRole('menuitem', { name: label }).click()
-  const entry = page.getByRole('textbox', { name: label })
-  await entry.fill(child)
-  await entry.press('Enter')
-  await expect(toggle(child)).toBeEnabled()
+  const leaf = 'sketch-' + marker
+  const closed = page.getByRole('button', { name: /^(Completed|Завершённые)$/ })
+  const options = page.getByRole('button', { name: /^(View options|Настройки представления)$/ })
+  for (const [parent, title] of [[name, child], [child, leaf]]) {
+    await row(parent).getByRole('button', { name: /^(Task actions|Действия с задачей) · / }).click()
+    const label = /^(Add subtask|Добавить подзадачу)$/
+    await page.getByRole('menuitem', { name: label }).click()
+    const entry = page.getByRole('textbox', { name: label })
+    await entry.fill(title)
+    await entry.press('Enter')
+    await expect(toggle(title)).toBeEnabled()
+  }
+  await expect(row(leaf)).toHaveAttribute('aria-level', '3')
   await toggle(name).click()
   await expect(page.getByRole('alert').getByRole('link', { name: child })).toHaveAttribute('href', /^\/crm\/Task\/record\/[0-9a-f-]+$/)
   await expect(toggle(name)).not.toBeChecked()
-  // The checkmark is optimistic. The parent depends on the child's commit,
-  // and reloading the page must not abort the parent's request.
-  for (const title of [child, name]) {
+  // Wait for the write before testing section membership. The checkbox
+  // reflects the proposed change even while preview is still pending.
+  async function change(title: string) {
     const saved = page.waitForResponse('**/api/web/tasks/apply')
     await toggle(title).click()
-    await expect(toggle(title)).toBeChecked()
     expect((await saved).status()).toBe(200)
-    await expect(toggle(title)).toBeEnabled()
   }
+  for (const title of [leaf, child]) {
+    await change(title)
+    await expect(toggle(title)).toBeEnabled()
+    await expect(toggle(title)).toBeChecked()
+  }
+  await expect(closed).toHaveAttribute('aria-expanded', 'false')
+  await options.click()
+  await page.getByRole('menuitem', { name: /^(Show flat list|Показать плоский список)$/ }).click()
+  await expect(row(child)).toBeHidden()
+  await expect(row(leaf)).toBeHidden()
+  await options.click()
+  await page.getByRole('menuitem', { name: /^(Show hierarchy|Показать иерархию)$/ }).click()
+  await expect(toggle(leaf)).toBeChecked()
+  await change(name)
+  await expect(row(name)).toBeHidden()
+  await expect(row(leaf)).toBeHidden()
+  await closed.click()
+  await expect(row(leaf)).toHaveAttribute('aria-level', '3')
+  await change(name)
+  await expect(toggle(name)).toBeEnabled()
+  await expect(toggle(name)).not.toBeChecked()
+  await closed.click()
+  await expect(toggle(leaf)).toBeChecked()
+  await change(name)
+  await expect(row(name)).toBeHidden()
   await page.reload()
-  await expect(toggle(name)).toBeChecked()
-  await expect(toggle(child)).toBeChecked()
+  await expect(closed).toHaveAttribute('aria-expanded', 'false')
+  await closed.click()
+  for (const title of [name, child, leaf]) await expect(toggle(title)).toBeChecked()
   await checkTaskColumns(page)
   await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
   const completed = page.locator('[data-column]').filter({ has: page.getByRole('button', { name, exact: true }) })
@@ -845,6 +875,17 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await expect(publish).toBeDisabled()
 }
 
+async function expectWorkspace(page: Page, displayName: string) {
+  await expect(page).toHaveURL(url => url.origin === new URL(baseURL).origin && /^\/crm(?:\/(?:dashboard|[A-Z][A-Za-z0-9]*))?$/.test(url.pathname))
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  const menu = await openUserMenu(page)
+  await expect(menu.getByRole('button', { name: /^(Sign out|Выйти)$/ })).toBeVisible()
+  // Keep profile values out of the report, including on an assertion failure.
+  await expect.poll(async () => (await menu.allTextContents()).some(text => text.includes(displayName))).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+}
+
 test('the Go session survives a reload and ends on explicit sign-out', async ({ page }) => {
   if (process.env.MPCRM_E2E_RECORD_MARKER) test.slow()
   const signIn = page.getByRole('button', { name: /^(Sign in|Войти)$/ })
@@ -854,17 +895,6 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
     return (await page.context().cookies(baseURL))
       .filter(({ name }) => name.startsWith('mpcrm-session-'))
       .map(({ expires }) => expires)
-  }
-
-  async function expectWorkspace(displayName: string) {
-    await expect(page).toHaveURL(url => url.origin === new URL(baseURL).origin && /^\/crm(?:\/(?:dashboard|[A-Z][A-Za-z0-9]*))?$/.test(url.pathname))
-    await expect(page.getByTestId('work-area')).toBeVisible()
-    const menu = await openUserMenu(page)
-    await expect(menu.getByRole('button', { name: /^(Sign out|Выйти)$/ })).toBeVisible()
-    // Keep profile values out of the report, including on an assertion failure.
-    await expect.poll(async () => (await menu.allTextContents()).some(text => text.includes(displayName))).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect(menu).toBeHidden()
   }
 
   await page.goto(baseURL)
@@ -888,13 +918,13 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
       const account = await response.json()
       expect([account.login, account.email].includes(login.toLowerCase())).toBe(true)
       const displayName = account.name || account.login
-      await expectWorkspace(displayName)
+      await expectWorkspace(page, displayName)
       const expiries = await sessionExpiries()
       expect(expiries).toHaveLength(1)
       if (rememberMe) expect(expiries[0]).toBeGreaterThan(Date.now() / 1000)
       else expect(expiries[0]).toBe(-1)
       await page.reload()
-      await expectWorkspace(displayName)
+      await expectWorkspace(page, displayName)
       const marker = process.env.MPCRM_E2E_RECORD_MARKER
       if (marker && rememberMe) {
         const about = page.getByRole('button', { name: /^(About|О программе)$/ })
@@ -1008,66 +1038,6 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
             }
           })
         }
-
-        // The isolated installation probe created this record before restart.
-        // Leave manually supplied local accounts and their data untouched.
-        const catalog = page.waitForResponse('**/api/web/records')
-        await page.goto('/crm/ContainerSave')
-        await checkWithCleanup(page, 'Installed workspace', async () => {
-          expect((await catalog).status()).toBe(200)
-          await test.step('Sidebar suggestions and card return', () => checkSidebarSearch(page, marker))
-          await page.getByRole('table').getByRole('link', { name: marker, exact: true }).click()
-          const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
-          const name = card.locator('[data-placement=name]').getByRole('textbox')
-          await expect(name).toHaveValue(marker)
-          await page.reload()
-          await expect(name).toHaveValue(marker)
-
-          // Only the disposable installation supplies a marker. Exercise the
-          // browser write path independently of the probe's record and draft.
-          await page.goto('/crm/ContainerSave')
-          await page.getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
-          const value = 'browser-' + marker
-          const draft = page.getByRole('dialog', { name: /^(Record|Карточка)$/ })
-          const draftName = draft.locator('[data-placement=name]').getByRole('textbox')
-          await draftName.fill(value)
-          const patch = page.waitForResponse(r => r.request().method() === 'PATCH' &&
-            r.url().includes('/api/web/records/ContainerSave/drafts/'))
-          const save = page.waitForResponse('**/api/web/records/ContainerSave/drafts/*/save')
-          await draft.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-          const edited = await patch
-          expect(edited.status()).toBe(200)
-          const accepted = await edited.json()
-          expect(accepted.values.name).toBe(value)
-          const created = await save
-          expect(created.url()).toContain('/drafts/' + accepted.id + '/save')
-          expect(created.request().postDataJSON().revision).toBe(accepted.revision)
-          expect(created.status()).toBe(201)
-          const row = await created.json()
-          expect(row.values.name).toBe(value)
-          const path = '/crm/ContainerSave/record/' + row.id
-          await expect(page).toHaveURL(path)
-          await expect(name).toHaveValue(value)
-          await page.reload()
-          await expect(name).toHaveValue(value)
-          await page.goto('/crm/ContainerSave')
-          const saved = page.getByRole('row').filter({ hasText: value })
-          await expect(saved).toHaveCount(1)
-          const title = saved.getByRole('link', { name: value, exact: true })
-          await expect(title).toHaveAttribute('href', path)
-          await title.click()
-          await expect(page).toHaveURL(path)
-          await expect(name).toHaveValue(value)
-          await test.step('Switch and close while saving a field', () => checkSavedCardLeave(page, marker, row.id))
-          await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
-          await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
-          await test.step('Task completion', () => checkTaskCompletion(page, marker))
-          await test.step('Task menu in two sessions', () => checkTaskMenu(page, marker))
-          await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
-        }, async () => {
-          await page.goto('/')
-          await expectWorkspace(displayName)
-        })
       }
     }, async () => {
       const menu = await openUserMenu(page)
@@ -1087,6 +1057,78 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
 })
 
 const searchMarker = process.env.MPCRM_E2E_RECORD_MARKER
+if (searchMarker) test('the installed workspace preserves records and task settings across navigation', async ({ page }) => {
+  test.slow()
+  const marker = searchMarker
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  const profile = page.waitForResponse('**/api/web/profile')
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  const account = await (await profile).json()
+  const displayName = account.name || account.login
+  await expectWorkspace(page, displayName)
+  // The isolated installation probe created this record before restart.
+  // Leave manually supplied local accounts and their data untouched.
+  const catalog = page.waitForResponse('**/api/web/records')
+  await page.goto('/crm/ContainerSave')
+  await checkWithCleanup(page, 'Installed workspace', async () => {
+    expect((await catalog).status()).toBe(200)
+    await test.step('Sidebar suggestions and card return', () => checkSidebarSearch(page, marker))
+    await page.getByRole('table').getByRole('link', { name: marker, exact: true }).click()
+    const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+    const name = card.locator('[data-placement=name]').getByRole('textbox')
+    await expect(name).toHaveValue(marker)
+    await page.reload()
+    await expect(name).toHaveValue(marker)
+
+    // Only the disposable installation supplies a marker. Exercise the
+    // browser write path independently of the probe's record and draft.
+    await page.goto('/crm/ContainerSave')
+    await page.getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
+    const value = 'browser-' + marker
+    const draft = page.getByRole('dialog', { name: /^(Record|Карточка)$/ })
+    const draftName = draft.locator('[data-placement=name]').getByRole('textbox')
+    await draftName.fill(value)
+    const patch = page.waitForResponse(r => r.request().method() === 'PATCH' &&
+      r.url().includes('/api/web/records/ContainerSave/drafts/'))
+    const save = page.waitForResponse('**/api/web/records/ContainerSave/drafts/*/save')
+    await draft.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+    const edited = await patch
+    expect(edited.status()).toBe(200)
+    const accepted = await edited.json()
+    expect(accepted.values.name).toBe(value)
+    const created = await save
+    expect(created.url()).toContain('/drafts/' + accepted.id + '/save')
+    expect(created.request().postDataJSON().revision).toBe(accepted.revision)
+    expect(created.status()).toBe(201)
+    const row = await created.json()
+    expect(row.values.name).toBe(value)
+    const path = '/crm/ContainerSave/record/' + row.id
+    await expect(page).toHaveURL(path)
+    await expect(name).toHaveValue(value)
+    await page.reload()
+    await expect(name).toHaveValue(value)
+    await page.goto('/crm/ContainerSave')
+    const saved = page.getByRole('row').filter({ hasText: value })
+    await expect(saved).toHaveCount(1)
+    const title = saved.getByRole('link', { name: value, exact: true })
+    await expect(title).toHaveAttribute('href', path)
+    await title.click()
+    await expect(page).toHaveURL(path)
+    await expect(name).toHaveValue(value)
+    await test.step('Switch and close while saving a field', () => checkSavedCardLeave(page, marker, row.id))
+    await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
+    await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
+    await test.step('Task completion', () => checkTaskCompletion(page, marker))
+    await test.step('Task menu in two sessions', () => checkTaskMenu(page, marker))
+    await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
+  }, async () => {
+    await page.goto('/')
+    await expectWorkspace(page, displayName)
+  })
+})
+
 if (searchMarker) for (const [title, check] of [
   ['global search finds a national number in the second contact', checkSearchContacts],
   ['list and card tags find the same records and tasks', checkSearchTags],

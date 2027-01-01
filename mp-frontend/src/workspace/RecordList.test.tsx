@@ -2277,6 +2277,8 @@ it.each(['selected', 'default'])('blocks a %s filtered tab after a reload if it 
   views = { ...data, items: [], preferences: { version: 1, favorites: [] } }
   mount()
   await screen.findByRole('tab', { selected: true, name: 'View unavailable. Select another view.' })
+  expect(screen.getByRole('alert')).toHaveTextContent('404')
+  expect(screen.getByRole('heading', { name: 'View unavailable. Select another view.' })).toBeVisible()
   expect(screen.queryByRole('table')).toBeNull()
   expect(screen.queryByText('First')).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'Table' }))

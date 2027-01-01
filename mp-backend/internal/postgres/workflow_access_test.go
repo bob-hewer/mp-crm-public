@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -115,6 +117,10 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	if err := r.publishACL(ctx, p, "Note", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
 		t.Fatal(err)
 	}
+	grant.FieldAccess = map[string]metadata.AccessLevel{"list": metadata.AccessNone}
+	if err := r.publishACL(ctx, p, "Task", records.ObjectACL{Grants: []records.RoleGrant{grant, {RoleID: role.ID, Action: "delete", Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
 	note := fCreate(t, r, p, "Note", map[string]any{"name": "Visible"})
 	memo := fCreate(t, r, p, "PrivateMemo", map[string]any{"name": "Restricted"})
 	if _, err := f.Get(ctx, reviewer, "PrivateMemo", memo.ID); err == nil {
@@ -123,7 +129,7 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	f.publish("assign", fmt.Sprintf(`{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"note","nodes":{
 	"note":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["name"],"next":"memo"},
 	"memo":{"kind":"read","object":"PrivateMemo","id":{"literal":%q},"fields":["name"],"next":"ask"},
-	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}"},"next":"done","else":"done"},
+	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"template":true,"title":"Review {{note.name}}","description":"Details {{memo.name}}","fields":{"description":{"literal":{"schemaVersion":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"From {note.name}, {memo.name}"}]}]}}}}},"next":"done","else":"done"},
 	"done":{"kind":"end"}}}`, memo.ID, reviewer.SubjectID))
 	run, err := f.StartWorkflow(ctx, p, "assign", "run", wf.Input{ID: note.ID}, "request")
 	if err != nil {
@@ -139,6 +145,22 @@ func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
 	}
 	if detail, err := f.WorkflowRun(ctx, reviewer, run.ID); err != nil || detail.Task != inbox[0].Task {
 		t.Fatal("detail projection", detail, err)
+	}
+	fCreate(t, r, p, "Task", map[string]any{"name": "Ordinary"})
+	page, err := f.TaskWorkspace(ctx, reviewer, tasks.Query{Scope: "inbox", Fields: []string{"name"}, IncludeTotal: true})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != inbox[0].TaskID || page.Total == nil || *page.Total != 1 {
+		t.Fatal("only the workflow assignment belongs in Inbox when the list field is hidden", page, err)
+	}
+	row, err := f.Get(ctx, reviewer, "Task", inbox[0].TaskID)
+	description, _ := json.Marshal(row.Values["description"])
+	if err != nil || row.WorkflowTask == nil || row.WorkflowTask.CanCancel || row.Values["name"] != "Review Visible" || !strings.Contains(string(description), "From Visible, …") {
+		t.Fatal("ordinary card", row, err)
+	}
+	if err = f.CancelWorkflowTask(ctx, reviewer, row.ID, row.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an assignee with task deletion rights cancelled the run", err)
+	}
+	if err = f.RespondWorkflow(ctx, reviewer, run.ID, "answer", wf.Answer{Node: "ask", WaitRevision: inbox[0].WaitRevision, Values: map[string]any{"approved": true}}); err != nil {
+		t.Fatal("reviewer with no task update grant", err)
 	}
 }
 
@@ -571,5 +593,104 @@ func TestWorkflowNamedActionDelegation(t *testing.T) {
 	}
 	if _, err := r.StartWorkflow(ctx, editor, "refresh", "run", wf.Input{}, "revoked"); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("global command ran after losing object access", err)
+	}
+}
+
+func TestWorkflowAssignmentUsesReadableListEndpoint(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	queue, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, p, queue}
+	reviewer := discussionMember(t, r, p, "review-list@example.com")
+	role := fCreate(t, r, p, "Role", map[string]any{"name": "Reviewer", "key": "reviewer", "users": []any{map[string]any{"id": reviewer.SubjectID}}})
+	grant := records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"}
+	for _, object := range []string{"Task", "TaskList"} {
+		if err := r.publishACL(ctx, p, object, records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := fCreate(t, r, p, "TaskList", map[string]any{"name": "Source list"})
+	source := fCreate(t, r, p, "Task", map[string]any{"name": "Source", "listId": list.ID})
+	f.publish("assign", fmt.Sprintf(`{"label":"Assign","object":"Task","scope":"record","placements":["button"],"start":"fetch","nodes":{
+	"fetch":{"kind":"read","object":"Task","id":{"ref":"context.id"},"fields":["list"],"next":"ask"},
+	"ask":{"kind":"approval","assignee":{"literal":%q},"task":{"fields":{"listId":{"ref":"fetch.list.id"}}},"next":"done","else":"done"},
+	"done":{"kind":"end"}}}`, reviewer.SubjectID))
+	start := func(key string) wf.Run {
+		t.Helper()
+		receipt, err := f.StartWorkflow(ctx, p, "assign", "run", wf.Input{ID: source.ID}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		return f.run(receipt.ID)
+	}
+	wait := start("visible")
+	task, err := f.Get(ctx, reviewer, "Task", wait.TaskID)
+	if err != nil || task.Values["listId"] != list.ID {
+		t.Fatal(wait, task, err)
+	}
+	grant.FieldAccess = map[string]metadata.AccessLevel{"list": metadata.AccessNone}
+	if err := r.publishACL(ctx, p, "Task", records.ObjectACL{Grants: []records.RoleGrant{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	if run := start("hidden"); run.Status != "failed" || run.TaskID != "" {
+		t.Fatal("copied the hidden list", run)
+	}
+}
+
+// P0: a workflow read is not permission to publish a hidden value in a Task.
+func TestWorkflowAssignmentChecksInitiatorFormulaInput(t *testing.T) {
+	ctx := t.Context()
+	r, pool, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"level":{"type":"short_text","settings":{"visible":false,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}}}}`)},
+	})
+	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r, pool, p, queue}
+	sources := map[string]string{}
+	for _, name := range []string{"Public", "Private"} {
+		source := fCreate(t, r, p, "Note", map[string]any{"name": name, "level": "high"})
+		row, err := f.Get(ctx, p, "Note", source.ID)
+		if visible := row.RuleStates["level"].Visible; err != nil || visible == nil || *visible != (name == "Public") {
+			t.Fatal("unexpected visibility", name, row.RuleStates, err)
+		}
+		sources[name] = source.ID
+	}
+	for key, binding := range map[string]string{"formula": `{"expression":"TRIM({fetch.level})"}`, "direct": `{"ref":"fetch.level"}`} {
+		f.publish(key, fmt.Sprintf(`{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"fetch","nodes":{
+		"fetch":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["level"],"next":"ask"},
+		"ask":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"fields":{"priority":%s}},"next":"done","else":"done"},
+		"done":{"kind":"end"}}}`, binding))
+		for name, status := range map[string]string{"Public": "waiting", "Private": "failed"} {
+			run, err := f.StartWorkflow(ctx, p, key, "run", wf.Input{ID: sources[name]}, key+name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.drain()
+			if got := f.run(run.ID); got.Status != status || got.Node != "ask" {
+				t.Fatal(key, name, got)
+			}
+		}
+	}
+	f.publish("caption", `{"label":"Assign","object":"Note","scope":"record","placements":["button"],"start":"fetch","nodes":{
+	"fetch":{"kind":"read","object":"Note","id":{"ref":"context.id"},"fields":["level"],"next":"ask"},
+	"ask":{"kind":"approval","assignee":{"ref":"context.actor"},"task":{"template":true,"fields":{},"title":"Check {fetch.level}"},"next":"done","else":"done"},
+	"done":{"kind":"end"}}}`)
+	for name, title := range map[string]string{"Public": "Check high", "Private": "Check …"} {
+		receipt, err := f.StartWorkflow(ctx, p, "caption", "run", wf.Input{ID: sources[name]}, "caption"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		run := f.run(receipt.ID)
+		task, err := f.Get(ctx, p, "Task", run.TaskID)
+		if err != nil || run.Task.Title != title || task.Values["name"] != title {
+			t.Fatal(name, run.Task.Title, task.Values["name"], err)
+		}
 	}
 }

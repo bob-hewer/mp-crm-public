@@ -12,10 +12,12 @@ import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { Alert } from '../ui/feedback/Feedback'
 import { feedbackLabels } from '../ui/feedback/messages'
 import { Lifecycle } from './Trash'
+import { TaskSections, taskClosed, taskParent } from './TaskSections'
 import { RecordList } from '../ui/records/RecordList'
 import { Temporal } from 'temporal-polyfill'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { ViewError } from './ViewError'
 import { scheduleKey, valueFields, type CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
@@ -31,8 +33,10 @@ import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useViewSettin
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { useListActions } from './Actions'
+import type { TaskSmartSelection } from './TaskSmartMenu'
 import { useTaskFilters } from './useTaskFilters'
-import { listAccessLost, ListViewport } from './ListViewport'
+import { useViewData } from './useViewData'
+import { ListViewport } from './ListViewport'
 import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { BoardVisibleFields, SortDialog } from './RecordListDialogs'
@@ -58,13 +62,14 @@ const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: mo
 
 type Props = {
   dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
+  smart?: TaskSmartSelection
   assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences
   renderCreateAction?: (preset?: RecordValues, source?: 'board') => ReactNode
   createAt?: (values: RecordValues) => void
 }
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
+export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -78,7 +83,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const source = catalog.find(entry => !entry.serviceOnly && entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
   const [deleting, remove] = useState<RecordRow>()
-  const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
+  const selectionKey = smart?.id ?? scope
+  const [view, switchView] = useWorkspaceState('tasks.view.' + selectionKey, taskView, 'list')
   const views = usePersonalDocument('taskViews', taskViews, preferences)
   const { timeZone } = useContext(PreferencesContext)
   const [listOpen, showListSettings] = useState(false)
@@ -159,10 +165,15 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const timeline = selected === 'gantt' || selected === 'planning'
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected === 'calendar' || timeline
-  const filterKey = selected === 'calendar' || selected === 'list' ? 'task:' + selected + ':' + scope : selected === 'board' || fixedGroup ? boardKey : undefined
+  // A named selection owns its list predicate, independent of the user's
+  // base filter on the built-in All tasks tab.
+  const filterKey = smart?.filter && selected === 'list' ? undefined :
+    selected === 'calendar' || selected === 'list' ? 'task:' + selected + ':' + scope :
+    selected === 'board' || fixedGroup ? boardKey : undefined
   const filterView = selected === 'board' ? definition : filterKey ? catalogViews.data?.items.find(item => item.builtin === filterKey) : undefined
   const unavailable = !!filterKey && catalogViews.data?.unavailable?.includes(filterKey)
-  const filters = useTaskFilters({ baseFilter: filterView?.filter, dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
+  const filters = useTaskFilters({ baseFilter: filterView?.filter, smart, dark, csrfToken, schema: scoped, catalog: catalogViews,
+    view: selectionKey + '.' + selected,
     calendarRef: calendarBar ? setToolbar : undefined,
     delegate: preferences?.read.data?.adminActions?.sharedFilters?.includes('update') === true })
   const workflows = useListActions({ dark, csrfToken, schema: scoped, ready: !!scoped })
@@ -182,10 +193,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     } : { name: selected === 'list' ? text('list') : tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
   const loading = <ShellLoading foreground>{t('loading')}</ShellLoading>
   const filterBlock = catalogViews.isPending || preferences?.read.isPending ? loading :
-    catalogViews.isError || unavailable ? <>
-      <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} />
-      <ButtonControl appearance={action} label={t('retry')} disabled={catalogViews.isFetching} onClick={() => void catalogViews.refetch()} />
-    </> : undefined
+    catalogViews.isError || unavailable ? <ViewError dark={dark} error={catalogViews.error}
+      title={unavailable ? t('blockedViewFilter') : undefined}
+      busy={catalogViews.isFetching} retry={() => void catalogViews.refetch()} /> : undefined
   const listSchema = scoped
   const projection = useMemo(() => {
     if (!listSchema) return
@@ -202,7 +212,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && scope !== 'digest' && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
-      const body = { ...selection, ...dates, ...criteria, ...projection, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
+      const treeSections = !timeline && projection?.fields.includes('parentTask') && projection.fields.includes('status')
+      const body = { ...selection, ...dates, ...criteria, ...projection, limit: 50, offset,
+        treeSections: treeSections || undefined, includeTotal: timeline && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
       return page
@@ -210,21 +222,25 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     getNextPageParam: page => page.nextOffset,
   })
   const grouping = useListGrouping(dark, listSchema, listSettings, result.hasNextPage)
-  const data = listAccessLost(result.error) ? undefined : result.data
+  const data = useViewData(result)
   const pages = data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
   // attach a child only when its parent is present in the loaded projection.
-  const { records, rows, unseen } = useMemo(() => {
+  const { records, rows, unseen, treeSections } = useMemo(() => {
     const records = new Map<string, RecordRow>()
     const unseen = new Set<string>()
+    const treeSections = new Map<string, boolean>()
     for (const page of data?.pages ?? []) {
       for (const row of page.items) {
         records.set(row.id, row)
+        const section = page.treeSections?.[row.id]
+        if (section !== undefined) treeSections.set(row.id, section)
+        else treeSections.delete(row.id)
         if (page.unseen?.includes(row.id)) unseen.add(row.id)
         else unseen.delete(row.id)
       }
     }
-    return { records, rows: [...records.values()], unseen }
+    return { records, rows: [...records.values()], unseen, treeSections }
   }, [data])
   const { rights, grants, access: rowAccess } = usePageRights(item?.actions.some(action => action === 'update' || action === 'delete')
     ? descriptor : undefined, pages, csrfToken)
@@ -261,7 +277,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false) && row.ruleStates?.[name]?.editable !== false
       const state = taskCompletion(descriptor, row)
-      if (state && typeof row.values.status === 'string' && canPlanTaskField(descriptor, row, rights, 'status')) {
+      if (!row.workflowTask && state && typeof row.values.status === 'string' && canPlanTaskField(descriptor, row, rights, 'status')) {
         if (state.available) add(state.mode, () => completion.toggle({ id: row.id, version: row.version, status: state.target }))
         if (state.canCancel) add('cancelTask', () => completion.toggle({ id: row.id, version: row.version, status: 'cancelled' }))
       }
@@ -269,7 +285,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       if (relate && writable('predecessors')) edit('dependencies')
       if (relate && writable('list')) edit('move')
     }
-    if (rights?.version === row.version && rights.actions.includes('delete')) {
+    if ((!row.workflowTask || row.workflowTask.canCancel) && rights?.version === row.version && rights.actions.includes('delete')) {
       items.push({ id: 'delete', label: feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')('delete'),
         icon: <IconTrash />, tone: 'danger', separatorBefore: true, onClick: () => remove(row) })
     }
@@ -294,19 +310,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     return values
   }, [scope, byList, subject, descriptor, timeZone, fixedGroup])
   const retryPage = result.isFetchNextPageError && !!data
-  const loadState = result.isError && (timeline || !retryPage) ? <>
-    <Alert dark={dark} tone="error" title={problem(result.error)} />
-    <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
-      onClick={retryPage ? more : reload} />
-  </> : result.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> : null
-  const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
+  const loadState = result.isError && !retryPage ?
+    <ViewError dark={dark} error={result.error} busy={result.isFetching} retry={reload} /> :
+    result.isPending ? loading : null
+  const error = seen.error ?? rights.find(page => page.isError)?.error
   const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
   const hierarchy = hierarchical ? {
-    parentId: (row: RecordRow) => row.ruleStates?.parentTask?.visible !== false && row.relationAccess?.parentTask?.canOpen !== false &&
-      typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
+    parentId: taskParent,
     completed: (row: RecordRow) => row.ruleStates?.status?.visible !== false && row.values.status === 'completed',
-    expandAllLabel: grouping ? t('expandBranches') : text('expandAll'),
-    collapseAllLabel: grouping ? t('collapseBranches') : text('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
   } : undefined
   const drag = useContext(TaskDragContext)
@@ -374,6 +385,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
   }, 'board') : (!source || selected === 'list' && canCreate) &&
     renderCreateAction?.(selected === 'list' && byList ? { listId: scope } : undefined)
+  if (schema.isError) return <ViewError dark={dark} error={schema.error} busy={schema.isFetching} retry={() => void schema.refetch()} />
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
@@ -389,10 +401,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {!!pending?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(pending.error)}
       onClick={async () => { await catalogViews.refetch(); writes.discard(pending.value.id) }} />}
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
-    {!!personal.failure && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
-    </div>}
+    {!!personal.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} dismiss={false}
+      description={<ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />} />}
     {boardModel && sortBoard === boardKey && <SortDialog schema={boardModel} dark={dark} csrfToken={csrfToken}
       order={sort} available={valueFields(boardModel)} close={() => setSortBoard(undefined)}
       apply={order => { updateBoard({ sort: [...order ?? []], boardOrder: 'automatic' }); setSortBoard(undefined) }} />}
@@ -401,14 +411,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         personal.update(listKey, patch)
         showListSettings(false)
       }} />}
-    {error && <div className="flex items-center gap-1">
-      <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('retry')} appearance={action} onClick={() => {
+    {error && <Alert dark={dark} tone="error" title={problem(error)} dismiss={false}
+      description={<ButtonControl label={t('retry')} appearance={action} onClick={() => {
         if (seen.isError) seen.mutate(seen.variables)
-        if (schema.isError) void schema.refetch()
         for (const page of rights) if (page.isError) void page.refetch()
-      }} />
-    </div>}
+      }} />} />}
+    {timeline && retryPage && <Alert dark={dark} tone="error" title={problem(result.error)} dismiss={false}
+      description={<ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching} onClick={more} />} />}
     {editor.content}
     {deleting && descriptor && <Lifecycle dark={dark} csrfToken={csrfToken} schema={descriptor} row={deleting}
       operation="delete" onDismiss={() => remove(undefined)} done={() => {
@@ -459,27 +468,30 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {item && filterBlock ? filterBlock : loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection, criteria])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
-        {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
-          data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
-          {(row, branch) => {
-            const actions = commands(row)
-            const grant = grants.get(row.id)
-            const pending = completion.pending.has(row.id)
-            const access = pending ? 'checking' : rowAccess(row)
-            const menu = text('actions') + ' · ' + title(row)
-            return <>
-              <ListLine row={row} schema={listSchema} dark={dark} layout="twoLines"
-                csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
-                title={title(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
-                completion={taskLineCompletion(descriptor, row, grant, {
-                  dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
-                })} onOpen={() => openTask(row)} />
-              {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
-                ellipsis trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
-                reserveMenu && <span aria-hidden className="size-8 shrink-0" />}
-            </>
-          }}
-        </RecordList>}
+        {(!assignments || !!rows.length) && <TaskSections dark={dark} records={records} treeSections={hierarchical ? treeSections : undefined}>
+          {section => <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
+            data={completion.pending.size ? section.map(completion.project) : section} rowId={row => row.id}>
+            {(row, branch) => {
+              const actions = commands(row)
+              const grant = grants.get(row.id)
+              const pending = completion.pending.has(row.id)
+              const access = pending ? 'checking' : rowAccess(row)
+              const menu = text('actions') + ' · ' + title(row)
+              return <>
+                <ListLine row={row} schema={listSchema} dark={dark} layout="twoLines"
+                  csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
+                  title={title(row)} muted={taskClosed(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
+                  completion={taskLineCompletion(descriptor, row, grant, {
+                    dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
+                  })} onOpen={() => openTask(row)} />
+                {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
+                  ellipsis trigger={<MoreButton ghost aria-label={menu} disabled={editor.busy || pending}
+                    className="-ms-2 -me-1 [@media(hover:hover)]:opacity-0 group-hover/list-row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100" />} /> :
+                  reserveMenu && <span aria-hidden className="size-5 shrink-0" />}
+              </>
+            }}
+          </RecordList>}
+        </TaskSections>}
       </ListViewport>}
     </Tabs.Panel>
   </Tabs.Root>

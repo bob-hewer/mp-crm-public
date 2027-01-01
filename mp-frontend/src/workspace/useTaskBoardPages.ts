@@ -5,7 +5,7 @@ import { RecordRequestError, request, taskPage } from '../records'
 import { boardContinuations } from './board-continuation'
 import type { Criteria } from './board-model'
 import { displayProjection } from './display-path'
-import { listAccessLost } from './ListViewport'
+import { useViewData } from './useViewData'
 import type { galleryImage, ViewSettings } from './record-view-settings'
 import { PreferencesContext } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -89,7 +89,8 @@ export function useTaskBoardPages({ scope, weekStart, csrfToken, schema, criteri
       return { total, acl, items: [], columns: [] }
     },
   })
-  const current = enabled && !listAccessLost(result.error) ? result.data : undefined
+  const data = useViewData(result)
+  const current = enabled ? data : undefined
   const remaining = current?.columns.filter(column => column.nextOffset !== undefined) ?? []
   const requests = useQueries({ queries: remaining.map(column => ({
     ...quiet, enabled: false, queryKey: [...queryKey, current?.acl, column.id, column.revision, column.nextOffset],

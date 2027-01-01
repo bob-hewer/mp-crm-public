@@ -93,10 +93,7 @@ func (s *continuation) execute(t *recordTx) error {
 			return err
 		}
 		s.Status, s.Assignee, s.WakeAt = "waiting", assignee, nil
-		if err := s.remember(t, "waiting", "", ""); err != nil {
-			return err
-		}
-		return s.save(t)
+		return s.createAssignment(t)
 	case "end":
 		if err := n.Result.BindResult(s.frame, s.d.ResultKind); err != nil {
 			return err

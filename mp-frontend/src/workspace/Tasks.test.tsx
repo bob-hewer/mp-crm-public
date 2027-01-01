@@ -45,10 +45,11 @@ function setup(language = 'en') {
   })
   const wrapper = ({ children }: PropsWithChildren) =>
     <I18nProvider i18n={i18n}><QueryClientProvider client={client}>{children}</QueryClientProvider></I18nProvider>
-  return { wrapper, fetch, calls }
+  return { wrapper, fetch, calls, client }
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   sessionStorage.clear()
 })
@@ -236,6 +237,73 @@ it('keeps hidden task names and status values out of the row and its controls', 
   expect(screen.queryByText('In progress')).toBeNull()
   expect(screen.getByRole('button', { name: task.id })).toBeVisible()
   expect(screen.queryByRole('button', { name: /Prepare notes/ })).toBeNull()
+})
+
+it('discloses open and completed tasks independently, including cancelled work', async () => {
+  const { wrapper, fetch } = setup('ru')
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    task,
+    { id: second, version: 1, values: { name: 'Delivered', status: 'completed' } },
+    { id: list, version: 1, values: { name: 'Abandoned', status: 'cancelled' } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  const open = await screen.findByRole('button', { name: 'Открытые', expanded: true })
+  const done = screen.getByRole('button', { name: 'Завершённые', expanded: false })
+  expect(screen.getByText('Prepare notes')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Delivered' })).toBeNull()
+  await userEvent.click(done)
+  expect(screen.getByText('Prepare notes')).toBeVisible()
+  expect(screen.getByText('Delivered')).toBeVisible()
+  await userEvent.click(open)
+  expect(screen.queryByRole('button', { name: 'Prepare notes' })).toBeNull()
+  expect(screen.getByText('Abandoned')).toBeVisible()
+  expect(done).toHaveAttribute('aria-expanded', 'true')
+})
+
+it('keeps completed descendants with their accessible root until switching to the flat list', async () => {
+  const { wrapper, fetch } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { id: list, version: 3, values: { name: 'Leaf', status: 'completed', parentTaskId: second } },
+    { id: second, version: 2, values: { name: 'Child', status: 'cancelled', parentTaskId: first } },
+    task,
+    { id: member, version: 2, values: { name: 'Private link', status: 'completed', parentTaskId: first },
+      relationAccess: { parentTask: { canOpen: false } } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  await screen.findByText('Prepare notes')
+  expect(screen.getByText('Leaf').closest('li')).toHaveAttribute('aria-level', '3')
+  expect(screen.queryByRole('button', { name: 'Private link' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Show flat list' }))
+  expect(screen.queryByRole('button', { name: 'Leaf' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Completed' }))
+  expect(screen.getByText('Leaf')).toBeVisible()
+  expect(screen.getByText('Child')).toBeVisible()
+  expect(screen.getByText('Private link').closest('li')).not.toHaveAttribute('data-parent')
+})
+
+it('keeps a closed child in the open section while its filtered root is on another page', async () => {
+  const { wrapper, fetch } = setup()
+  const fields = { ...descriptor.fields, parentTask: relation('parentTask', 'Task') }
+  fetch.mockImplementation(async (url, options) => {
+    if (url.endsWith('/schema')) return Response.json({ ...descriptor, fields })
+    if (url.endsWith('/views')) return Response.json(emptyViews)
+    if (!url.endsWith('/tasks/query')) return failures()
+    const { treeSections, offset } = JSON.parse(String(options.body))
+    if (!treeSections) return failures()
+    if (offset) return Response.json({ items: [task] })
+    return Response.json({ items: [
+      { id: second, version: 2, values: { name: 'Child', status: 'completed', parentTaskId: first } },
+    ], treeSections: { [second]: false }, nextOffset: 1 })
+  })
+  render(<Tasks {...props} catalog={[{ object: 'Task', navigation: false, actions: ['read'] }]} scope="all" open={vi.fn()} />, { wrapper })
+  const child = await screen.findByRole('button', { name: 'Child' })
+  expect(child.closest('li')).toHaveAttribute('aria-level', '1')
+  scrollToEnd()
+  await screen.findByText('Prepare notes')
+  expect(screen.getByRole('button', { name: 'Child' }).closest('li')).toHaveAttribute('aria-level', '2')
+  expect(screen.getByRole('button', { name: 'Completed' })).toHaveAttribute('aria-expanded', 'false')
 })
 
 it('nests visible tasks across pages and changes hierarchy through the list tab without offering drag or selection', async () => {
@@ -540,8 +608,9 @@ it('keeps the status label out of the task list when column options omit the cur
   loadTasks(() => failures(), 'all', { ...descriptor, fields: { ...descriptor.fields, status } },
     { ...task, values: { ...task.values, status: 'open' } })
   await screen.findByText('Prepare notes')
-  expect(screen.queryByText('Open')).toBeNull()
-  expect(screen.queryByText('open')).toBeNull()
+  const row = within(screen.getByRole('listitem'))
+  expect(row.queryByText('Open')).toBeNull()
+  expect(row.queryByText('open')).toBeNull()
 })
 
 it.each<{ field: string; values: RecordValues; allowed: string; revoked?: string }>([
@@ -942,6 +1011,7 @@ it.each([
     expect(body).toEqual({ changes: [{ id: first, version: 3, values }] })
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, ...values } }] })
   }, 'all', descriptor, current)
+  if (next === 'open') await userEvent.click(await screen.findByRole('button', { name: 'Completed' }))
   const checkbox = await screen.findByRole('checkbox', { name: action + ' · Prepare notes' })
   await waitFor(() => expect(checkbox).toBeEnabled())
   if (next === 'open') {
@@ -1180,6 +1250,7 @@ it.each([['open', 'Complete task', 'completed'], ['completed', 'Reopen task', 'o
       expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: target } }] })
       return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, status: target } }] })
     }, 'all', descriptor, { ...task, values: { ...task.values, status } })
+    if (status === 'completed') await click('Completed')
     await click('Task actions · Prepare notes')
     await click(label, 'menuitem')
     await waitFor(() => expect(commands).toEqual([...(target === 'open' ? [] : ['POST tasks/preview']), 'POST tasks/apply']))
@@ -1500,6 +1571,124 @@ it('uses the shared task board filter on its first read and blocks an unavailabl
   await screen.findByText(/The view filter is unavailable/)
   expect(reads.filter(read => read.groupBy).map(read => read.filter)).toEqual([filter])
   expect(reads[0].filter).toBeUndefined()
+})
+
+const moveTarget = { row: task, status: 'completed',
+  changes: [{ id: task.id, version: task.version, values: { status: 'completed' } }] }
+const checkedMove = { ...task, version: task.version + 1, values: { ...task.values, status: 'completed' } }
+
+function pendingResponse() {
+  let resolve!: (response: Response) => void
+  const promise = new Promise<Response>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each(['tasks/apply', 'presentation/kanban/move'])('shares the board preview deadline with %s and reconciles a lost response once', async route => {
+  vi.useFakeTimers()
+  const { client, wrapper, fetch, calls } = setup()
+  const refresh = vi.spyOn(client, 'invalidateQueries')
+  const saved = vi.fn()
+  const checked = pendingResponse()
+  const write = pendingResponse()
+  fetch.mockReturnValueOnce(checked.promise).mockReturnValueOnce(write.promise)
+  const board = route === 'tasks/apply' ? undefined : { acl: 1, position: { boardVersion: 7, before: second } }
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, saved, fromBoard: true,
+    allowed: () => true }), { wrapper })
+  const target = { ...moveTarget, board }
+  await act(async () => result.current.submit(target))
+  await act(async () => vi.advanceTimersByTimeAsync(4000))
+  await act(async () => checked.resolve(Response.json({ items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(5999))
+  expect(calls().map(item => item.url)).toEqual(['/api/web/tasks/preview', '/api/web/' + route])
+  const signal = fetch.mock.calls[1][1].signal
+  expect(signal).toBe(fetch.mock.calls[0][1].signal)
+  expect(signal?.aborted).toBe(false)
+  expect(result.current.proposed).toBe(target)
+  expect(result.current.pending.has(task.id)).toBe(true)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(signal?.aborted).toBe(true)
+  expect(result.current.proposed).toBeUndefined()
+  await act(async () => write.resolve(Response.json(board ? checkedMove : { items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(20000))
+  expect(result.current.busy).toBe(false)
+  expect(result.current.pending.size).toBe(0)
+  expect(result.current.confirmed).toBeUndefined()
+  expect(saved).not.toHaveBeenCalled()
+  expect(refresh.mock.calls.filter(([filter]) => filter?.queryKey?.[1] === 'task-workspace')).toHaveLength(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('ignores a late board preview without timing out ordinary stage edits (board: %s)', async fromBoard => {
+  vi.useFakeTimers()
+  const { wrapper, fetch } = setup()
+  const checked = pendingResponse()
+  fetch.mockReturnValueOnce(checked.promise).mockResolvedValueOnce(Response.json({ items: [checkedMove] }))
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, fromBoard, allowed: () => true }), { wrapper })
+  await act(async () => result.current.submit(moveTarget))
+  await act(async () => vi.advanceTimersByTimeAsync(10001))
+  expect(result.current.busy).toBe(!fromBoard)
+  expect(result.current.proposed).toBe(fromBoard ? undefined : moveTarget)
+  expect(fetch.mock.calls[0][1].signal?.aborted ?? false).toBe(fromBoard)
+  await act(async () => checked.resolve(Response.json({ items: [checkedMove] })))
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(fetch).toHaveBeenCalledTimes(fromBoard ? 1 : 2)
+  expect(result.current.confirmed).toBe(fromBoard ? undefined : moveTarget)
+})
+
+it('releases a confirmed task board move even if the read after the write stalls', async () => {
+  vi.useFakeTimers()
+  const { wrapper, fetch, client } = setup()
+  vi.spyOn(client, 'invalidateQueries').mockReturnValueOnce(new Promise(() => {}))
+  fetch.mockResolvedValueOnce(Response.json({ items: [checkedMove] })).mockResolvedValueOnce(Response.json({ items: [checkedMove] }))
+  const saved = vi.fn()
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, saved, fromBoard: true, allowed: () => true }), { wrapper })
+  await act(async () => result.current.submit(moveTarget))
+  expect(saved).toHaveBeenCalledExactlyOnceWith(checkedMove)
+  await act(async () => vi.advanceTimersByTimeAsync(10001))
+  expect(result.current.busy).toBe(false)
+  expect(result.current.pending.size).toBe(0)
+  expect(result.current.proposed).toBeUndefined()
+  expect(result.current.confirmed).toBe(moveTarget)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each(['resources', 'confirmation'])('bounds board rebooking %s but leaves time to choose a role', async stall => {
+  vi.useFakeTimers()
+  const { wrapper, fetch } = setup()
+  const change = { id: task.id, version: task.version, values: { assigneeId: member } }
+  const board = { id: list, version: 1, values: { resources: [{ id: second, name: 'Mixing', canOpen: true }] } }
+  const role = { id: second, version: 2, values: { name: 'Mixing', kind: 'person', contactId: member },
+    relationAccess: { contact: { canOpen: true } } }
+  const held = pendingResponse()
+  fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [{ object: 'Task', id: task.id,
+    code: 'task_rebook', params: { boardId: list, bookingId: first, bookingVersion: 1 } }] }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ items: [board] }))
+    .mockReturnValueOnce(stall === 'resources' ? held.promise : Promise.resolve(Response.json(role)))
+    .mockReturnValueOnce(held.promise)
+  function Board() {
+    const move = useTaskTransition({ ...props, schema: descriptor, fromBoard: true, allowed: () => true })
+    return <><button disabled={move.busy} onClick={() => move.submit({ row: task, changes: [change] })}>Drop</button>{move.feedback}</>
+  }
+  render(<Board />, { wrapper })
+  const drop = screen.getByRole('button', { name: 'Drop' })
+  fireEvent.click(drop)
+  for (let i = 0; i < 4; i++) await act(async () => vi.advanceTimersByTimeAsync(1))
+  const confirm = screen.getByRole('button', { name: 'Check and rebook' })
+  if (stall === 'confirmation') {
+    await act(async () => vi.advanceTimersByTimeAsync(30000))
+    expect(confirm).toBeEnabled()
+    expect(drop).toBeDisabled()
+    fireEvent.click(confirm)
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(fetch.mock.calls[3][0]).toBe('/api/web/tasks/preview')
+    expect(fetch.mock.calls[3][1].signal?.aborted).toBe(false)
+  } else expect(confirm).toBeDisabled()
+  await act(async () => vi.advanceTimersByTimeAsync(10010))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(drop).toBeEnabled()
+  expect(fetch.mock.calls.at(-1)?.[1].signal?.aborted).toBe(true)
+  await act(async () => held.resolve(Response.json(stall === 'resources' ? role : { items: [checkedMove] })))
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('tasks/apply'))).toBe(false)
 })
 
 it('keeps a confirmed backlog choice with the manual task position and dates', async () => {

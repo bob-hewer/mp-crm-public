@@ -1533,10 +1533,15 @@ test('tag choices stay open and catalog changes reach a second card without losi
       items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
   })
   await renamed.click()
+  await expect(page).toHaveURL('/crm/Order')
+  const all = page.locator('[data-shell=filters]').getByRole('button', { name: 'Show all' })
+  await all.click()
   await expect(page).toHaveURL('/crm/search')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Search by tag · Design department' })).toBeVisible()
   await expect(page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'First' })).toBeVisible()
+  await page.goBack()
+  await expect(all).toBeVisible()
   await page.goBack()
   await expect(renamed).toBeVisible()
 
@@ -6090,6 +6095,7 @@ async function cardWithDescription(page: Page, { paragraphs = 0, calculated = fa
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   const main = card.locator('[data-card-block=main]')
+  await main.waitFor()
   return { row, card, main }
 }
 

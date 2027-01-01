@@ -10,6 +10,8 @@ import { timelineScale } from '../ui/calendar/timeline-scale'
 import { TimelineNavigation } from '../ui/calendar/useTimelineViewport'
 import { useCalendarLabels } from '../ui/calendar/calendar-labels'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useViewData } from './useViewData'
+import { CalendarAlert } from './CalendarFeedback'
 import { resourcePage, type Interval } from './calendar-model'
 import { calendarAnchor, useCalendarDates, usePlanningLabels } from './planning-labels'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
@@ -56,7 +58,8 @@ function useResourceRows({ combined, catalog, csrfToken }: Props, range?: Interv
       { includeAvatar: false, includeCover: false, limit: 100, cursor: pageParam }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  const pages = resources.isEnabled && resources.isSuccess ? resources.data.pages : undefined
+  const visibleResources = useViewData(resources)
+  const pages = resources.isEnabled ? visibleResources?.pages : undefined
   const rows = useMemo(() => uniqueRows(pages).filter(row => !row.bookingRestricted), [pages])
   const sections = useResourceSections(csrfToken, rows.some(sectionIdOf))
   const loading = sections.isEnabled && sections.isPending
@@ -80,10 +83,11 @@ function useResourceRows({ combined, catalog, csrfToken }: Props, range?: Interv
     },
     refetchInterval: 15000,
   })
-  const calendar = readBookings && bookings.isSuccess ? bookings.data.pages : undefined
+  const visibleBookings = useViewData(bookings)
+  const calendar = readBookings ? visibleBookings?.pages : undefined
   // An occupancy may span the boundary of two adjacent query periods.
   const entries = useMemo(() => uniqueRows(calendar), [calendar])
-  return { resources, rows, bookings, entries, readBookings, sections }
+  return { resources, rows, bookings, entries, readBookings, sections, pages, calendar }
 }
 
 export function TaskGantt(props: Props) {
@@ -114,7 +118,7 @@ export function TaskGantt(props: Props) {
   const assigneeName = useCallback((original?: string, proposal?: string) =>
     data.titles.get(proposal ?? '') ?? data.titles.get(original ?? '') ?? '', [data])
   const [refreshing, startRefresh] = useTransition()
-  const { busy, propose, refresh, feedback, failure } = useTaskPlan({
+  const { busy, propose, refresh, feedback } = useTaskPlan({
     schema, dark, csrfToken, records: project.records, grants, loading,
     reload() {
       reload()
@@ -124,7 +128,12 @@ export function TaskGantt(props: Props) {
       })
     },
   })
-  const resourceError = resources.error ?? bookings.error
+  const failed = [resources, bookings].find(query => query.isEnabled && query.isError)
+  const retry = () => {
+    const accepted = failed === resources ? lanes.pages : lanes.calendar
+    if (accepted && failed?.isFetchNextPageError) void failed.fetchNextPage()
+    else void failed?.refetch()
+  }
   const partial = !!more || project.incomplete
   const editable = project.tasks.some(task => grants.get(task.id)?.actions.includes('update'))
   return <>
@@ -133,9 +142,9 @@ export function TaskGantt(props: Props) {
       {more && <ButtonControl label={t('more')} appearance={action} disabled={busy} onClick={more} />}
       {project.tasks.length !== rows.length && <span>{text('unscheduled')} · {rows.length - project.tasks.length}</span>}
       {project.incomplete && <span role="status">{text('missingLinks')}</span>}
-      {resources.hasNextPage && <ButtonControl label={planning('loadResources')} appearance={action}
+      {resources.hasNextPage && !resources.isError && <ButtonControl label={planning('loadResources')} appearance={action}
         disabled={resources.isFetching} onClick={() => void resources.fetchNextPage()} />}
-      {bookings.hasNextPage && <ButtonControl label={planning('loadEvents')} appearance={action}
+      {bookings.hasNextPage && !bookings.isError && <ButtonControl label={planning('loadEvents')} appearance={action}
         disabled={bookings.isFetching} onClick={() => void bookings.fetchNextPage()} />}
       {combined && <span role="status">{text('visibleOccupancy')}</span>}
       {lanes.entries.length > data.reservations.length && <span>{planning('unseen')}</span>}
@@ -146,7 +155,7 @@ export function TaskGantt(props: Props) {
         disabled={busy} onClick={refresh} />
     </div>
     {feedback}
-    {resourceError && failure(resourceError)}
+    {failed && <CalendarAlert dark={dark} error={failed.error} retry={retry} busy={failed.isFetching} />}
     {!project.tasks.length && !combined ? <p role="status" className="p-3">{text('noScheduled')}</p> :
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         <TimelineNavigation value={navigation}>

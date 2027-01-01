@@ -6,6 +6,7 @@ import { Resizable } from 'react-resizable'
 import { IconPickerButton } from '../ColorIconField'
 import { Hint } from '../Hint'
 import { FeedbackLayer, SaveFeedbackLayer } from '../feedback/FeedbackLayer'
+import { ButtonControl } from '../ActionControls'
 import { CheckboxControl } from '../ValueControls'
 import type { AvatarValue } from '../ControlAvatar'
 import { colorTransition } from '../button-preview'
@@ -41,6 +42,7 @@ export type ShellMenuGroup = {
   editor?: ReactNode
   actions?: ReactNode
   fixed?: boolean
+  disclosure?: { expanded: boolean; toggle: () => void }
   place?: (id: string, parent: string | null, before?: string) => void
   add?: { label: string; onClick: () => void }
 }
@@ -144,21 +146,25 @@ export function ShellSidebar({
           {groups.map(group => <div key={group.id ?? group.label} role="group" aria-label={group.label} className="mb-5 last:mb-0">
             {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1"
               preview={<span className={heading}>{group.label}</span>}>
-              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions
-                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.editor ?? group.label}</h2>
-              {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
+              <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions || group.add
+                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>
+                {group.editor ?? group.label}
+                {group.disclosure && <Button aria-label={group.label} aria-expanded={group.disclosure.expanded}
+                  className="absolute inset-y-0 -start-2.5 end-8 flex cursor-pointer items-center"
+                  onClick={group.disclosure.toggle}>
+                  <IconChevronDown aria-hidden className={`size-icon-sm opacity-0 group-hover/section:opacity-100 ${group.disclosure.expanded ? '' : '-rotate-90'}`} />
+                </Button>}
+              </h2>
+              {(group.actions || group.add) && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
                 {group.actions}
+                {group.add && <Hint content={group.add.label} trigger={
+                  <ButtonControl label={group.add.label} onClick={group.add.onClick} iconOnly leading={<IconPlus />}
+                    appearance={{ ...defaultAppearance, dark, size: 'xs', variant: 'ghost', tone: 'content' }} />
+                } />}
               </div>}
-              {group.add && <Hint content={group.add.label} trigger={
-                <Button aria-label={group.add.label} onClick={group.add.onClick}
-                  className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted opacity-0 hover:bg-(--shell-menu-hover)
-                    hover:text-content group-hover/section:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
-                  <IconPlus className="size-icon-sm" aria-hidden />
-                </Button>
-              } />}
             </MenuSlot>}
             <div className={itemGroup}>
-              {group.items.map((row, index) => {
+              {(compact || group.disclosure?.expanded !== false) && group.items.map((row, index) => {
                 const { id: key, label, icon: Icon, color, select, checked, expanded, nested, disabled, actions } = row
                 if (checked !== undefined) {
                   const check = { checked, onCheckedChange: select }
@@ -188,7 +194,7 @@ export function ShellSidebar({
                 const active = key === current ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : ''
                 const padding = nested && !compact ? 'ps-7!' : ''
                 const rowStyle = `relative flex shrink-0 cursor-pointer items-center rounded-md text-base disabled:cursor-wait
-                  ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'hover:bg-(--shell-menu-hover)'}`
+                  ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'group-hover/menu-row:bg-(--shell-menu-hover)'}`
                 const content = <>
                   {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
                     ? 'me-7 menu-idle:me-0' : ''}`}>{label}</span>}
@@ -215,7 +221,7 @@ export function ShellSidebar({
                     </Button>
                   } />
                 )
-                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'w-(--shell-menu-button) self-center' : ''}
+                return <MenuSlot group={group} item={row} compact={compact} key={key} className={compact ? 'group/menu-row w-(--shell-menu-button) self-center' : 'group/menu-row'}
                   preview={row.separator ? item : <div className={rowStyle}>{glyph}{content}</div>}>
                   {item}
                   {picker && <div data-menu-actions="" className="absolute inset-y-0 start-2.5 flex items-center">

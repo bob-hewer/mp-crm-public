@@ -1,16 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { RecordRequestError, type RecordRow, type RecordValues } from '../records'
+import { RecordRequestError, UnconfirmedWrite, type RecordRow, type RecordValues } from '../records'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
 import { commitCard, type Position } from './board-model'
-import type { BoardMove } from './board-move'
+import { isMoveTimeout, withMoveTimeout, type BoardMove } from './board-move'
 import { TransitionDialog } from './TransitionDialog'
 import { quiet, useLabels, type Screen } from './runtime'
 import { useTaskLock } from './task-completion'
 import { keepTaskInBacklog, busyBookingTask, refreshTaskViews, taskPlan, type TaskChange, type TaskGrant } from './task-model'
-import { TaskBookingConflict, taskField } from './TaskPlanReview'
+import { TaskBookingConflict, taskField, type TaskPreview } from './TaskPlanReview'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 
@@ -21,6 +21,7 @@ export type Transition = {
   board?: { acl: number; position?: Position }
 }
 type Props = Screen & {
+  fromBoard?: boolean
   allowed: (change: TaskChange, source: Transition) => boolean
   open?: (id: string) => void
   track?: () => () => void
@@ -50,6 +51,7 @@ export function useTaskTransition(props: Props) {
     return target.changes.every(item => current.allowed(item, target))
   }
   function reject(target: Transition, error: unknown) {
+    if (props.fromBoard && (isMoveTimeout(error) || error instanceof UnconfirmedWrite)) ask(undefined)
     if (error instanceof RecordRequestError && [403, 404, 409].includes(error.status)) {
       ask(undefined)
       void client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] })
@@ -71,9 +73,9 @@ export function useTaskTransition(props: Props) {
     ...quiet, mutationKey,
     mutationFn: async ({ target }: { id: string; target: Transition }) => {
       const release = props.track?.()
-      try {
-        const plan = await rebooking.preview(target.changes)
-        if (!plan) { propose(undefined); return }
+      let writing = false
+      async function apply(plan: TaskPreview, signal?: AbortSignal) {
+        signal?.throwIfAborted()
         if (!allowed(target, latest.current)) throw new RecordRequestError(409)
         const { row, board } = target
         // A manual board owns a separate order and revision. Its writer
@@ -82,16 +84,55 @@ export function useTaskTransition(props: Props) {
         const { status, outcome, ...fields } = values
         const result = status === 'completed' && typeof outcome === 'string' ? outcome : undefined
         if (!result && outcome !== undefined) fields.outcome = outcome
+        writing = true
         const saved = board?.position && typeof status === 'string'
           ? await commitCard({ object: 'Task', id: row.id, version: row.version, groupBy: 'status', value: status,
             position: board.position, taskOutcome: result, values: Object.keys(fields).length ? fields : undefined,
-            bookingBacklog, rebook }, csrfToken, plan.key)
-          : (await taskPlan(plan.changes, csrfToken, plan.key)).find(item => item.id === row.id)
+            bookingBacklog, rebook }, csrfToken, plan.key, signal)
+          : (await taskPlan(plan.changes, csrfToken, plan.key, signal)).find(item => item.id === row.id)
+        // Reordering can change only the neighbours, with no updated root row.
+        return { saved }
+      }
+      const move = (changes: TaskChange[]) => withMoveTimeout(async signal =>
+        apply(await rebooking.check(changes, signal), signal))
+      async function execute() {
+        if (!props.fromBoard) {
+          const plan = await rebooking.preview(target.changes)
+          return plan && apply(plan)
+        }
+        try {
+          return await move(target.changes)
+        } catch (error) {
+          if (writing || isMoveTimeout(error)) throw error
+          // Wait for a role without spending the next preview/write budget.
+          return rebooking.resolve(error, target.changes, move, reason => writing || isMoveTimeout(reason))
+        }
+      }
+      try {
+        const result = await execute()
+        if (!result) { propose(undefined); return }
+        const { saved } = result
+        writing = false
         if (saved) props.saved?.(saved)
         ask(undefined)
-        await refreshTaskViews(client)
+        if (props.fromBoard) {
+          // A confirmed write stays successful even if shared reads stall.
+          try { await withMoveTimeout(() => refreshTaskViews(client)) } catch (error) {
+            report({ target, error })
+          }
+        } else await refreshTaskViews(client)
         propose(undefined)
         return saved
+      } catch (error) {
+        const lostResponse = isMoveTimeout(error) || error instanceof TypeError
+        const serviceFailure = error instanceof RecordRequestError && (error.status === 408 || error.status >= 500)
+        if (props.fromBoard && writing && (lostResponse || serviceFailure)) {
+          // The server may have committed before the response was lost.
+          void refreshTaskViews(client)
+          if (target.board) void client.invalidateQueries({ queryKey: ['crm', 'analytics', 'Task'] })
+          if (lostResponse) throw new UnconfirmedWrite('Task move not confirmed', { cause: error })
+        }
+        throw error
       } finally { release?.() }
     },
     onError: (error, { target }) => reject(target, error),
@@ -119,7 +160,9 @@ export function useTaskTransition(props: Props) {
   const row = prompt && targetRow({ ...prompt.target.row, object: 'Task' }, prompt.target.inputs)
   const editable = prompt && row && canSupplyFields(schema, row, prompt.required) && allowed(prompt.target)
   const code = failure?.error instanceof RecordRequestError ? failure.error.code : undefined
-  const notice = failure && (busyBookingTask(failure.error) === failure.target.row.id
+  const notice = failure && (failure.error instanceof UnconfirmedWrite
+    ? <Alert dark={dark} tone="error" title={t('unconfirmed')} />
+    : busyBookingTask(failure.error) === failure.target.row.id
     ? <TaskBookingConflict dark={dark} disabled={!allowed(failure.target)}
       keep={() => submit({ ...failure.target, changes: keepTaskInBacklog(failure.target.changes, failure.target.row.id) })} />
     : code && ['planLimit', 'orderUnavailable', 'orderMore'].includes(code)

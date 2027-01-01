@@ -95,7 +95,7 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 			}
 			return nil, err
 		}
-		return t.attachmentFiles(ref, "comments", q)
+		return t.attachmentFiles(ref, discussionFolder, q)
 	}
 	if q.Field != "" {
 		folder, err := t.attachmentFolder(ref.Object, mask, q.Field, descend)
@@ -104,7 +104,7 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 		}
 		switch folder.item.Kind {
 		case "image", "attachments":
-			return t.attachmentFiles(ref, folder.item.Kind, q)
+			return t.attachmentFiles(ref, folder, q)
 		case "relation":
 			return t.attachmentMembers(ref, folder, ancestors, q)
 		default:
@@ -133,7 +133,7 @@ func (t *recordTx) attachmentItems(ref records.Ref, q records.AttachmentTreeQuer
 // Empty folders are metadata too. Listing them does not walk any links.
 func (t *recordTx) attachmentFolders(object string, mask metadata.RowScopes, descend, feed bool) ([]attachmentFolder, error) {
 	keys, _ := t.cat.RecordFields(object)
-	var images, files, links []attachmentFolder
+	var images, files, documents, links []attachmentFolder
 	for _, key := range keys {
 		folder, err := t.attachmentFolder(object, mask, key, descend)
 		if err != nil {
@@ -143,15 +143,19 @@ func (t *recordTx) attachmentFolders(object string, mask metadata.RowScopes, des
 		case "image":
 			images = append(images, folder)
 		case "attachments":
-			files = append(files, folder)
+			if folder.richText {
+				documents = append(documents, folder)
+			} else {
+				files = append(files, folder)
+			}
 		case "relation":
 			links = append(links, folder)
 		}
 	}
 	if feed {
-		files = append(files, attachmentFolder{item: records.AttachmentTreeItem{Kind: "comments", Field: storage.CommentField}})
+		documents = append(documents, discussionFolder)
 	}
-	return slices.Concat(images, files, links), nil
+	return slices.Concat(images, files, documents, links), nil
 }
 
 func (t *recordTx) attachmentScope(ref records.Ref, from endpoint) (metadata.RowScopes, error) {
@@ -169,10 +173,13 @@ func (t *recordTx) attachmentScope(ref records.Ref, from endpoint) (metadata.Row
 	return mask, err
 }
 
+var discussionFolder = attachmentFolder{item: records.AttachmentTreeItem{Kind: "comments", Field: storage.CommentField}}
+
 type attachmentFolder struct {
-	item    records.AttachmentTreeItem
-	targets []string
-	names   bool
+	item     records.AttachmentTreeItem
+	targets  []string
+	names    bool
+	richText bool
 }
 
 func (t *recordTx) attachmentFolder(object string, mask metadata.RowScopes, key string, descend bool) (attachmentFolder, error) {
@@ -181,11 +188,15 @@ func (t *recordTx) attachmentFolder(object string, mask metadata.RowScopes, key 
 	ft := t.defs.FieldTypes[f.Type]
 	d := t.decisions[object]
 	switch {
-	case ft.Component == "image" || ft.Component == "attachments":
+	case ft.Component == "image" || ft.Component == "attachments" || ft.Component == "rich_text":
 		if !records.ReadableField(t.cat, t.actor, object, key) || !t.cat.AttributeUse(object, key).Visible || !d.PermitsValue("read", mask, key, key) {
 			return folder, nil
 		}
 		folder.item.Kind = ft.Component
+		if ft.Component == "rich_text" {
+			folder.richText = true
+			folder.item.Kind = "attachments"
+		}
 	case descend && ft.Relation != "" && f.Type != "createdBy" && f.Type != "updatedBy" && string(f.Settings["systemManaged"]) != "true":
 		if !t.relationIdentityVisible(object, key, mask) {
 			return folder, nil
@@ -222,7 +233,8 @@ func (t *recordTx) attachmentFolder(object string, mask metadata.RowScopes, key 
 
 // Listing and counting must agree on bound originals. A staged upload, a
 // stale receipt or a rendition cannot enter either through its binding alone.
-func attachmentOriginals(object, field, kind string) (from, order string) {
+func (folder attachmentFolder) originals(object string) (from, order string) {
+	field, kind := folder.item.Field, folder.item.Kind
 	const visible = ` AND u.object_key=$2 AND u.field_key=$3 AND u.variant='' AND u.original IS NULL AND u.ready AND NOT u.deleting`
 	if kind == "comments" {
 		return ` FROM ` + recordComments + ` c
@@ -234,14 +246,22 @@ func attachmentOriginals(object, field, kind string) (from, order string) {
 	if kind == "image" {
 		ids = "jsonb_build_array(" + ids + "->>'id')"
 	}
+	entries := "jsonb_array_elements_text(" + ids + ") WITH ORDINALITY"
+	if folder.richText {
+		// Multiple blocks can share one original. Keep the first occurrence
+		// for pagination, even when that block lives in a table or column.
+		entries = `(SELECT file #>> '{}' AS id, min(pos) AS ord FROM jsonb_path_query(` + ids + `,
+			'$.doc.**.attrs.fileId') WITH ORDINALITY AS media(file,pos)
+			WHERE jsonb_typeof(file)='string' GROUP BY file)`
+	}
 	return ` FROM ` + objectTable(object) + ` o
-        CROSS JOIN LATERAL jsonb_array_elements_text(` + ids + `) WITH ORDINALITY AS v(id,ord)
+        CROSS JOIN LATERAL ` + entries + ` AS v(id,ord)
         JOIN ` + recordUploads + ` u ON u.id=v.id::uuid AND u.bound_to=o.id
         WHERE o.id=ANY($1::text[]::uuid[])` + visible, "v.ord"
 }
 
-func (t *recordTx) attachmentFiles(ref records.Ref, kind string, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
-	from, order := attachmentOriginals(ref.Object, q.Field, kind)
+func (t *recordTx) attachmentFiles(ref records.Ref, folder attachmentFolder, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
+	from, order := folder.originals(ref.Object)
 	stmt := `SELECT u.id::text,u.file_name,(u.meta->>'size')::bigint` + from + " ORDER BY " + order + " LIMIT $4 OFFSET $5"
 	rows, err := t.Query(t.ctx, stmt, []string{ref.ID}, ref.Object, q.Field, q.Limit+1, q.Offset)
 	if err != nil {

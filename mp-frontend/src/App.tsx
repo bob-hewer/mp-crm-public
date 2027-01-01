@@ -10,6 +10,7 @@ import { ButtonControl } from './ui/ActionControls'
 import { defaultAppearance } from './ui/control-appearance'
 import { initialThemes, themeVariables } from './ui/order-theme'
 import { Alert } from './ui/feedback/Feedback'
+import { ErrorState } from './ui/feedback/ErrorState'
 import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
 import { ShellLoading } from './ui/shell/ShellLoading'
@@ -181,9 +182,10 @@ export function App() {
                 </InstallationRestart>
               </Suspense>
             } />
-            <Route path="*" element={<main className="grid min-h-dvh place-content-center gap-3 p-5 text-center">
-              <h1 className={textClasses('h3')}>{i18n._('route.notFound')}</h1>
-              <Link className={textClasses('link')} to="/crm">{i18n._('route.home')}</Link>
+            <Route path="*" element={<main className="flex min-h-dvh flex-col">
+              <ErrorState kind="missing" level={1} title={i18n._('route.notFound')}>
+                <Link className={textClasses('link')} to="/crm">{i18n._('route.home')}</Link>
+              </ErrorState>
             </main>} />
           </Routes>
         </div>

@@ -46,7 +46,7 @@ import { useTaskBoardPages } from './useTaskBoardPages'
 import { targetRow } from './pipeline'
 import { useTaskTransition } from './task-transition'
 import { useBoardRights } from './page-rights'
-import { boardMove, projectMove } from './board-move'
+import { boardMove, moveTimeoutMs, projectMove } from './board-move'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -192,7 +192,7 @@ function ListBoards(props: Props) {
     boardActions.push({ id: 'delete', label: b('deleteBoard'), icon: <IconTrash />, tone: 'danger',
       onClick: () => { remove.reset(); askRemove(active) } })
   }
-  if (readable && failed) return <LoadError dark={dark} error={failed.error} reload={() => void failed.refetch()} />
+  if (readable && failed) return <LoadError view dark={dark} error={failed.error} busy={failed.isFetching} reload={() => void failed.refetch()} />
   if (selected.isFetching && !visible.some(row => row.id === picked)) return <ShellLoading>{t('loading')}</ShellLoading>
   if (readable && (byList && !list.data || !boards.data || findPage)) {
     return <ShellLoading foreground>{t('loading')}</ShellLoading>
@@ -403,7 +403,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     else if (Object.keys(values).length) ranked.push({ id: row.id, version: row.version, values })
     return ranked
   }
-  const transfer = useTaskTransition({ schema, dark, csrfToken, open,
+  const transfer = useTaskTransition({ schema, dark, csrfToken, open, fromBoard: true,
     allowed(change, source) {
       const row = records.get(change.id) ?? (source.sourceGrant && source.row.id === change.id ? source.row : undefined)
       if (!row || row.version !== change.version) return false
@@ -472,7 +472,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
         {count !== undefined && <span className="text-sm tabular-nums text-muted [writing-mode:vertical-rl]">{count}</span>}
       </button>,
       quickEntry: expanded && entry('none', stagePreset()),
-      actions: <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
+      actions: <ButtonControl iconOnly appearance={{ ...action, size: 'sm' }} className="heading-action"
+        label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
     })
   }
   if (byColumn.has('unplaced') || tasks.columns.has('unplaced')) columns.push({
@@ -522,6 +523,15 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   }
   useEffect(() => {
     if (!waiting) return
+    // A page or its grants may never arrive. A late read must not start a move.
+    const timer = setTimeout(() => {
+      wait(undefined)
+      transfer.reject({ row: waiting.row, changes: [] }, new DOMException('Board move timed out', 'TimeoutError'))
+    }, moveTimeoutMs)
+    return () => clearTimeout(timer)
+  }, [waiting])
+  useEffect(() => {
+    if (!waiting) return
     const { column, index, row, offset, revision, access } = waiting
     const source = column === 'none' ? free : tasks
     const next = source.pages.get(column)
@@ -546,10 +556,17 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     close={props.onCloseSettings} updateSettings={updateSettings}
     fields={<BoardVisibleFields inMenu={false} dark={dark} schema={related.schema} groupBy={groupBy}
       extra={selected} change={extra => updateSettings({ extra })} />} />
-  if (setup?.query.isError) return <LoadError error={setup.query.error} dark={dark} reload={() => void setup.query.refetch()} />
-  const failure = tasks.result.isError && <LoadError inline={!tasks.current} error={tasks.result.error} dark={dark}
-    reload={() => void tasks.result.refetch()} />
-  if (failure && !tasks.current) return <>{settings}{failure}</>
+  if (setup?.query.isError) return <LoadError view error={setup.query.error} dark={dark} busy={setup.query.isFetching}
+    reload={() => void setup.query.refetch()} />
+  const reload = () => void tasks.result.refetch()
+  if (tasks.result.isError && !tasks.current) {
+    // Assignee names come from the task page itself, unlike stages and calendar headings.
+    const headers = setup?.loading || byAssignee ? undefined :
+      { columnWidth: props.kanbanWidth, columns: columns.filter(column => !column.collapsed) }
+    return <>{settings}
+      <LoadError view error={tasks.result.error} dark={dark} busy={tasks.result.isFetching} reload={reload} board={headers} />
+    </>
+  }
   if (setup?.loading || !tasks.current) return <>{settings}<ShellLoading foreground>{t('loading')}</ShellLoading></>
   if (drag && !busy) for (const lane of columns) {
     if (id && lane.id !== 'unplaced') {
@@ -583,14 +600,14 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     {settings}
     {routes.dialog}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-    {failure}
+    {tasks.result.isError && <LoadError error={tasks.result.error} dark={dark} reload={reload} />}
     {transfer.feedback}
     {rights.some(page => page.isError) && <LoadError dark={dark} error={rights.find(page => page.isError)?.error}
       reload={() => { for (const page of rights) if (page.isError) void page.refetch() }} />}
     <div className="flex min-h-0 flex-1 flex-col items-start">
       <RecordBoard<RecordRow> columns={shown}
         label={b('board')} emptyLabel={t('empty')} readOnly={readOnly}
-        columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
+        columnWidth={props.kanbanWidth} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
         canMove={row => placement?.row.id !== row.id && !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
             .some(key => canWrite(row, key)))}

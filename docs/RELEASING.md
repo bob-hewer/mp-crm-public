@@ -27,6 +27,8 @@ For alpha.3 and alpha.4 the upgrade still includes the migration introduced in a
 
 The [upgrade drill](../scripts/ci/upgrade-drill.mjs) resolves each published source archive and image, stages the target tag in a disposable loopback registry and records [verification for each route](TESTING.md#installation-upgrades-and-recovery). The drill compares the catalog embedded in the candidate image with the source catalog. The release evidence in `release-artifact.json` records its digest.
 
+The drill uses one authenticated GitHub release listing for the matrix. It downloads the public deployment archive, checksum and `release-artifact.json` once per source version without sending credentials to the download host. Before each route it verifies all three files against their GitHub SHA-256 digests, runs `deploy/release.py unpack` in a fresh directory and checks the packaged commit and image against the resolved tag. The temporary downloads are removed on completion or failure.
+
 ### Beta.1 upgrade
 
 The deployment catalog must end at the product version. Its alpha.7 → beta.1 edge is forward-only. The new migration identifier `beta1-postgres-catalog-and-task-reminders` covers the [PostgreSQL catalog conversion](OPERATIONS.md#catalog-migration) and the nullable `Task.reminderOffsets` field. The standard installer applies all pending changes in one `mpcrm migrate --start`, including the alpha.5 changes on alpha.3 and alpha.4. Follow the [backup and recovery instructions](../deploy/INSTALL.md#update-to-beta1) for every source.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -14,6 +15,7 @@ import test from 'node:test';
 import { stageDeployment } from './deployment-files.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
 import { deploymentProtocolFloor } from './upgrade-drill.mjs';
+import { verifyComposeTransition } from './upgrade-compose.mjs';
 
 const project = 'bob-hewer/mp-crm-public';
 const releases = (version) => ({
@@ -28,7 +30,7 @@ const releases = (version) => ({
   ].map((name) => ({ name, digest: 'sha256:' + '0'.repeat(64) })),
 });
 
-test('release installer discovers numeric channel order and validates each downloaded asset', (t) => {
+test('release installer discovers numeric channel order and validates each downloaded asset', async (t) => {
   const temp = mkdtempSync(join(tmpdir(), 'mp-crm-release-install-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const command = (...args) =>
@@ -137,6 +139,42 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const result = command('fetch', version, destination);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), candidate);
+  // Reuse the verified bytes only. Each route must unpack its own project
+  // and compare the embedded identity with the independently resolved tag.
+  const projects = new Set();
+  const beforePull = new Error('stop before pulling the image');
+  const run = (program, args) => {
+    if (program === 'docker') {
+      assert.deepEqual(args, ['pull', candidate]);
+      throw beforePull;
+    }
+    assert.equal(program, 'python3');
+    assert.deepEqual(args.slice(0, -1), [
+      '-I',
+      'deploy/release.py',
+      'unpack',
+      version,
+      temp,
+    ]);
+    projects.add(args.at(-1));
+    return execFileSync(program, args, { encoding: 'utf8' });
+  };
+  const verify = (sourceCommit) =>
+    verifyComposeTransition(
+      run,
+      { version, image: candidate, commit: sourceCommit },
+      {},
+      {},
+      temp,
+    );
+  await assert.rejects(verify(commit), beforePull);
+  await assert.rejects(verify(commit), beforePull);
+  await assert.rejects(verify('f'.repeat(40)), {
+    code: 'ERR_ASSERTION',
+    operator: 'deepStrictEqual',
+  });
+  assert.equal(projects.size, 3);
+  for (const directory of projects) assert.ok(!existsSync(directory));
   // The PostgreSQL entrypoint switches to its own uid before running the SQL.
   for (const root of [temp, destination]) {
     const sql = join(root, 'deploy/go-dev/10-crm-owner.sql');

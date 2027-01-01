@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
+import { AssignmentAnswers, AssignmentBlock, useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
 const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
@@ -128,4 +128,36 @@ it('keeps form booleans named approved separate from an approval decision', asyn
   await click('No', 'option')
   await click('Send answer')
   await screen.findByText('Answer sent')
+})
+
+it('leaves a linked question to the ordinary task list instead of duplicating its row', async () => {
+  mount(() => Response.json({ items: [{ ...run, taskId: record, task: { title: 'Single question' } }] }))
+  await screen.findByRole('heading', { name: 'Single question' })
+  expect(screen.queryByRole('listitem')).toBeNull()
+})
+
+it('binds the task action to its exact wait revision and keeps the task open on dismissal', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'owner' })
+  const answer = vi.fn()
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ items: [{ ...run, taskId: record,
+      task: { title: 'Sign contract' }, form: { name: { kind: 'text', required: true, label: 'Name' } } }] })
+    answer(url, JSON.parse(String(init.body)))
+    return new Response(null, { status: 204 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}><MemoryRouter>
+    <AssignmentAnswers dark={false} csrfToken="csrf">
+      <AssignmentBlock dark={false} id={id} taskId={record} />
+    </AssignmentAnswers>
+  </MemoryRouter></QueryClientProvider></I18nProvider>)
+  await click('Fill in form')
+  await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close' }))
+  expect(answer).not.toHaveBeenCalled()
+  await click('Fill in form')
+  await screen.findByRole('dialog')
+  fill('Name', 'Alex')
+  await click('Send answer')
+  await waitFor(() => expect(answer).toHaveBeenCalledWith('/api/web/workflow-runs/' + id + '/answer',
+    { node: 'later', waitRevision: 4, values: { name: 'Alex' } }))
 })

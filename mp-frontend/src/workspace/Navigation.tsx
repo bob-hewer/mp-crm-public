@@ -105,7 +105,7 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
   return <>
     <ActionMenu label={label} appearance={action} onOpenChange={show} items={open ? entry ? commands(entry) : additions() : []}
       ellipsis={!root} trigger={root ? <ButtonControl label={label} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} /> :
-        <MoreButton aria-label={label} disabled={disabled} compact />} />
+        <MoreButton ghost aria-label={label} disabled={disabled} compact />} />
     {confirm && <MessageDialog open dark={dark} title={text('resetConfirm')} tone="warning"
       cancelLabel={t('cancel')} onClose={() => ask(false)}
       confirm={{ label: text('reset'), onClick: () => { ask(false); reset() } }} />}

@@ -141,6 +141,9 @@ func affectedTaskIDs() string {
 }
 
 func (t *recordTx) validateTaskChanges() error {
+	if err := t.validateAssignments(); err != nil {
+		return err
+	}
 	if err := t.validateTaskGraph(false); err != nil {
 		return err
 	}

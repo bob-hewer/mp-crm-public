@@ -48,7 +48,7 @@ export function TableSurface({ children }: { children: ReactNode }) {
   }, [dimensions])
   return <div ref={mount} className="group/surface relative isolate flex min-h-0 flex-1 flex-col">
     <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border border-record-divider bg-record-row
-      group-has-[[data-record-pages]]/surface:hidden" />
+      group-has-[[data-record-pages]]/surface:hidden group-has-[[data-view-error]]/surface:hidden" />
     {children}
   </div>
 }

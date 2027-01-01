@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense } from 'react'
+import { Fragment } from 'react'
 import type { RecordProjection, RecordValues, TaskPlacement } from '../records'
 import type { RelationPreview } from '../relations'
 import { CrmField, CrmValue } from '../ui/CrmField'
@@ -15,14 +15,12 @@ import { RecordInputOptions, writableCatalog } from './RecordInputOptions'
 import { RecordTags } from './RecordTags'
 import { RecordRelation } from './RecordRelation'
 import { TaskCardStage } from './TaskCardStage'
-import type { TaskContextSource } from './TaskLinks'
+import TaskLinks, { type TaskContextSource } from './TaskLinks'
 import { collectionTypes, RecordCollection, RecordContact } from './RecordCollection'
 import { editableDocument, RecordDocument } from './RecordDocument'
 import { readContact, useFieldDisplay, usePhoneFormat } from './field-display'
 import { displayValues } from './display-path'
 import { fieldVisible, label, taskLinkFields, type FieldInfo, type Placement, type RelationTable, type Schema } from './schema'
-
-const TaskLinks = lazy(() => import('./TaskLinks'))
 
 export type RecordInputProps = {
   name: string
@@ -105,7 +103,7 @@ export function RecordInput(props: RecordInputProps) {
   const complete = roles.length === field.attributes.length && roles.every(role =>
     field.attributes.some(attr => attr.role === role && (mode !== 'saved' || Object.hasOwn(row.values, field.multiple ? name : attr.key))))
   const files = kind === 'attachments' || kind === 'image'
-  const readableControl = description || kind === 'checklist'
+  const readableControl = kind === 'rich_text' || kind === 'checklist'
   const tags = props.cardTags && kind === 'multi_enum'
   // Catalog commands need a real draft identity. The graph node's UUID
   // only becomes a record identity after the source card saves.
@@ -153,11 +151,9 @@ export function RecordInput(props: RecordInputProps) {
   if (name.includes('.')) return readOnly()
   if (kind === 'taskContext') {
     const source = props.taskContext
-    return source && <Suspense fallback={null}>
-      <TaskLinks caption={shared.label} dark={props.dark} csrfToken={props.csrfToken} query={source.query}
-        pages={source.pages} row={{ ...row, version: source.version }} writable={!!props.writable}
-        pending={props.disabled} onOpen={props.onOpen} />
-    </Suspense>
+    return source && <TaskLinks caption={shared.label} dark={props.dark} csrfToken={props.csrfToken} query={source.query}
+      pages={source.pages} row={{ ...row, version: source.version }} writable={!!props.writable}
+      pending={props.disabled} onOpen={props.onOpen} />
   }
   if (props.cardSchema && name === 'stage' && field.targets?.[0] === 'TaskStage') {
     return <TaskCardStage schema={props.cardSchema} row={row} dark={props.dark} csrfToken={props.csrfToken}

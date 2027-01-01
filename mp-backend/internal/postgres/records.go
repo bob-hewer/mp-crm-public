@@ -526,6 +526,11 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		if err != nil {
 			return err
 		}
+		if r.transaction == nil && row.WorkflowTask != nil {
+			if err := t.displayAssignments([]records.Row{row}); err != nil {
+				return err
+			}
+		}
 		if object == "Booking" && p.KeyID == "" {
 			row.BookingActions, err = t.bookingActions(id)
 			if err != nil {
@@ -572,6 +577,11 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 		out, err = t.projectSelection(object, nil, options, false, false)
 		if err != nil {
 			return err
+		}
+		if r.transaction == nil && object == "Task" {
+			if err := t.displayAssignments(out); err != nil {
+				return err
+			}
 		}
 		return t.exposeTagNames(object, out...)
 	})

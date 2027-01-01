@@ -1018,6 +1018,45 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
   } } })
 }
 
+for (const [tab, status, heading] of [
+  ['Table', 404, 'Could not complete the request'],
+  ['List', 403, 'Access denied or the item is no longer available'],
+  ['Gallery', 503, 'Service unavailable'],
+] as const) test(tab + ' replaces a failed read with a recoverable error in the data area', async ({ page, iam }) => {
+  iam.preferences = { mode: tab === 'Table' ? 'dark' : 'light' }
+  await savedRowViews(page)
+  let failed = true
+  await page.routeWebSocket('**/api/web/live', socket => socket.close({ code: 1013 }))
+  await page.route('**/api/web/live/snapshot', route => {
+    if (failed) return route.fulfill({ status })
+    const row = { id, version: 1, values: { name: 'Recovered', stage: 'new' } }
+    return route.fulfill({ json: { type: 'ready', cursor: 1, selection: 1,
+      page: { items: [row], order: [id], total: 1, nextCursor: '' } } })
+  })
+  await page.goto('/crm/Order')
+  const selected = page.getByRole('tab', { name: tab, exact: true })
+  if (tab !== 'Table') await selected.click()
+  const panel = page.getByRole('tabpanel')
+  const failure = panel.getByRole('alert')
+  await expect(failure.getByRole('heading', { name: heading })).toBeVisible()
+  await expect(failure).not.toContainText('404')
+  if (tab === 'Table') {
+    const header = panel.getByRole('columnheader', { name: /Subject/ })
+    await expect(header).toBeVisible()
+    expect((await header.boundingBox())!.y).toBeLessThan((await failure.boundingBox())!.y)
+    await expect(panel.getByRole('row')).toHaveCount(1)
+  }
+  await expect(panel.locator('[data-table-backdrop]')).not.toBeVisible()
+  await expect(page.getByRole('group', { name: 'Filters and search' })).toBeVisible()
+  const retry = failure.getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  failed = false
+  if (status !== 503) await retry.click()
+  await expect(panel.getByText('Recovered', { exact: true })).toBeVisible()
+  await expect(failure).toHaveCount(0)
+  await expect(selected).toHaveAttribute('aria-selected', 'true')
+})
+
 test('row views open their own record filter in Configure and cancel without changing the tab', async ({ page }) => {
   await savedRowViews(page)
   await page.goto('/crm/Order')
@@ -2996,4 +3035,60 @@ for (const early of [true, false]) test('a table cell receives a minimal receipt
   await expect(page.getByText(/data has changed/i)).toHaveCount(0)
   await expect.poll(capabilities).toBe(2)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { memo: 'Confirmed' } } }, writes[0]])
+})
+
+test('assigned table tags keep the live search, sort, disjunction, manual rule and favorite', async ({ page }) => {
+  const sort = [{ field: 'name', desc: true }]
+  const base = { op: 'or', args: ['new', 'work'].map(value => ({ field: 'stage', op: 'eq', value })) }
+  const favorite = { field: 'stage', op: 'eq', value: 'new' }
+  const manual = { field: 'name', op: 'eq', value: 'Studio One' }
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'Open', scope: 'personal', editable: true, version: 1, sort, filter: base },
+      { id, name: 'Priority', scope: 'shared', version: 1, editable: false, smartFilter: true, filter: favorite }],
+    preferences: { version: 1, defaultId: listId, favorites: [id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, tagField: 'tags', fields: { ...fields, tags: { type: 'multi_enum', multiple: true, create: true, update: true,
+      attributes: [{ key: 'tags', role: 'value', kind: 'json', sortable: false, operators: ['contains'] }] } },
+  } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
+    { key: 'first', label: 'Blue tag', color: 'blue', active: true },
+    { key: 'second', label: 'Red tag', color: 'red', active: true },
+  ] } }))
+  let query: unknown
+  await routeLive(page, socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const input = JSON.parse(String(message))
+      if (!input.query) return
+      query = input.query
+      const items = [{ id, version: 1, values: { name: 'Studio One', stage: 'new', tags: ['first', 'second'] } }]
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await filterView(page, 'Studio')
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Filter' })
+  await dialog.getByRole('combobox', { name: 'Value', exact: true }).fill('Studio One')
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Priority' }).click()
+  const match = async (...keys: string[]) => {
+    const args = [base, { op: 'and', args: [manual, favorite] }, ...keys.map(value => ({ field: 'tags', op: 'contains', value }))]
+    await expect.poll(() => query).toMatchObject({ search: 'Studio', sort, filter: { op: 'and', args } })
+    await expect(tools.getByRole('button', { name: 'Show all' })).toHaveCount(keys.length)
+  }
+  const row = page.getByRole('row').filter({ hasText: 'Studio One' })
+  await match()
+  await row.getByRole('button', { name: 'Blue tag' }).click()
+  await match('first')
+  await row.getByRole('button', { name: 'Blue tag' }).click()
+  await row.getByRole('button', { name: 'Red tag' }).click()
+  await match('first', 'second')
+  await tools.getByRole('button', { name: 'Remove · Blue tag' }).click()
+  await match('second')
+  await tools.getByRole('button', { name: 'Remove · Red tag' }).click()
+  await match()
 })

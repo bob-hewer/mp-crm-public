@@ -5,9 +5,11 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { RecordRequestError } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { BookingDialog } from './BookingDialog'
 import { Calendar, WorkspaceCalendar } from './Calendar'
+import { useViewData } from './useViewData'
 import { Planning } from './Planning'
 import { resolvePreferences, useWorkspacePreferences, workspaceSnapshot } from './preferences'
 import { useCalendarFilters } from './useCalendarFilters'
@@ -209,6 +211,46 @@ it('keeps the calendar mapping on physical dates while displaying the combined s
   await waitFor(() => expect(document.querySelector('.crm-calendar')).toHaveTextContent(/Order · \d\d\/\d\d\/\d\d\d\d/))
   const [request] = JSON.parse(String(fetcher.mock.calls[0][1].body)).sources
   expect(request).toMatchObject({ startField: 'start', endField: 'end', query: { fields: ['start', 'end'] } })
+})
+
+it('never restores calendar data invalidated by lost access or a changed scope on a later network failure', () => {
+  const data = { pages: [{ items: [booking.resources[0]] }] }
+  const { result, rerender } = renderHook((status: number) => useViewData({
+    data, error: status ? new RecordRequestError(status) : null,
+  }), { initialProps: 0 })
+  for (const status of [401, 403, 404, 409]) {
+    rerender(503)
+    expect(result.current).toBe(data)
+    rerender(status)
+    expect(result.current).toBeUndefined()
+    rerender(503)
+    expect(result.current).toBeUndefined()
+    rerender(0)
+    expect(result.current).toBe(data)
+  }
+})
+
+it('recovers the saved resource selection and its occupancy range independently after failed reads', async () => {
+  const calls: string[] = []
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    calls.push(url)
+    if (calls.length === 1 || calls.length === 3) return Response.json({ error: 'unavailable' }, { status: 503 })
+    if (url.endsWith('/query')) return Response.json({ items: booking.resources })
+    expect(JSON.parse(String(init.body)).resourceIds).toEqual([id])
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const pick = vi.fn()
+  mount(<Planning {...props} resources={[id]} pickResources={pick} />)
+  const retry = async () => within(await screen.findByRole('alert')).getByRole('button', { name: 'Refresh' })
+  await userEvent.click(await retry())
+  await waitFor(() => expect(calls).toHaveLength(3))
+  await userEvent.click(await retry())
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(calls).toEqual(['/api/web/records/PlanningResource/query', '/api/web/records/PlanningResource/query',
+    '/api/web/planning/calendar', '/api/web/planning/calendar'])
+  expect(fetcher.mock.calls[3][1].body).toEqual(fetcher.mock.calls[2][1].body)
+  expect(pick).not.toHaveBeenCalled()
 })
 
 it('keeps an unavailable saved resource out of the calendar and requires an explicit selection before booking', async () => {

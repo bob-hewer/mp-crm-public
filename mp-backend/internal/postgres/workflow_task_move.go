@@ -87,10 +87,7 @@ func (s *continuation) requestTaskMoveInput(t *recordTx, rejected error) (bool, 
 		}
 		return false, err
 	}
-	if err := s.remember(t, "waiting", "", ""); err != nil {
-		return false, err
-	}
-	return true, s.save(t)
+	return true, s.createAssignment(t)
 }
 
 func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field string) error {

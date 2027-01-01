@@ -190,13 +190,14 @@ export function planTaskChange(row: RecordRow, values: RecordValues, branch?: Aw
   return { changes, choices }
 }
 
-export async function taskPlan(changes: TaskChange[], csrfToken: string, idempotencyKey?: string) {
+export async function taskPlan(changes: TaskChange[], csrfToken: string, idempotencyKey?: string, signal?: AbortSignal) {
   const route = idempotencyKey ? 'tasks/apply' : 'tasks/preview'
   const receipts = idempotencyKey && changes.map(change =>
     beginWrite('Task', change.id, change.version, Object.keys(change.values)))
   let saved: RecordRow[] | undefined
   try {
-    const result = taskPage.parse(await request(route, { method: 'POST', body: { changes }, csrfToken, idempotencyKey }))
+    const result = taskPage.parse(await request(route, { method: 'POST', body: { changes }, csrfToken, idempotencyKey }, signal))
+    signal?.throwIfAborted()
     if (result.items.length !== changes.length || changes.some((change, i) => change.id !== result.items[i].id)) {
       throw new RecordRequestError(409)
     }

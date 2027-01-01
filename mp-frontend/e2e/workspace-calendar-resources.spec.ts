@@ -60,6 +60,7 @@ test.beforeEach(async ({ page, iam }) => {
         } })
       }
       case '/PlanningResource/views': return send(views)
+      case '/Task/schema': return send(descriptor('Task', ['name']))
       case '/TaskBoard/query': return send(resources([resource]))
       case '/PlanningResource/query': return send({ items: [row] })
       case '/PlanningResource/' + resource: return send(row)

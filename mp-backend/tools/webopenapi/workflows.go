@@ -26,6 +26,7 @@ func workflowEndpoints() []endpoint {
 		{"POST", "/admin/workflows/{key}/publish", "Publish the draft, resume the last publication or deactivate future launches", "200", "PublishWorkflow"},
 		{"GET", "/admin/workflow-assignments", "List pending human steps and visible assignee names as an administrator", "200", ""},
 		{"GET", "/workflow-inbox", "List the current account's pending workflow requests", "200", ""},
+		{"POST", "/workflow-tasks/{id}/cancel", "Delete a waiting task and cancel the initiating run and its unfinished branches", "204", "CancelWorkflowTask"},
 		{"POST", "/workflow-runs/{id}/answer", "Answer the currently assigned approval or form", "204", "WorkflowAnswer"},
 	}
 }
@@ -76,6 +77,8 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 		params = append(params, obj{"in": "query", "name": "cursor", "schema": obj{"type": "string"}, "description": "Use nextCursor from the previous page."},
 			obj{"in": "query", "name": "limit", "schema": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.MaxRequestRecords}})
 		success["content"] = jsonContent(ref(page))
+	case "/workflow-tasks/{id}/cancel":
+		params = []any{obj{"$ref": "#/components/parameters/RecordID"}}
 	case "/workflow-runs/{id}/answer":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowRunID"}}
 	default:
@@ -117,10 +120,11 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	})
 	task := object(obj{
 		"template": flag,
+		"fields":   obj{"type": "object", "additionalProperties": binding, "propertyNames": enum("description", "listId", "taskTypeId", "priority", "tags", "start", "end", "deadline", "allDay", "duration", "reminderMinutes", "reminderOffsets")},
 		"title":    obj{"type": "string", "maxLength": 256}, "description": obj{"type": "string", "maxLength": 4096},
 		"approve": caption, "reject": caption, "decision": enum("approve", "reject"),
 	})
-	task["description"] = "Set template to substitute scalar {{path}} bindings in title and description. A pending task returns rendered text. Only an approval can rename or limit its two boolean outcomes."
+	task["description"] = "Set template for {path}, legacy {{path}} or {{FUNCTION({path})}} in captions and rich text. The action description is separate from fields.description, a rich document literal. Only drafts and definitions include fields. Only an approval can rename or limit its two boolean outcomes."
 	shared["WorkflowInput"]["properties"].(obj)["inputBindings"] = obj{
 		"type": "object", "minProperties": 1, "maxProperties": 128, "propertyNames": key,
 		"additionalProperties": object(obj{"expression": obj{"type": "string", "minLength": 1}}, "expression"),
@@ -143,6 +147,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	shared["WorkflowRun"]["properties"].(obj)["recordLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["actorLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["canControl"] = flag
+	shared["Record"]["properties"].(obj)["workflowTask"] = object(obj{"runId": ref("RecordId"), "canCancel": flag})
+	shared["WorkflowRun"]["properties"].(obj)["taskId"] = ref("RecordId")
 	shared["WorkflowRun"]["properties"].(obj)["waitRevision"] = ref("RecordVersion")
 	shared["WorkflowRun"]["properties"].(obj)["task"] = ref("WorkflowTask")
 	shared["WorkflowRun"]["properties"].(obj)["approval"] = flag
@@ -332,6 +338,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"WorkflowFieldRevision": object(obj{"revision": digest}, "revision"),
 		"CreateWorkflowField":   object(obj{"object": text, "label": obj{"type": "string", "maxLength": 120}, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),
 		"WorkflowButton":        button,
+		"CancelWorkflowTask":    object(obj{"version": ref("RecordVersion"), "confirm": obj{"type": "boolean", "enum": []bool{true}}}, "version", "confirm"),
 		"WorkflowTask":          task,
 		"ActionSettings":        actionSettings,
 		"ManagedAction":         managedAction,

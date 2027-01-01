@@ -19,6 +19,7 @@ import {
   calendarClick, calendarMove, calendarPreset, calendarSourceKey, workspaceSources, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
   loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
+import { CalendarAlert, useCalendarPages } from './CalendarFeedback'
 import { CalendarSettings } from './CalendarSettings'
 import { useBookingAccess } from './useBookingAccess'
 import { Planning } from './Planning'
@@ -171,7 +172,7 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
   createAt?: (range: CalendarRange) => void
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
 }) {
-  const { context, input, t, problem } = usePlanningLabels(dark)
+  const { context, input, t } = usePlanningLabels(dark)
   const setup = useCalendarSetup(settings.display, createAt)
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
@@ -186,26 +187,20 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
       loadCalendarStreams(sources, pageParam.streams, { ...range!, timeZone }, csrfToken, signal, pageParam.previous),
     getNextPageParam: page => page.next.length ? { streams: page.next, previous: page.scope } : undefined,
   })
-  const pages = result.isError ? [] : result.data?.pages ?? []
+  const { pages, notice, failure: unavailable } = useCalendarPages(dark, result, t('refresh'))
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
-  const error = result.error ?? moves.error
   return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
     {dialog && <CalendarSettings dark={dark} preferences={preferences} global sources={available.filter(item => !item.taskScope)}
       initial={settings} close={() => show(false)} apply={update} />}
-    {!!failure && <div className="flex flex-wrap items-center gap-2">
-      <Alert dark={dark} tone="error" title={t('saveFailed')} />
-      <ButtonControl label={t('refresh')} appearance={input} onClick={reload} />
-    </div>}
+    {!!failure && <CalendarAlert dark={dark} title={t('saveFailed')} retry={reload} />}
     {sources.length < active.length && <Alert dark={dark} tone="warning" title={t('missingField')} />}
-    {!!error && <div className="flex flex-wrap items-center gap-2">
-      <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
-    </div>}
+    {notice}
+    {!result.error && moves.error && <CalendarAlert dark={dark} error={moves.error} retry={moves.retry} busy={moves.retrying} />}
     {(result.isLoading || result.isFetchingNextPage || moves.retrying) && <ShellLoading foreground>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
-    <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
+    <ShellCalendar failure={unavailable} key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
       setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' },
         toolbar: <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
@@ -250,7 +245,7 @@ export function Calendar(props: Props) {
 }
 
 function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calendarKey, createAt }: Props & { source: Source; calendarKey: string }) {
-  const { input, t, context, problem } = usePlanningLabels(dark)
+  const { input, t, context } = usePlanningLabels(dark)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const preset = calendarPreset(schema, source, timeZone)
   const setup = useCalendarSetup(options?.display, createAt && preset ? range => {
@@ -269,19 +264,16 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
     },
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  usePresentationUpdates(result.data?.pages[0]?.scope, csrfToken, () => { void result.refetch() }, source.membersOf ? 'changes' : 'periodic')
-  const moves = useCalendarMoves([source], [schema], result.isError ? [] : result.data?.pages ?? [], timeZone,
-    csrfToken, result.refetch)
-  const error = result.error ?? moves.error
+  const { pages, notice, failure: unavailable } = useCalendarPages(dark, result, t('refresh'))
+  usePresentationUpdates(pages[0]?.scope, csrfToken, () => { void result.refetch() }, source.membersOf ? 'changes' : 'periodic')
+  const moves = useCalendarMoves([source], [schema], pages, timeZone, csrfToken, result.refetch)
   return <>
-    {result.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
+    {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
       className="self-start" onClick={() => void result.fetchNextPage()} />}
     {(result.isLoading || result.isFetchingNextPage || moves.retrying) && <ShellLoading foreground>{t('loading')}</ShellLoading>}
-    {!!error && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
-    </div>}
-    <ShellCalendar key={options?.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
+    {notice}
+    {!result.error && moves.error && <CalendarAlert dark={dark} error={moves.error} retry={moves.retry} busy={moves.retrying} />}
+    <ShellCalendar failure={unavailable} key={options?.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       open={item => open(item.recordId)}
       setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' } }} />
   </>

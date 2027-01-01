@@ -1,6 +1,32 @@
 import type { RecordRow } from '../records'
 import type { BoardColumn } from '../ui/records/RecordBoard'
 
+export const moveTimeoutMs = 10000
+
+export function isMoveTimeout(reason: unknown) {
+  return reason instanceof DOMException && reason.name === 'TimeoutError'
+}
+
+// One budget covers the network steps of a move. A shared query refresh
+// can outlive our wait, but the write itself must consume the abort signal.
+export async function withMoveTimeout<T>(run: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
+  const controller = new AbortController()
+  const signal = parent ? AbortSignal.any([controller.signal, parent]) : controller.signal
+  signal.throwIfAborted()
+  const timer = setTimeout(() => controller.abort(new DOMException('Board move timed out', 'TimeoutError')), moveTimeoutMs)
+  let abort!: () => void
+  const stopped = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try {
+    return await Promise.race([run(signal), stopped])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 type Column = BoardColumn<RecordRow>
 export type BoardMove = {
   access?: string

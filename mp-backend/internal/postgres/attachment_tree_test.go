@@ -377,8 +377,9 @@ func TestAttachmentTreeTaskOnlyShowsOwnFiles(t *testing.T) {
 	child := create("child", &parent)
 	for _, task := range []records.Ref{parent, child} {
 		page, err := repo.AttachmentTree(ctx, p, task, records.AttachmentTreeQuery{IncludeTotal: true})
-		if err != nil || page.MaxDepth != 0 || page.Total == nil || *page.Total != 1 || len(page.Items) != 1 || page.Items[0].Kind != "comments" {
-			t.Fatal("only the task's own comments folder", page, err)
+		want := []records.AttachmentTreeItem{{Kind: "attachments", Field: "description"}, {Kind: "comments", Field: storage.CommentField}}
+		if err != nil || page.MaxDepth != 0 || page.Total == nil || *page.Total != 1 || !reflect.DeepEqual(page.Items, want) {
+			t.Fatal("only the task's own description and comments", page, err)
 		}
 	}
 	path := []records.AttachmentTreeHop{{Object: child.Object, ID: child.ID, Field: "subtasks"}}
