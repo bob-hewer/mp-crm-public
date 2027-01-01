@@ -568,6 +568,13 @@ test('shared options support reordering, localized edits and Enter in the persis
   await expect(dialog.getByRole('combobox', { name: 'Option labels' })).toHaveCount(0)
   const appearance = dialog.getByRole('combobox', { name: 'Appearance' })
   await appearance.click()
+  for (const shape of ['Badge', 'Pill']) {
+    for (const variant of ['Soft', 'Subtle']) {
+      const tag = page.getByRole('option', { name: shape + ' · ' + variant }).locator('.tag-frame')
+      await expect(tag).toHaveCSS('border-width', '0px')
+      await expect(tag).toHaveCSS('--border-width-action', variant === 'Subtle' ? '1px' : '0px')
+    }
+  }
   const pill = page.getByRole('option', { name: 'Pill · Soft' })
   await expect(pill.locator('.tag-frame')).toHaveText('Pill · Soft')
   await pill.click()
