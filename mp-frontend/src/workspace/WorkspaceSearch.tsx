@@ -26,7 +26,7 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   settings?: Settings
   requestLeave?: (proceed: () => void) => void
 }
-export const TagSearchContext = createContext<((id: string, label: string) => void) | undefined>(undefined)
+export const TagSearchContext = createContext<((id: string, label: string, object?: string) => void) | undefined>(undefined)
 
 export function useWorkspaceSearch(props: Props) {
   const { locale, action } = usePersonalLabels(props.dark)

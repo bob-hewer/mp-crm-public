@@ -44,6 +44,7 @@ type Props = Screen & {
   favorite: (id: string) => void
   remove: (item: Saved, done: () => void) => void
   save: (value: SmartFilterWrite, done: (saved: Saved) => void) => void
+  manage?: string
   value?: object; active: Preset[]; baseFilter?: object
   tabFavorites?: string[]; toggleTabFavorite?: (id: string) => void
   apply: (filter?: object, quick?: Preset[]) => void
@@ -62,10 +63,11 @@ export function SmartFilters(props: Props) {
   const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   const [search, find] = useState('')
   const visible = items.filter(item => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-  const [selected, select] = useState('')
+  const [selected, select] = useState(props.manage ?? '')
   // Retain unfinished rows, even those which cannot be encoded as predicates
   // yet. Only the open preset needs to mount its field and relation editors.
-  const [drafts, setDrafts] = useState<Record<string, Edit>>({})
+  const [drafts, setDrafts] = useState<Record<string, Edit>>((): Record<string, Edit> => props.manage === 'new' ?
+    { new: { name: '', scope: personal ? 'personal' : 'shared' } } : {})
   const [deleting, confirm] = useState<Saved>()
   const [sharing, share] = useState<Saved>()
   const item = items.find(row => row.id === selected)
@@ -88,6 +90,7 @@ export function SmartFilters(props: Props) {
     select('new')
   }
   function finish(saved?: Saved) {
+    if (props.manage) return close()
     setDrafts(previous => {
       const next = { ...previous }
       delete next[selected]
@@ -138,7 +141,7 @@ export function SmartFilters(props: Props) {
             </div>
             <InputControl label={t('filterSearch')} appearance={input} value={search} onValueChange={find}
               trailing={<IconSearch />} placeholder={t('filterSearch')} />
-            <div className={'flex rounded pl-6 ' + (!selected ? 'bg-accent/10' : '')}>{row('', t('currentFilter'))}</div>
+            {!props.manage && <div className={'flex rounded pl-6 ' + (!selected ? 'bg-accent/10' : '')}>{row('', t('currentFilter'))}</div>}
             {section('shared')}
             {section('personal')}
             {!visible.length && <span className="text-sm text-muted">{t(items.length ? 'noFilterMatches' : 'noSmartFilters')}</span>}
@@ -151,13 +154,13 @@ export function SmartFilters(props: Props) {
             </div>
             {!!error && <Alert tone="error" dark={dark} title={problem(error)} />}
             {stale && <Alert tone="warning" dark={dark} title={t('conflict')} />}
-            <div hidden={!!edit} className={edit ? 'hidden' : 'flex min-h-0 flex-col gap-3'}>
+            {!props.manage && <div hidden={!!edit} className={edit ? 'hidden' : 'flex min-h-0 flex-col gap-3'}>
               <FilterPanel {...props} footer={edit ? undefined : footer} value={value} active={active}
                 baseFilter={props.baseFilter} onClose={close} onApply={apply}
                 tools={filter => !edit && toolbar && canCreate && createPortal(
                   <ButtonControl label={t('saveFilterAs')} appearance={secondary} disabled={!filter}
                     onClick={() => filter && create(filter)} />, toolbar)} />
-            </div>
+            </div>}
             {edit && <>
               <div className="flex flex-wrap items-end gap-2">
                 <div className="w-[320px] max-w-full">
@@ -186,7 +189,7 @@ export function SmartFilters(props: Props) {
                     disabled={disabled || !filter || !dirty || !edit.name.trim() || Array.from(edit.name.trim()).length > 128}
                     onClick={() => filter && props.save({ id: source?.id, version: source?.version, name: edit.name.trim(),
                       scope: edit.scope, filter, replaceFilter: source?.replaceFilter }, finish)} />, toolbar)}
-                actions={() => <>
+                actions={() => props.manage ? <ButtonControl label={t('cancel')} appearance={secondary} disabled={busy} onClick={close} /> : <>
                   <ButtonControl label={t('clear')} appearance={secondary} disabled={disabled} onClick={() => apply()} />
                   <ButtonControl label={t('apply')} appearance={save}
                     disabled={!canApply} onClick={() => apply(value, next)} />

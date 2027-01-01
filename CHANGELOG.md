@@ -2,6 +2,12 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Changed
+
+- Clicking a tag in CRM narrows the current table. **Show all** opens matching records across objects. In Tasks, tags and saved smart filters now open directly from the sidebar across all accessible lists.
+
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.
