@@ -6095,6 +6095,7 @@ async function cardWithDescription(page: Page, { paragraphs = 0, calculated = fa
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   const main = card.locator('[data-card-block=main]')
+  await main.waitFor()
   return { row, card, main }
 }
 

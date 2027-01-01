@@ -421,6 +421,8 @@ for (const ru of [false, true]) test('waits for formula publication before accep
   await page.getByRole('menuitem', { name: 'ABS' }).hover()
   await expect(page.getByRole('tooltip')).toContainText(ru ? /модуль/ : /without its sign/)
   await page.getByRole('menuitem', { name: 'ABS' }).click()
+  // Insertion and focus restoration run after the closing animation.
+  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS()')
   await insert.click()
   await page.getByRole('menuitem', { name: 'Parts' }).last().hover()
   await page.getByRole('menuitem', { name: ru ? /Первая запись/ : /First record/ }).hover()
