@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { resolvedColor } from './danger'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
 import type { Definition, Manager, Policy } from '../src/workspace/builder-model'
@@ -1481,11 +1482,8 @@ test('object autosave reports a failed write with a retry and one confirmed resu
     const box = (await notice.boundingBox())!
     expect(Math.abs(workspace.x + workspace.width / 2 - box.x - box.width / 2)).toBeLessThan(2)
     expect(box.y - workspace.y).toBeLessThan(45)
-    const [surface, text] = await notice.evaluate((node, tone) => {
-      const style = getComputedStyle(node)
-      return [style.getPropertyValue('--card').trim(),
-        style.getPropertyValue(tone === 'error' ? '--destructive' : '--card-foreground').trim()]
-    }, tone)
+    const surface = await resolvedColor(notice, 'var(--card)')
+    const text = await resolvedColor(notice, tone === 'error' ? 'var(--destructive)' : 'var(--card-foreground)')
     await expect(notice).toHaveCSS('background-color', surface)
     await expect(notice).toHaveCSS('color', text)
     const [red, green, , alpha] = await icon.evaluate(node => {

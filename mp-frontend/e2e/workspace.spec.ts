@@ -1,6 +1,6 @@
 import { expectRoundArrow } from './workspace-fixture'
 import { expect, test } from './iam'
-import { expectDanger, expectNonDestructive } from './danger'
+import { expectDanger, expectNonDestructive, resolvedColor } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
@@ -527,6 +527,8 @@ test('a dedicated comment column keeps the composer below the thread until the l
   await post('Long comment '.repeat(500), 3)
   await expect(articles.first()).not.toBeInViewport()
   await expect(form).toBeInViewport({ ratio: 1 })
+  // EntryFrame shrinks back from the multiline draft after the post.
+  await expect.poll(() => form.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
   const bottom = (await thread.boundingBox())!
   const input = (await form.boundingBox())!
   expect(bottom.y + bottom.height - input.y - input.height).toBeCloseTo(8, 0)
@@ -2380,6 +2382,7 @@ test('layout keeps linear fields full width with small editable labels and acces
   await tools.getByRole('button', { name: 'Subject', pressed: false }).click()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
+  const fieldMenu = page.locator('[data-layout-tools=field]')
   const tile = section.locator('[data-placement=name]')
   for (const field of [tile, subject]) {
     const original = field.getByText('Subject', { exact: true })
@@ -2391,6 +2394,8 @@ test('layout keeps linear fields full width with small editable labels and acces
     expect(await field.boundingBox()).toEqual(before)
     await original.click()
     const input = field.getByRole('textbox', { name: 'Field label on this card' })
+    // A previous menu finishing its exit must not take focus from this field.
+    await expect(fieldMenu).toHaveCount(0)
     await expect(input).toBeFocused()
     expect(await input.evaluate(font)).toBe(size)
     expect(await field.boundingBox()).toEqual(before)
@@ -2398,7 +2403,7 @@ test('layout keeps linear fields full width with small editable labels and acces
     await input.press('Escape')
     await expect(original).toBeVisible()
     const menu = field.locator('[data-layout-menu=field]')
-    const surface = await menu.evaluate(node => getComputedStyle(node).getPropertyValue('--secondary').trim())
+    const surface = await resolvedColor(menu, 'var(--secondary)')
     const expectMenuFrame = () => expect(menu.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await original.hover()
     await expect(menu).toHaveCSS('background-color', surface)
@@ -2409,7 +2414,7 @@ test('layout keeps linear fields full width with small editable labels and acces
     await expectMenuFrame()
     const triggerBox = await menu.boundingBox()
     await menu.click()
-    await expect(page.locator('[data-layout-tools=field]')).toHaveAttribute('data-expanding-menu', 'vertical')
+    await expect(fieldMenu).toHaveAttribute('data-expanding-menu', 'vertical')
     expect(await menu.boundingBox()).toEqual(triggerBox)
     const rename = page.getByRole('menuitem', { name: 'Rename', exact: true })
     await rename.hover()
@@ -3886,9 +3891,8 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
   await expect(firstGroup.getByRole('combobox', { name: 'Field', exact: true })).toHaveCount(1)
   await expect(firstGroup.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
   await expect(modal.getByRole('combobox', { name: 'Add related fields' })).toHaveCount(0)
-  const widths = await firstGroup.locator('[data-field-type]').evaluateAll(fields =>
-    fields.map(field => field.getBoundingClientRect().width))
-  expect(widths.slice(-3)).toEqual([320, 160, 320])
+  await expect.poll(() => firstGroup.locator('[data-field-type]').evaluateAll(fields =>
+    fields.slice(-3).map(field => field.getBoundingClientRect().width))).toEqual([320, 160, 320])
   await choose('Match', 'OR')
   await expect(modal.getByRole('group', { name: 'OR' })).toBeVisible()
   const root = modal.getByRole('group', { name: 'OR', exact: true })
