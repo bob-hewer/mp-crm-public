@@ -1178,6 +1178,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.mouse.up()
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  const handle = page.getByRole('group', { name: /Move.*Acme/ })
+  await expect(handle).toHaveAttribute('aria-grabbed', 'false')
   expect(preview).toBeNull()
   const lost = page.getByRole('region', { name: 'Lost', exact: true })
   const denied = (await lost.locator('[data-items]').boundingBox())!
@@ -1189,10 +1191,11 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await expect(lost.getByRole('button', { name: 'Acme' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   await page.mouse.up()
+  // The pointer drop releases the handle asynchronously before the next keyboard drag.
+  await expect(handle).toHaveAttribute('aria-grabbed', 'false')
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(preview).toBeNull()
   slowRead = new Promise<void>(resolve => { resolveRead = resolve })
-  const handle = page.getByRole('group', { name: /Move.*Acme/ })
   const canceled = page.waitForRequest(request => request.url().endsWith('/pipeline'))
   try {
     await handle.press('Space')
