@@ -16,6 +16,7 @@ import { RecordList } from '../ui/records/RecordList'
 import { Temporal } from 'temporal-polyfill'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { ViewError } from './ViewError'
 import { scheduleKey, valueFields, type CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
@@ -32,7 +33,8 @@ import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { useListActions } from './Actions'
 import { useTaskFilters } from './useTaskFilters'
-import { listAccessLost, ListViewport } from './ListViewport'
+import { useViewData } from './useViewData'
+import { ListViewport } from './ListViewport'
 import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { BoardVisibleFields, SortDialog } from './RecordListDialogs'
@@ -182,10 +184,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     } : { name: selected === 'list' ? text('list') : tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
   const loading = <ShellLoading foreground>{t('loading')}</ShellLoading>
   const filterBlock = catalogViews.isPending || preferences?.read.isPending ? loading :
-    catalogViews.isError || unavailable ? <>
-      <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} />
-      <ButtonControl appearance={action} label={t('retry')} disabled={catalogViews.isFetching} onClick={() => void catalogViews.refetch()} />
-    </> : undefined
+    catalogViews.isError || unavailable ? <ViewError dark={dark} error={catalogViews.error}
+      title={unavailable ? t('blockedViewFilter') : undefined}
+      busy={catalogViews.isFetching} retry={() => void catalogViews.refetch()} /> : undefined
   const listSchema = scoped
   const projection = useMemo(() => {
     if (!listSchema) return
@@ -210,7 +211,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     getNextPageParam: page => page.nextOffset,
   })
   const grouping = useListGrouping(dark, listSchema, listSettings, result.hasNextPage)
-  const data = listAccessLost(result.error) ? undefined : result.data
+  const data = useViewData(result)
   const pages = data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
   // attach a child only when its parent is present in the loaded projection.
@@ -294,12 +295,10 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     return values
   }, [scope, byList, subject, descriptor, timeZone, fixedGroup])
   const retryPage = result.isFetchNextPageError && !!data
-  const loadState = result.isError && (timeline || !retryPage) ? <>
-    <Alert dark={dark} tone="error" title={problem(result.error)} />
-    <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
-      onClick={retryPage ? more : reload} />
-  </> : result.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> : null
-  const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
+  const loadState = result.isError && !retryPage ?
+    <ViewError dark={dark} error={result.error} busy={result.isFetching} retry={reload} /> :
+    result.isPending ? loading : null
+  const error = seen.error ?? rights.find(page => page.isError)?.error
   const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
   const hierarchy = hierarchical ? {
     parentId: (row: RecordRow) => row.ruleStates?.parentTask?.visible !== false && row.relationAccess?.parentTask?.canOpen !== false &&
@@ -374,6 +373,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
   }, 'board') : (!source || selected === 'list' && canCreate) &&
     renderCreateAction?.(selected === 'list' && byList ? { listId: scope } : undefined)
+  if (schema.isError) return <ViewError dark={dark} error={schema.error} busy={schema.isFetching} retry={() => void schema.refetch()} />
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
@@ -389,10 +389,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {!!pending?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(pending.error)}
       onClick={async () => { await catalogViews.refetch(); writes.discard(pending.value.id) }} />}
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
-    {!!personal.failure && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
-    </div>}
+    {!!personal.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} dismiss={false}
+      description={<ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />} />}
     {boardModel && sortBoard === boardKey && <SortDialog schema={boardModel} dark={dark} csrfToken={csrfToken}
       order={sort} available={valueFields(boardModel)} close={() => setSortBoard(undefined)}
       apply={order => { updateBoard({ sort: [...order ?? []], boardOrder: 'automatic' }); setSortBoard(undefined) }} />}
@@ -401,14 +399,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         personal.update(listKey, patch)
         showListSettings(false)
       }} />}
-    {error && <div className="flex items-center gap-1">
-      <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('retry')} appearance={action} onClick={() => {
+    {error && <Alert dark={dark} tone="error" title={problem(error)} dismiss={false}
+      description={<ButtonControl label={t('retry')} appearance={action} onClick={() => {
         if (seen.isError) seen.mutate(seen.variables)
-        if (schema.isError) void schema.refetch()
         for (const page of rights) if (page.isError) void page.refetch()
-      }} />
-    </div>}
+      }} />} />}
+    {timeline && retryPage && <Alert dark={dark} tone="error" title={problem(result.error)} dismiss={false}
+      description={<ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching} onClick={more} />} />}
     {editor.content}
     {deleting && descriptor && <Lifecycle dark={dark} csrfToken={csrfToken} schema={descriptor} row={deleting}
       operation="delete" onDismiss={() => remove(undefined)} done={() => {

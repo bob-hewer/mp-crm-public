@@ -38,6 +38,7 @@ import { cardEntry, cardRoutes, recoveryRoute, PatchConfirmed, RetireCard, linke
 import { usePersonalDocument } from './record-view-settings'
 import { canCreateManually, type CatalogItem } from './schema'
 import { RightsRevision, catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
+import { ViewError } from './ViewError'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog, Accounts } from './Accounts'
@@ -637,11 +638,10 @@ function WorkspaceContent({ session, appearance }: Props) {
           go(categoryPath(id))
         }} />}
       {accounts && admin && <AccountDialog {...screen} close={() => showAccounts(false)} />}
-      {(navigation.commands?.editing || !settings && !calendar && !inTasks && !trash) && navigation.error && <>
-        <Alert dark={dark} tone="error" title={navigation.error} />
-        {navigation.reload && <ButtonControl label={i18n._('navigation.reload')} appearance={action}
-          disabled={preferences.read.isFetching} onClick={navigation.reload} />}
-      </>}
+      {(navigation.commands?.editing || !settings && !calendar && !inTasks && !trash) && navigation.error &&
+        <Alert dark={dark} tone="error" title={navigation.error} dismiss={navigation.reload ? false : undefined}
+          description={navigation.reload && <ButtonControl label={i18n._('navigation.reload')} appearance={action}
+            disabled={preferences.read.isFetching} onClick={navigation.reload} />} />}
       {failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {/* The router can keep the previous page painted while its replacement
           loads. Only the shell should accept input during that interval. */}
@@ -656,8 +656,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
-          {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
-            <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
+          {result.isError ? <ViewError dark={dark} error={result.error} retryLabel={t('reload')}
+            busy={result.isFetching} retry={() => void result.refetch()} /> :
             !result.data || (!object && preferences.read.isPending) ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
             !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
             object === 'search' && !section ? global.results ?? <Navigate replace to="/crm" /> :
@@ -742,8 +742,8 @@ function WorkspaceContent({ session, appearance }: Props) {
                   reload={calendarPreferences.reload} />}
             </> :
             categoryRoute ? categories.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
-              categories.isError ? <><Alert dark={dark} tone="error" title={problem(categories.error)} />
-                <ButtonControl label={t('retry')} appearance={action} onClick={() => void categories.refetch()} /></> :
+              categories.isError ? <ViewError dark={dark} error={categories.error}
+                busy={categories.isFetching} retry={() => void categories.refetch()} /> :
               !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
               <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
                 createAction={createAction} /> :
@@ -845,7 +845,7 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
   const path = '/crm/' + object
   const navigate = useNavigate()
   const client = useQueryClient()
-  const { t, i18n, action, problem } = useLabels(dark)
+  const { t, i18n } = useLabels(dark)
   const data = useQuery({ ...schemaQuery(subjectId, object, i18n.locale),
     placeholderData: !showList && section === 'record' ? keepPreviousData : undefined,
   })
@@ -866,9 +866,8 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
     ]).then(() => { refreshing.current = undefined })
     return refreshing.current
   }
-  if (data.isError) return <><Alert dark={dark} tone="error" title={problem(data.error)} />
-    {close && <ButtonControl label={t('close')} appearance={action} onClick={close} />}
-    <ButtonControl label={t('reload')} appearance={action} onClick={refresh} /></>
+  if (data.isError) return <ViewError dark={dark} error={data.error} close={close}
+    busy={data.isFetching} retryLabel={t('reload')} retry={refresh} />
   const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
   if (section && !card && !trash) return <Navigate replace to={path} />

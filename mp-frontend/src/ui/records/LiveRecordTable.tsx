@@ -27,6 +27,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   onPagesChange?: (starts: number[]) => void
   rowActions?: RowActions<RecordRow>
   decoration?: { fields: string[]; color: (row: RecordRow) => string | undefined }
+  renderFailure?: (page: LiveRecords) => ReactNode
   onStatusChange?: (status: LiveRecords['status']) => void
   onTotalChange?: (total: number | undefined) => void
   onVisibleOrder?: (ids: string[], versions?: number[]) => void
@@ -48,7 +49,7 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
 // A virtual table owns one subscription regardless of how often the viewport
 // moves. The visible page keeps its own offset until the server confirms a move.
 export function LiveRecordTable({ dark = false, object, csrfToken, onReset, label, emptyLabel, columns, viewport, query, initialPages, onPagesChange,
-  initialSort, onOrderChange, onStatusChange, onTotalChange, onVisibleOrder, isSelected, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
+  initialSort, onOrderChange, renderFailure, onStatusChange, onTotalChange, onVisibleOrder, isSelected, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, decoration, footer, rowActions, pageSize, onPageSizeChange }: Props) {
   const pageLimit = pageSize === undefined ? undefined : Math.min(200, Math.max(1, Math.floor(pageSize)))
   const filters = hashKey([query?.search, query?.filter, query?.filterText])
   const criteria = hashKey([object, filters, pageLimit])
@@ -179,7 +180,9 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
   // Updating a virtual window or reconnecting leaves the user's selection in place.
   const foreground = busy && status !== 'reconnecting' && (!live.query || !current ||
     hashKey([sort]) !== hashKey([live.query.sort]) || pageOnly && offset !== (live.query.offset ?? 0))
-  return <RecordTable label={label} busy={busy} foreground={foreground} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
+  // The schema still describes the columns if the row request failed.
+  const failure = renderFailure?.(live)
+  return <RecordTable label={label} failure={failure} busy={busy && !failure} foreground={foreground} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
     columns={tableColumns} data={live.rows} rowId={row => row.id} lineCount={lineCount}
     isSelected={isSelected} selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
@@ -191,7 +194,7 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
       const field = columns.find(column => column.sortAttribute === entry.field)?.id
       return field ? [{ field, desc: !!entry.desc }] : []
     })}
-    virtual={{ ...viewport, criteria, pageOnly, total: live.total, offset: live.query?.offset, onWindowChange }}
+    virtual={{ ...viewport, criteria, pageOnly, total: failure ? undefined : live.total, offset: live.query?.offset, onWindowChange }}
     onSortChange={next => {
       const field = columns.find(column => column.id === next[0]?.field)?.sortAttribute
       setPosition({ criteria, offset: 0 })

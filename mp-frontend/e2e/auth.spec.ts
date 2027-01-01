@@ -62,6 +62,7 @@ test('sign-in restores the full protected URL across a login page reload', async
   await submit(page, 'Sign in')
   await expect(page).toHaveURL(deepLink)
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+  await expect(page.getByRole('main').getByText('404', { exact: true })).toBeVisible()
   expect(submissions(iam.requests, 'login/challenge')).toHaveLength(1)
   expect(submissions(iam.requests, 'login').map(req => req.postDataJSON())).toEqual([credentials])
   await expect.poll(() => iam.requests.map(req => new URL(req.url()).pathname).slice(-2))

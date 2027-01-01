@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { getRecord, queryRecords, RecordRequestError, type RecordRow } from '../records'
+import { useViewData } from './useViewData'
 import { quiet } from './runtime'
 import { isWipOnly, sectionIdOf, useResourceSections } from './useResourceSections'
 
@@ -35,12 +36,13 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
       { includeAvatar: false, includeCover: false, cursor: pageParam, limit: 200 }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,
   })
+  const available = useViewData(resources)
   const listed = scope ? scope.resources.filter(row => sectionIdOf(row) === scope.category.id)
-    : resources.isError ? [] : resources.data?.pages.flatMap(page => page.items) ?? []
+    : available?.pages.flatMap(page => page.items) ?? []
   const byId = new Map<string, RecordRow>(listed.map(row => [row.id, row]))
   const missing = scope ? [] : [...new Set(selection)].filter(id => !byId.has(id))
-  const additional = useSelectedResources(missing, resources.isSuccess)
-  if (!scope && resources.isSuccess && additional.isSuccess) for (const row of additional.data) byId.set(row.id, row)
+  const additional = useSelectedResources(missing, !!available)
+  if (!scope && available && additional.isSuccess) for (const row of additional.data) byId.set(row.id, row)
   const rows = [...byId.values()]
   const linked = !scope && rows.some(sectionIdOf)
   const request = useResourceSections(csrfToken, linked)
@@ -51,7 +53,7 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
   const defaults = listed.filter(row => byId.has(row.id) &&
     (scope || row.ruleStates?.showInCalendar?.visible === false || row.values.showInCalendar !== false))
   const picked = selection ? [...new Set(selection)] : defaults.slice(0, scope ? 100 : 1).map(row => row.id)
-  const loading = !scope && (resources.isPending || !!missing.length && resources.isSuccess && additional.isPending || linked && request.isPending)
+  const loading = !scope && (resources.isPending || !!missing.length && !!available && additional.isPending || linked && request.isPending)
   const ids = picked.filter(id => byId.has(id))
   const selected = ids.map(id => byId.get(id)!)
   const pendingReview = !loading && ids.length !== picked.length
@@ -59,7 +61,7 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
     if (scope) return scope.refresh?.()
     void resources.refetch()
     if (linked) void request.refetch()
-    if (missing.length) void additional.refetch()
+    if (available && missing.length) void additional.refetch()
   }
   return { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload, inaccessible }
 }

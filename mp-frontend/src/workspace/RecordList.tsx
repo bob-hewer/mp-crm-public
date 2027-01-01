@@ -15,6 +15,7 @@ import { SettingsDialog } from '../ui/SettingsDialog'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList, ViewTabMenu } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
+import { ViewError } from './ViewError'
 import { ViewQueryToolbar } from './ViewQueryToolbar'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -138,7 +139,7 @@ function SessionList({ catalogRevision, ...props }: ListProps) {
     return true
   }
   const { item, dark, schema } = props
-  const { t, action, problem, i18n } = useLabels(dark)
+  const { i18n } = useLabels(dark)
   const result = useSavedViews(item.object)
   const [connection, setConnection] = useState<{ revision?: string; status: LiveRecords['status'] }>()
   const status = connection && connection.revision === catalogRevision ? connection.status : 'connecting'
@@ -150,12 +151,9 @@ function SessionList({ catalogRevision, ...props }: ListProps) {
     admin: !!props.admin, canReadRoles: props.preferences?.read.data?.adminActions?.roles?.includes('read'),
   } : undefined)
   const workspace = props.preferences?.read
-  if (workspace?.isError && !workspace.data) return <>
-    <Alert tone="error" dark={dark} title={problem(workspace.error)} />
-    <ButtonControl label={t('retry')} appearance={action} disabled={workspace.isFetching} onClick={() => void workspace.refetch()} />
-  </>
-  if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
-    <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
+  if (workspace?.isError && !workspace.data) return <ViewError dark={dark} error={workspace.error}
+    busy={workspace.isFetching} retry={() => void workspace.refetch()} />
+  if (result.isError) return <ViewError dark={dark} error={result.error} busy={result.isFetching} retry={() => void result.refetch()} />
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
   return <>
     <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema} directoryCommands={identity.commands}
@@ -712,14 +710,13 @@ function RecordViews(props: Props & {
     {directory && rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
-  const failed = ['revoked', 'invalid', 'resync'].includes(status)
   const colorViews = writeDefinition && !personalView ? catalog.filter(view => view.scope === 'shared') : catalog
   const settings = { viewFilter: editor && <ViewFilterButton {...editor} />, settingsOpen: dialog === 'settings', onCloseSettings: close, options, updateSettings }
   const content = automaticFilter.missing ? <div className="flex flex-wrap items-center gap-2">
     <Alert dark={dark} tone="warning" title={t('missingViewFilter')} />
     {editor && <ViewFilterButton {...editor} />}
   </div> : blocked ? <Alert tone="warning" dark={dark} title={t('blockedViewFilter')} /> :
-    unavailable ? <Alert tone="warning" dark={dark} title={t('missingView')} /> :
+    unavailable ? <ViewError missing dark={dark} title={t('missingView')} busy={loading} retry={() => void reload()} /> :
     presentation === 'calendar' ? <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
       <Calendar key={active} calendarKey={'view.' + schema.object + '.' + active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
@@ -734,13 +731,8 @@ function RecordViews(props: Props & {
         active === 'board' && patch.groupBy && patch.groupBy !== group ? { ...patch, standaloneBoard: true } : patch
       )} /> :
     presentation === 'analytics' ? <Analytics {...input} {...settings} /> : <>
-      {failed && <div className="flex items-center gap-2"><Alert tone="warning" dark={dark} title={status === 'revoked' ? t('denied') : t('error')} />
-        <ButtonControl label={t('reload')} appearance={action} onClick={reloadRows} /></div>}
-      {status === 'reconnecting' && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
-      {related.failed && <div className="flex items-center gap-2">
-        <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} />
-        <ButtonControl label={t('retry')} appearance={action} onClick={related.retry} />
-      </div>}
+      {related.failed && <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} dismiss={false}
+        description={<ButtonControl label={t('retry')} appearance={action} onClick={related.retry} />} />}
       {related.loading && !pageFields.length ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
         !pageFields.length || pageFields.some(name => !Object.hasOwn(displaySchema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation + ':' + workspace?.aclRevision}
@@ -780,14 +772,10 @@ function RecordViews(props: Props & {
       } }} />}
     {!!automaticFilter.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(automaticFilter.error)} />}
     {adjust.isError && <Alert dark={dark} tone="error" title={problem(adjust.error)} />}
-    {!!write?.error && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(write.error)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={async () => { await reload(); writes.discard(active) }} />
-    </div>}
-    {!!personal.failure && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
-    </div>}
+    {!!write?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(write.error)} dismiss={false}
+      description={<ButtonControl label={t('reload')} appearance={action} onClick={async () => { await reload(); writes.discard(active) }} />} />}
+    {!!personal.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} dismiss={false}
+      description={<ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />} />}
     {!dialog && save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}

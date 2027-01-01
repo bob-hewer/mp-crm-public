@@ -120,7 +120,7 @@ function taskRow(target: EventTarget | null) {
   return target.closest<HTMLElement>('[data-resource-id]')?.dataset.resourceId
 }
 
-export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup = standard }: {
+export function ShellCalendar<T extends CalendarEntry>({ context, today, records, sourceLabel, open, onReschedule, setup = standard, failure }: {
   context: Pick<ShellContext, 't' | 'locale' | 'dark'>
   today: Date
   records: readonly T[]
@@ -128,6 +128,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
   open: (record: T) => void
   onReschedule?: (id: string, range: CalendarRange, resourceId?: string, revert?: () => void) => void
   setup?: CalendarSetup
+  failure?: ReactNode
 }) {
   const { t, locale, dark } = context
   const { firstDay } = useCalendarLocale()
@@ -227,7 +228,9 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
         </div>
       )}
       {toolbarHost && createPortal(toolbar, toolbarHost)}
-      <div ref={timeline?.host ?? grid} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
+      {/* Keep the instance behind the toolbar alive so navigation still changes the requested range. */}
+      {failure}
+      <div ref={timeline?.host ?? grid} hidden={!!failure} className="crm-calendar min-h-0 flex-1 overflow-hidden rounded-md border border-record-divider bg-record-row"
         data-manual-all-day={allDayHeight ? true : undefined}
         style={allDayHeight ? { '--calendar-all-day-height': allDayHeight + 'px' } as CSSProperties : undefined}
         onPointerDownCapture={setup.rowDates ? event => {

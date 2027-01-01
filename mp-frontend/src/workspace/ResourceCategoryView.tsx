@@ -6,11 +6,13 @@ import { z } from 'zod'
 import { page, request, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CalendarToolbarContext, ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Alert } from '../ui/feedback/Feedback'
 import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellCalendar } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useViewData } from './useViewData'
+import { CalendarAlert, useCalendarPages } from './CalendarFeedback'
+import { ViewError } from './ViewError'
 import { useBookingAccess } from './useBookingAccess'
 import { Planning, planningSetup } from './Planning'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
@@ -31,7 +33,7 @@ const categoryView = z.enum(['list', 'timeline', 'calendar'])
 export default function ResourceCategoryView({ dark, csrfToken, category, open, createAction }: Props) {
   const subject = useSubject()
   const client = useQueryClient()
-  const { t, action, problem } = useLabels(dark)
+  const { t, action } = useLabels(dark)
   const { t: label } = usePlanningLabels(dark)
   const wip = category.values.kind === 'person' && category.ruleStates?.kind?.visible !== false &&
     category.ruleStates?.requiresPresence?.visible !== false && category.values.requiresPresence === false
@@ -49,9 +51,10 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
       return page.parse(await request('records/PlanningResource/query', { method: 'POST', csrfToken, body }, signal))
     },
   })
-  const next = query.data?.nextCursor
+  const data = useViewData(query)
+  const next = data?.nextCursor
   const sections = new Map([[category.id, category]])
-  const rows = query.data?.items.filter(row => sectionIdOf(row) === category.id) ?? []
+  const rows = data?.items.filter(row => sectionIdOf(row) === category.id) ?? []
   function refresh() {
     void query.refetch()
     if (wip && view !== 'list') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'role-tasks', subject] })
@@ -61,7 +64,7 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
       onClick={() => navigate(history.slice(0, -1))} />}
     {next && !history.includes(next) && <ButtonControl label={label('nextResources')} appearance={action}
       onClick={() => navigate([...history, next])} />}
-    {(view === 'list' || wip || query.isError || !rows.length) && <ButtonControl label={label('refresh')}
+    {!query.isError && (view === 'list' || wip || !rows.length) && <ButtonControl label={label('refresh')}
       appearance={action} iconOnly leading={<IconRefresh />} disabled={query.isFetching} onClick={refresh} />}
     <ButtonControl label={label('categorySettings')} appearance={action} iconOnly leading={<IconSettings />}
       onClick={() => open('ResourceSection', category.id)} />
@@ -78,7 +81,8 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
     </ViewTabList>
     <Tabs.Panel value={view} className={`${inset} flex min-h-0 flex-1 flex-col gap-2`}>
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
-        {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
+        {query.isError && data && <CalendarAlert dark={dark} error={query.error} retry={refresh} busy={query.isFetching} />}
+        {query.isError && !data ? <ViewError dark={dark} error={query.error} retry={refresh} busy={query.isFetching} retryLabel={label('refresh')} /> :
           query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :
           !rows.length ? <p role="status">{label('none')}</p> : view === 'list' ?
             <RecordList readOnly onRowOpen={row => open('PlanningResource', row.id)}
@@ -105,7 +109,7 @@ function RoleTasks({ dark, csrfToken, rows, timeline, open, calendarKey }: Pick<
   rows: RecordRow[]; timeline: boolean; calendarKey: string
 }) {
   const subject = useSubject()
-  const { t, context, input, problem } = usePlanningLabels(dark)
+  const { t, context, input } = usePlanningLabels(dark)
   const setup = planningSetup(timeline, t('resources'))
   const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone } = useContext(PreferencesContext)
@@ -124,7 +128,8 @@ function RoleTasks({ dark, csrfToken, rows, timeline, open, calendarKey }: Pick<
     },
     getNextPageParam: part => part.nextCursor || undefined,
   })
-  const events = tasks.isError ? [] : tasks.data?.pages.flatMap(part => part.items.flatMap(row => {
+  const { pages, notice, failure } = useCalendarPages(dark, tasks, t('refresh'))
+  const events = pages.flatMap(part => part.items.flatMap(row => {
     const { start, end, requestedPerformers } = row.values
     if (['start', 'end', 'requestedPerformers'].some(key => row.ruleStates?.[key]?.visible === false) ||
       typeof start !== 'string' || typeof end !== 'string' || !(Date.parse(start) < Date.parse(end)) ||
@@ -134,13 +139,13 @@ function RoleTasks({ dark, csrfToken, rows, timeline, open, calendarKey }: Pick<
     if (!resourceIds.length) return []
     const title = row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' && row.values.name || row.id
     return [{ id: row.id, resourceIds, title, date: new Date(start), end: new Date(end), allDay: false }]
-  })) ?? []
+  }))
   return <>
     <p className="text-sm text-muted">{t('categoryWip')}</p>
-    {tasks.isError && <Alert tone="error" dark={dark} title={problem(tasks.error)} />}
-    {tasks.hasNextPage && <ButtonControl label={t('loadTasks')} appearance={input}
+    {notice}
+    {tasks.hasNextPage && !tasks.isError && <ButtonControl label={t('loadTasks')} appearance={input}
       disabled={tasks.isFetching} onClick={() => void tasks.fetchNextPage()} />}
-    <ShellCalendar today={today} context={context} records={events} open={event => open('Task', event.id)}
+    <ShellCalendar failure={failure} today={today} context={context} records={events} open={event => open('Task', event.id)}
       setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone,
         resources: rows.map(row => ({ id: row.id, title: resourceName(row) })) } }} />
   </>

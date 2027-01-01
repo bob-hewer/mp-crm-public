@@ -1101,6 +1101,65 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
   await expect.poll(() => acme.boundingBox()).toEqual(position)
 })
 
+test('unavailable Kanban and analytics keep the view tabs and retry only the failed dataset', async ({ page }) => {
+  await savedTab(page, 'Analytics')
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: { kanbanColumnWidth: 240 } }, canManage: false,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs: { [savedId]: { mode: 'analytics' } } } } },
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  let missing = true
+  await page.route('**/api/web/presentation/kanban', route => {
+    if (missing) return route.fulfill({ status: 404 })
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) =>
+      value === 'new' ? { items: [row], total: 1 } : { items: [], total: 0 })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  let narrow = true
+  let detail = false
+  await page.route('**/api/web/presentation/analytics', route => {
+    if (route.request().postDataJSON().kind === 'records') {
+      return detail ? route.fulfill({ json: { scope, records: { items: [row] } } }) : route.fulfill({ status: 404 })
+    }
+    if (narrow) return route.fulfill({ status: 413 })
+    return route.fulfill({ json: { scope, groups: [{ keys: ['new'], values: [1], drilldown: {} }] } })
+  })
+  await page.goto('/crm/Deal')
+  const kanban = page.getByRole('tab', { name: 'Kanban', exact: true })
+  const analytics = page.getByRole('tab', { name: 'Analytics', exact: true })
+  const failure = page.getByRole('alert')
+  const refresh = failure.getByRole('button', { name: 'Refresh', exact: true })
+  await kanban.click()
+  await expect(failure.getByRole('heading', { name: 'Could not complete the request' })).toBeVisible()
+  await expect(failure).not.toContainText('404')
+  const lanes = page.getByRole('tabpanel').locator('[data-column]')
+  await expect(lanes.locator('header')).toHaveText(['New', 'Won', 'Lost'])
+  await expect(lanes.first()).toHaveCSS('width', '240px')
+  await expect(lanes.locator('[data-lane-color]')).toHaveCount(3)
+  await expect(lanes.locator('button, [data-items]')).toHaveCount(0)
+  await expect(analytics).toBeEnabled()
+  missing = false
+  await refresh.click()
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  await expect(lanes.first()).toHaveCSS('width', '240px')
+  await analytics.click()
+  await expect(failure.getByRole('heading', { name: 'Narrow the selection or group by another field.' })).toBeVisible()
+  await expect(kanban).toBeEnabled()
+  narrow = false
+  await refresh.click()
+  await page.getByRole('button', { name: /New.*1/ }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('heading', { name: 'Could not complete the request' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled()
+  detail = true
+  await refresh.click()
+  await expect(dialog.getByRole('link', { name: 'Acme' })).toBeVisible()
+})
+
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
@@ -2594,6 +2653,30 @@ test('a failed pipeline limit preview leaves autosaved display options and the m
   await settings()
   await expect(total).toHaveValue('8')
   await expect(dialog.getByRole('checkbox', { name: 'Won' })).not.toBeChecked()
+})
+
+for (const mode of ['light', 'dark']) test('Kanban header actions share the lane background and size in ' + mode, async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: { mode } }, canManage: true,
+  } }))
+  const { first } = await openColorBoard(page, 'published')
+  const header = first.locator('header')
+  const add = header.getByRole('button', { name: 'New record · New' })
+  const more = header.getByRole('button', { name: 'Column settings · New' })
+  for (const button of [add, more]) {
+    await expect(button).toHaveCSS('width', '28px')
+    await expect(button).toHaveCSS('height', '28px')
+    await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(button.locator('svg')).toHaveCSS('width', '16px')
+    await button.hover()
+    await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  }
+  expect((await add.boundingBox())!.y).toBe((await more.boundingBox())!.y)
+  await expect(more.locator('svg')).toHaveCSS('color', await add.locator('svg').evaluate(node => getComputedStyle(node).color))
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: 'Configure stage' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
 })
 
 test('the pipeline column menu opens its stage directly and publishes its catalog color with the selected stage', async ({ page }) => {

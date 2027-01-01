@@ -1708,7 +1708,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   const measure = { field: 'points', op: 'sum' }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     aclRevision: 1, adminActions: { tasks: ['read'] }, workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
-    personal: { revision: 1, values: { taskViews: { mine: ['board'] },
+    personal: { revision: 1, values: { kanbanColumnWidth: 320, taskViews: { mine: ['board'] },
       'recordViews.Task': { tabs: { board: { boardTotal: measure } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -1737,7 +1737,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   } }))
   const requests: string[] = []
   let fail = true
-  let refreshError = 0
+  let refreshError = 503
   let revision = 1
   await page.route('**/api/web/tasks/query', route => {
     const { scope, column, offset = 0, limit, groupBy } = route.request().postDataJSON()
@@ -1772,6 +1772,14 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   const done = panel.locator('[data-column="completed"]')
   const view = (lane: Locator) => lane.locator('[data-items]').locator('..')
   const scroll = (lane: Locator) => view(lane).evaluate(el => el.scrollTop)
+  const failure = panel.getByRole('alert')
+  await expect(failure.getByRole('heading', { name: /Service unavailable/ })).toBeVisible()
+  await expect(open.locator('header')).toHaveText('Open')
+  await expect(done.locator('header')).toHaveText('Completed')
+  await expect(open).toHaveCSS('width', '320px')
+  await expect(panel.locator('[data-column] :is(button, [data-items])')).toHaveCount(0)
+  refreshError = 0
+  await failure.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(open.locator('header')).toContainText('Open200')
   await expect(done.locator('header')).toContainText('Completed35')
   await expect(open.locator('header').getByText('Points · Sum')).toBeVisible()
@@ -1840,6 +1848,12 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   refreshError = 403
   channel.notify('tasks')
   await expect(board).toHaveCount(0)
+  await expect(panel.getByRole('heading', { name: 'Access denied or the item is no longer available' })).toBeVisible()
+  await expect(panel.locator('[data-column]')).toHaveCount(0)
+  refreshError = 0
+  await refresh.click()
+  await expect(board).toBeVisible()
+  await expect(done.locator('header')).toContainText('Completed36')
 })
 
 test('a board drop stays in its destination while the result and status are saved together', async ({ page, iam }) => {
@@ -2310,7 +2324,10 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   })
   await page.goto('/crm/tasks/' + folder)
   await page.getByRole('tab', { name: 'Boards', exact: true }).click()
-  await page.getByRole('button', { name: /· Refresh/ }).click()
+  const unavailable = page.getByRole('alert')
+  await expect(unavailable.getByRole('heading', { name: /Service unavailable/ })).toBeVisible()
+  await expect(page.locator('[data-column]')).toHaveCount(0)
+  await unavailable.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Legacy', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Editorial', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const title = page.getByRole('textbox', { name: 'Column name' })

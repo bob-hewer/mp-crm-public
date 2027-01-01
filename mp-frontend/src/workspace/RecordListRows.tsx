@@ -33,6 +33,7 @@ import { listAccessLost, ListViewport } from './ListViewport'
 import { usePageRights } from './page-rights'
 import { ListLine, RecordPriority, useListGrouping } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
+import { ViewError } from './ViewError'
 import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
@@ -200,7 +201,7 @@ function ContinuousList({ source, live, query }: { source: Props; live: LiveReco
     for (const page of pages) for (const row of page.items) byId.set(row.id, row)
     return [...byId.values()]
   }, [pages])
-  if (denied) return null
+  if (denied) return <ViewError dark={source.dark} error={result.error} retry={source.reloadRows} />
   const more = result.isRefetchError ? () => void result.refetch()
     : result.hasNextPage ? () => void result.fetchNextPage({ cancelRefetch: false }) : undefined
   return <ListViewport dark={source.dark} pages={pages.length} loading={result.isFetching} more={more} error={result.error}
@@ -286,13 +287,11 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
   }
   const error = move.error ?? failed?.error
   return <>
-    {!!error && <div className="flex items-center gap-2">
-      <Alert dark={source.dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('reload')} appearance={action} onClick={() => {
+    {!!error && <Alert dark={source.dark} tone="error" title={problem(error)} dismiss={false}
+      description={<ButtonControl label={t('reload')} appearance={action} onClick={() => {
         if (move.isError) source.reloadRows()
         else for (const page of rights) if (page.isError) void page.refetch()
-      }} />
-    </div>}
+      }} />} />}
     {editor.content}
     {toggle.failure && <TaskTransitionAlert {...toggle.failure} dark={source.dark} csrfToken={csrfToken} open={source.open} />}
     {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
@@ -328,6 +327,13 @@ function usePageMemory(props: Props) {
     if (pageKey) storage.write(name, starts.length > 1 ? starts : undefined)
   }
   return { initialPages: temporary.initial ?? initialPages, onPagesChange }
+}
+
+function liveFailure({ dark, reloadRows }: Props, live: LiveRecords) {
+  if (live.status === 'revoked' || live.status === 'invalid' || live.status === 'resync' || live.error !== undefined) {
+    return <ViewError dark={dark} error={live.error} denied={live.status === 'revoked' && !live.error}
+      retry={live.retry ?? reloadRows} busy={live.status === 'reconnecting' && !live.retry} />
+  }
 }
 
 function Page(props: Props) {
@@ -368,7 +374,7 @@ function Page(props: Props) {
     if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
     else if (mode === 'gallery') props.onVisibleOrder?.(live.rows.map(row => row.id))
   }, [current, mode, props.onVisibleOrder, live.rows])
-  if (current !== 'ready') return current === 'connecting' ? <ShellLoading foreground>{t('loading')}</ShellLoading> : null
+  if (current !== 'ready') return liveFailure(props, live) ?? <ShellLoading foreground>{t('loading')}</ShellLoading>
   if (mode === 'list') return <ContinuousList key={signature} source={props} live={live} query={query} />
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto">
@@ -538,7 +544,7 @@ function Table(props: Props) {
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
         viewport={{ height, scroll: props.scroll, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
-        onStatusChange={status} onVisibleOrder={observe}
+        onStatusChange={status} onVisibleOrder={observe} renderFailure={live => liveFailure(props, live)}
         isSelected={row => isSelected(props, row)}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}

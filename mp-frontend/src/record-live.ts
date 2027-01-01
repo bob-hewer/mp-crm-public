@@ -35,6 +35,8 @@ export type LiveDiscussion = {
 export type MemberVersions = ReadonlyMap<string, { before?: number; after: number }>
 export type LiveRecords = RecordPage & {
   status: 'idle' | 'connecting' | 'ready' | 'reconnecting' | Reset
+  error?: unknown
+  retry?: () => void
   // Keep the accepted selection and rows together until the next window is complete.
   query?: LiveQuery
   cursor?: number
@@ -117,9 +119,9 @@ class LiveStream {
     this.visible = idle
   }
 
-  private reset(reason: Reset) {
+  private reset(reason: Reset, error?: unknown) {
     this.dispose()
-    this.publish({ status: reason, rows: [] })
+    this.publish({ status: reason, rows: [], error })
   }
 
   private reconnect() {
@@ -168,7 +170,16 @@ class LiveStream {
     window.removeEventListener('online', this.resume)
   }
 
-  private retrySnapshot() {
+  private retrySnapshot(error?: unknown) {
+    // Keep confirmed results during a failed refresh of the same selection.
+    // A different search must not show the previous query's rows as its own.
+    const confirmed = this.visible.status === 'ready' && hashKey([this.visible.query]) === this.desired.key
+    if (!confirmed && error !== undefined) {
+      const retry = () => {
+        if (this.visible.retry === retry && this.fallback) void this.snapshot()
+      }
+      this.publish({ status: 'reconnecting', rows: [], cursor: this.visible.cursor, error, retry })
+    }
     const delay = Math.min(30000, 1000 * 2 ** this.snapshotRetries++)
     this.snapshotTimer = setTimeout(() => void this.snapshot(), delay)
   }
@@ -180,11 +191,12 @@ class LiveStream {
   private async snapshot() {
     clearTimeout(this.snapshotTimer)
     this.fallback?.abort()
+    if (this.visible.retry) this.publish({ ...this.visible, retry: undefined })
     const controller = this.fallback = new AbortController()
     const { signal } = controller
     this.snapshotTimer = setTimeout(() => {
       controller.abort()
-      this.retrySnapshot()
+      this.retrySnapshot(new RecordRequestError(408))
     }, 15000)
     const { object, id, csrfToken } = this.identity
     const { query } = this.desired
@@ -195,17 +207,17 @@ class LiveStream {
       if (signal.aborted) return
       clearTimeout(this.snapshotTimer)
       if (error instanceof RecordRequestError) {
-        if ([401, 403, 404].includes(error.status)) return this.reset('revoked')
-        if (error.status === 409) return this.reset('resync')
-        if ([400, 413, 422].includes(error.status)) return this.reset('invalid')
+        if ([401, 403, 404].includes(error.status)) return this.reset('revoked', error)
+        if (error.status === 409) return this.reset('resync', error)
+        if ([400, 413, 422].includes(error.status)) return this.reset('invalid', error)
       }
-      return this.retrySnapshot()
+      return this.retrySnapshot(error)
     }
     if (signal.aborted) return
     clearTimeout(this.snapshotTimer)
     try {
       const message = frame.parse(response)
-      if (message.type === 'unavailable') return this.retrySnapshot()
+      if (message.type === 'unavailable') return this.retrySnapshot(new RecordRequestError(503, 'records_unavailable'))
       if (message.type === 'resync' || message.type === 'revoked') return this.reset(message.type)
       if (message.type !== 'ready' || !message.page || message.selection !== 1) return this.reset('invalid')
       const { cursor, selection, page } = message

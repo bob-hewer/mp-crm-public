@@ -1018,6 +1018,45 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
   } } })
 }
 
+for (const [tab, status, heading] of [
+  ['Table', 404, 'Could not complete the request'],
+  ['List', 403, 'Access denied or the item is no longer available'],
+  ['Gallery', 503, 'Service unavailable'],
+] as const) test(tab + ' replaces a failed read with a recoverable error in the data area', async ({ page, iam }) => {
+  iam.preferences = { mode: tab === 'Table' ? 'dark' : 'light' }
+  await savedRowViews(page)
+  let failed = true
+  await page.routeWebSocket('**/api/web/live', socket => socket.close({ code: 1013 }))
+  await page.route('**/api/web/live/snapshot', route => {
+    if (failed) return route.fulfill({ status })
+    const row = { id, version: 1, values: { name: 'Recovered', stage: 'new' } }
+    return route.fulfill({ json: { type: 'ready', cursor: 1, selection: 1,
+      page: { items: [row], order: [id], total: 1, nextCursor: '' } } })
+  })
+  await page.goto('/crm/Order')
+  const selected = page.getByRole('tab', { name: tab, exact: true })
+  if (tab !== 'Table') await selected.click()
+  const panel = page.getByRole('tabpanel')
+  const failure = panel.getByRole('alert')
+  await expect(failure.getByRole('heading', { name: heading })).toBeVisible()
+  await expect(failure).not.toContainText('404')
+  if (tab === 'Table') {
+    const header = panel.getByRole('columnheader', { name: /Subject/ })
+    await expect(header).toBeVisible()
+    expect((await header.boundingBox())!.y).toBeLessThan((await failure.boundingBox())!.y)
+    await expect(panel.getByRole('row')).toHaveCount(1)
+  }
+  await expect(panel.locator('[data-table-backdrop]')).not.toBeVisible()
+  await expect(page.getByRole('group', { name: 'Filters and search' })).toBeVisible()
+  const retry = failure.getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  failed = false
+  if (status !== 503) await retry.click()
+  await expect(panel.getByText('Recovered', { exact: true })).toBeVisible()
+  await expect(failure).toHaveCount(0)
+  await expect(selected).toHaveAttribute('aria-selected', 'true')
+})
+
 test('row views open their own record filter in Configure and cancel without changing the tab', async ({ page }) => {
   await savedRowViews(page)
   await page.goto('/crm/Order')

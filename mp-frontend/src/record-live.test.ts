@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createRecordPatcher } from './records'
+import { createRecordPatcher, RecordRequestError } from './records'
 import { useDraftSave } from './workspace/useDraftSave'
 import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from './record-live'
 
@@ -427,6 +427,78 @@ it.each(['revoked', 'resync'] as const)('stops retries when the HTTP fallback re
   expect(sockets).toHaveLength(1)
 })
 
+it.each([
+  [401, 'revoked'], [403, 'revoked'], [404, 'revoked'], [409, 'resync'],
+  [400, 'invalid'], [413, 'invalid'], [422, 'invalid'],
+] as const)('keeps the HTTP %i snapshot error when resetting the subscription as %s', async (status, reason) => {
+  const code = status === 404 ? 'record_not_found' : 'rejected'
+  const read = vi.fn().mockResolvedValueOnce(Response.json({ error: code }, { status }))
+  vi.stubGlobal('fetch', read)
+  const onReset = vi.fn()
+  const { result } = watch({ ...subscription, id: order, onReset })
+  sockets[0].ready({ total: 1 })
+  await act(async () => sockets[0].interrupt())
+  act(() => vi.advanceTimersByTime(60000))
+  expect(result.current).toEqual({ status: reason, rows: [], error: expect.any(RecordRequestError) })
+  expect(result.current.error).toMatchObject({ status, code })
+  expect(onReset).toHaveBeenCalledExactlyOnceWith(reason)
+  expect(read).toHaveBeenCalledOnce()
+  expect(sockets).toHaveLength(1)
+})
+
+it('reports a network failure only after the snapshot fails and clears it on live recovery', async () => {
+  const failure = new TypeError('Offline')
+  const read = vi.fn().mockRejectedValueOnce(failure)
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  act(() => vi.advanceTimersByTime(999))
+  expect(result.current).toEqual({ status: 'connecting', rows: [] })
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [] })
+  expect(result.current.error).toBe(failure)
+  sockets[0].ready()
+  act(() => vi.advanceTimersByTime(60000))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+  expect(result.current.error).toBeUndefined()
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it.each([{ rows: [] }, { rows: [first] }])('keeps confirmed rows $rows during a failed background refresh', async ({ rows }) => {
+  const initial = Response.json({ type: 'ready', cursor: 9, selection: 1,
+    page: { items: rows, order: rows.map(row => row.id), nextCursor: '' } })
+  const read = vi.fn().mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(Response.json({ type: 'unavailable' })).mockResolvedValueOnce(snapshot(second, 10))
+  vi.stubGlobal('fetch', read)
+  const { result } = watch()
+  await act(async () => sockets[0].interrupt())
+  const confirmed = result.current
+  expect(confirmed).toMatchObject({ status: 'ready', rows })
+  await act(async () => { window.dispatchEvent(new Event('online')) })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(result.current).toBe(confirmed)
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(result.current).toMatchObject({ status: 'ready', rows: [second] })
+  expect(result.current.error).toBeUndefined()
+})
+
+it('retries the failed selection immediately without showing rows from a different search', async () => {
+  const read = vi.fn().mockResolvedValueOnce(snapshot(first))
+    .mockRejectedValueOnce(new TypeError('Offline')).mockResolvedValueOnce(snapshot(second, 10))
+  vi.stubGlobal('fetch', read)
+  const { result, rerender } = watch()
+  await act(async () => sockets[0].interrupt())
+  expect(result.current.rows).toEqual([first])
+  const query = { ...subscription.query, search: 'new search' }
+  await act(async () => rerender({ ...subscription, query }))
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [], error: expect.any(TypeError) })
+  const retry = result.current.retry!
+  await act(async () => { retry(); retry() })
+  expect(result.current).toMatchObject({ status: 'ready', query, rows: [second] })
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(read.mock.calls[2][1].body).toEqual(read.mock.calls[1][1].body)
+  expect(result.current.retry).toBeUndefined()
+})
+
 it('starts a snapshot after one silent second without closing the socket, and rejects an older live cursor', async () => {
   const newer = { ...first, version: 4, values: { name: 'Updated' } }
   const read = vi.fn().mockResolvedValueOnce(snapshot(newer, 10))
@@ -452,14 +524,18 @@ it('starts a snapshot after one silent second without closing the socket, and re
 
 it('retries temporary HTTP errors with backoff and stops reading after a successful snapshot', async () => {
   vi.stubGlobal('WebSocket', class { constructor() { throw new Error('WebSocket unavailable') } })
-  const read = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503 }))
+  const read = vi.fn().mockResolvedValueOnce(Response.json({ error: 'service_down' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ type: 'unavailable' })).mockResolvedValueOnce(snapshot())
   vi.stubGlobal('fetch', read)
   const { result } = watch()
-  await act(async () => vi.advanceTimersByTimeAsync(2999))
+  await act(async () => vi.advanceTimersByTimeAsync(999))
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [], error: { status: 503, code: 'service_down' } })
+  await act(async () => vi.advanceTimersByTimeAsync(2000))
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [], error: { status: 503, code: 'records_unavailable' } })
   expect(read).toHaveBeenCalledTimes(2)
   await act(async () => vi.advanceTimersByTimeAsync(1))
   expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
+  expect(result.current.error).toBeUndefined()
   await act(async () => vi.advanceTimersByTimeAsync(90000))
   expect(read).toHaveBeenCalledTimes(3)
   expect(result.current).toMatchObject({ status: 'ready', rows: [first] })
@@ -471,11 +547,16 @@ it('retires a stalled HTTP attempt even if the network delivers its response aft
   vi.stubGlobal('fetch', read)
   const { result } = watch()
   sockets[0].interrupt()
-  await act(async () => vi.advanceTimersByTimeAsync(16000))
+  await act(async () => vi.advanceTimersByTimeAsync(14999))
+  expect(result.current).toEqual({ status: 'reconnecting', rows: [] })
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(result.current).toMatchObject({ status: 'reconnecting', rows: [], error: { status: 408 } })
   expect(read.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
   expect(read).toHaveBeenCalledTimes(2)
   await act(async () => late.resolve(snapshot(first)))
   expect(result.current).toMatchObject({ status: 'ready', rows: [second] })
+  expect(result.current.error).toBeUndefined()
 })
 
 it('leaves a pending live subscription in place after a save and accepts only the confirmed version or later', async () => {

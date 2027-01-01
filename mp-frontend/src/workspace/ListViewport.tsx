@@ -62,9 +62,7 @@ export function ListViewport({ dark, pages, more, loading, error, scroll, criter
   }, [ready, pages])
   return <div ref={viewport} data-list-scroll="" className="min-h-0 flex-1 overflow-auto">
     <div ref={content}>{children}</div>
-    {!!error && <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="error" title={problem(error)} />
-      <ButtonControl label={t('retry')} appearance={action} disabled={loading} onClick={more} />
-    </div>}
+    {!!error && <Alert inline dark={dark} tone="error" title={problem(error)} dismiss={false}
+      description={<ButtonControl label={t('retry')} appearance={action} disabled={loading} onClick={more} />} />}
   </div>
 }

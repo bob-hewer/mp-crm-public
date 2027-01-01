@@ -365,9 +365,7 @@
   }
 }
 
-/* The menu is portaled out of the section. Keep its triggers visible as the
-   pointer crosses into the popup, without changing the heading's geometry. */
-@utility relation-heading-action {
+@utility heading-action {
   --heading-ink: var(--section-ink, var(--color-content));
   @apply relative bg-transparent! inset-ring-0! motion-safe:transition-[color,opacity] motion-safe:duration-150;
   color: color-mix(in srgb, var(--heading-ink) 85%, transparent) !important;
@@ -393,6 +391,12 @@
     @apply outline-none! ring-0!;
     &::after { @apply opacity-100!; }
   }
+}
+
+/* The menu is portaled out of the section. Keep its triggers visible as the
+   pointer crosses into the popup, without changing the heading's geometry. */
+@utility relation-heading-action {
+  @apply heading-action;
   @media (hover: hover) {
     .group\/card-section:not(:hover, :has(.relation-heading-action:is(:focus-visible, [aria-expanded="true"]))) & {
       opacity: 0 !important;

@@ -13,7 +13,7 @@ import { adjustMeasure, boardMove, projectMove, type BoardMove } from './board-m
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
+import { BoardHeaders, RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
 import { BoardCard } from './BoardCard'
 import { useFieldTransitions } from './ColumnTransitions'
 import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
@@ -28,6 +28,7 @@ import {
   insertedLane, measuresFor, moveCard, pipelineTargets, scopedGroups, titleKey, type BoardRequest, type ColumnSide, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { PreferencesContext } from './preferences'
+import { useViewData } from './useViewData'
 import { useBoardPages } from './useBoardPages'
 import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
@@ -43,6 +44,7 @@ import { useRelatedFields } from './useRelationColumns'
 import { displayKeys, label, listFields, options, type CatalogItem, type Schema } from './schema'
 import { tableMeasures, useRecordImage, type galleryImage, type ViewSettings } from './record-view-settings'
 import { TaskStatusBoard } from './TaskStatusBoard'
+import { ViewError } from './ViewError'
 import type { ColorPlan, ColorView } from './record-colors'
 
 export { BoardVisibleFields } from './RecordListDialogs'
@@ -95,7 +97,7 @@ function CreateInColumn({ dark, label, preset, create }: {
 }) {
   const { t, action } = useBoardLabels(dark)
   return <ButtonControl label={t('new') + ' · ' + label}
-    iconOnly leading={<IconPlus />} disabled={!preset} appearance={{ ...action, size: 'xs' }}
+    iconOnly leading={<IconPlus />} disabled={!preset} appearance={{ ...action, size: 'sm' }} className="heading-action"
     onClick={() => { if (preset) create(preset) }} />
 }
 
@@ -112,8 +114,8 @@ export function ColumnMenu({ dark, label, commands }: {
 }) {
   const { action, b } = useBoardLabels(dark)
   const title = b('columnSettings') + ' · ' + label
-  return commands.length ? <ActionMenu label={title} ellipsis trigger={<MoreButton aria-label={title} />}
-    appearance={{ ...action, size: 'xs' }} items={commands} /> : null
+  return commands.length ? <ActionMenu label={title} ellipsis trigger={<MoreButton compact aria-label={title} className="heading-action" />}
+    appearance={{ ...action, size: 'sm' }} items={commands} /> : null
 }
 
 function creationColumns(schema: Schema, groupBy: string, settings?: ViewSettings) {
@@ -170,10 +172,21 @@ export function Board(input: Props) {
   </FieldSet>
 }
 
-export function LoadError({ error, dark, reload, inline }: { error: unknown; dark: boolean; reload: () => void; inline?: boolean }) {
+type LoadErrorProps = { error?: unknown; dark: boolean; reload: () => void } &
+  ({ view: true; busy: boolean; board?: Omit<ComponentProps<typeof BoardHeaders>, 'label'> } | { view?: false; inline?: boolean })
+
+export function LoadError(props: LoadErrorProps) {
+  const { error, dark, reload } = props
   const { t, b, problem } = useBoardLabels(dark)
-  const title = error instanceof RecordRequestError && error.status === 413 ? b('narrow') : problem(error)
-  return <Alert inline={inline} dark={dark} tone="error" title={title + ' · ' + t('reload')} onClick={reload} />
+  const title = error instanceof RecordRequestError && error.status === 413 ? b('narrow') : undefined
+  if (props.view) {
+    const denied = error instanceof RecordRequestError && (error.status === 401 || error.status === 403)
+    return <>
+      {!denied && !!props.board?.columns.length && <BoardHeaders {...props.board} label={b('board')} />}
+      <ViewError dark={dark} error={error} title={title} retry={reload} busy={props.busy} retryLabel={t('reload')} />
+    </>
+  }
+  return <Alert inline={props.inline} dark={dark} tone="error" title={(title ?? problem(error)) + ' · ' + t('reload')} onClick={reload} />
 }
 
 type Drop = { row: RecordRow; targets?: string[]; readError?: Error; index: number; placement?: BoardMove; acl: number; position?: Position; values?: RecordValues }
@@ -241,7 +254,7 @@ function Columns(props: Props & {
       limit: Math.max(1, Math.min(30, Math.floor(200 / groups.length))) },
   }
   const { result, pages } = useBoardPages(props, base, groups)
-  const current = result.data
+  const current = useViewData(result)
   const taskStatus = schema.object === 'Task' && groupBy === 'status'
   const tagEdit = schema.tagField && props.extra.includes(schema.tagField) && schema.fields[schema.tagField].update
   const dates = props.extra.some(key => schema.fields[key]?.schedule)
@@ -306,7 +319,11 @@ function Columns(props: Props & {
     if (transitions.isError) move.mutate({ ...waiting, readError: transitions.error })
     else if (transitions.data.includes(waiting.target)) submit({ ...waiting, targets: transitions.data })
   }, [waiting, transitions.isPending, transitions.isFetching, transitions.data, transitions.error, current, canMove, schema.revision, groups])
-  if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
+  if (result.isError) return <LoadError view
+    error={result.error} dark={dark} reload={reload} busy={result.isFetching}
+    board={{ columnWidth: width, columns: groups.map((group, index) => ({
+      id: 'column-' + index, label: group.label, color: laneAppearance(group).color,
+    })) }} />
   if (!current) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const totalError = total && (totals.isError || totals.data && (totals.data.scope.acl !== current.scope.acl ||
     totals.data.groups.some(group => group.keys.length !== 1 || group.values.length !== 1)))
@@ -454,7 +471,7 @@ export function Analytics(props: Props) {
     props.onCloseSettings?.()
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="min-h-0 flex-1 overflow-auto">
+    <section className="flex min-h-0 flex-1 flex-col overflow-auto">
       {props.settingsOpen && props.onCloseSettings && <SettingsDialog dark={dark} onClose={close} title={t('viewSettings')}>
         <div className="grid min-w-0 grid-cols-1 gap-2.5">
           {props.viewFilter}
@@ -505,13 +522,13 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
   ])
   const reload = () => void result.refetch()
   usePresentationUpdates(result.data?.scope, csrfToken, reload)
-  if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
+  if (result.isError) return <LoadError view error={result.error} dark={dark} reload={reload} busy={result.isFetching} />
   if (!result.data) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const groups = result.data.groups
   const drilldown = detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />
   if (summary) {
     if (groups.some(group => group.keys.length !== summary.groupBy.length || group.values.length !== summary.measures.length)) {
-      return <LoadError error={undefined} dark={dark} reload={reload} />
+      return <LoadError view dark={dark} reload={reload} busy={result.isFetching} />
     }
     return <>
       <SummaryTable schema={schema} dark={dark} title={t('analytics')} summary={summary} groups={groups}
@@ -579,7 +596,7 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
             fields={fields} available={available} change={select} /> }]} />}
       </header>
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-      {error ? <LoadError dark={dark} error={error} reload={reload} /> :
+      {error ? <LoadError view dark={dark} error={error} reload={reload} busy={result.isFetching} /> :
         !result.data ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
             rowId={row => row.id}
