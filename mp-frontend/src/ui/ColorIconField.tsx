@@ -237,12 +237,11 @@ export function ColorIconField({ dark, label, colors, icons, color = 'neutral', 
     // ButtonControl would substitute its default plus for a missing slot.
     tinted: <span aria-hidden />,
   }[marker]
-  return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
+  return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled} className="color-icon-picker"
     segmentClasses={only ? ['w-control-md', 'w-control-md'] : [
-      // Extend the two outer caps without moving either glyph away from the divider.
-      (wide ? 'w-[calc(2.5*var(--spacing-control-md))]' : 'w-[calc(1.5*var(--spacing-control-md))]') +
-        ' [&_button>span]:ms-[calc(var(--spacing-control-md)/2)]',
-      'w-[calc(1.5*var(--spacing-control-md))] [&_button>span]:me-[calc(var(--spacing-control-md)/2)]',
+      wide ? 'w-[calc(var(--picker-segment)+var(--spacing-control-md))] [&_button>span]:me-auto [&_button>span]:ms-[calc(var(--picker-inset)+var(--spacing-control-md)/2)]'
+        : 'w-(--picker-segment) [&_button>span]:me-auto [&_button>span]:ms-(--picker-inset)',
+      'w-(--picker-segment) [&_button>span]:ms-auto [&_button>span]:me-(--picker-inset)',
     ]}>
     {only !== 'icon' && <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
       select={color => onChange({ color, icon })} />}

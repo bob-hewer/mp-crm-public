@@ -67,7 +67,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
   description, issue, warning, copy, dark, required, disabled = false, children }: Props & {
   controlId?: string
   hideLabel?: boolean
-  outline?: 'focus' | 'always'
+  outline?: 'focus' | 'always' | 'underline'
   standalone?: boolean
   dark: boolean
   required?: boolean
@@ -77,7 +77,8 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
   const control = useRef<HTMLDivElement>(null)
   const [{ filled, copyText }, publish] = useState<FieldSummary>({ filled: false })
   const copyLabels = copy ?? defaultCopy
-  const entry = !hideLabel && outline !== 'always' && entryTypes.has(fieldType.replace(/\[\]$/, ''))
+  const entry = (outline === 'underline' || outline === 'focus' && !hideLabel) &&
+    entryTypes.has(fieldType.replace(/\[\]$/, ''))
   const className = frame(linear && !hideLabel, widthUnits) + (entry ? ' crm-entry' : '')
   function contents(editing: boolean, saveError?: string, localWarning?: string) {
     const problem = issue || saveError

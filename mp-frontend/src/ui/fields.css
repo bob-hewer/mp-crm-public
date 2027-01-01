@@ -1,3 +1,10 @@
+.color-icon-picker {
+  --picker-cap: calc(var(--spacing-control-md) * 3 / 8);
+  --picker-segment: calc(var(--picker-cap) + (var(--spacing-control-md) + var(--spacing-icon-md)) / 2);
+  /* Shift each glyph away from the divider without resizing its hit area. */
+  --picker-inset: calc(var(--picker-cap) - 1px);
+}
+
 [data-tag-entry] {
   width: var(--tag-button-width);
 

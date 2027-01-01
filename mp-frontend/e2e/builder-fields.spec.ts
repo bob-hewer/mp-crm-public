@@ -540,13 +540,25 @@ test('shared options support reordering, localized edits and Enter in the persis
   await expect(dialog).toHaveCSS('width', '688px')
   const picker = moving.getByRole('group', { name: 'Color and icon · review' })
   const bounds = (await picker.boundingBox())!
-  expect(bounds.width).toBe(bounds.height * 3)
-  const centers = await picker.locator('button > span').evaluateAll(nodes => nodes.map(node => {
-    const rect = node.getBoundingClientRect()
-    return rect.x + rect.width / 2
+  const glyphs = await picker.locator('button > span').evaluateAll(nodes => nodes.map(node => {
+    const { left, right } = node.getBoundingClientRect()
+    return { left, right }
   }))
-  expect(centers).toHaveLength(2)
-  expect(Math.abs(centers[1] - centers[0] - bounds.height)).toBeLessThan(1)
+  expect(glyphs).toHaveLength(2)
+  expect(bounds).toMatchObject({ width: 74, height: 32 })
+  const divider = bounds.x + bounds.width / 2
+  expect(glyphs[0].left - bounds.x).toBe(11)
+  expect(bounds.x + bounds.width - glyphs[1].right).toBe(11)
+  expect(divider - glyphs[0].right).toBe(8)
+  expect(glyphs[1].left - divider).toBe(8)
+  const line = moving.locator('[data-field-entry]').filter({ has: page.getByRole('textbox', { name: 'Value' }) })
+  const value = line.getByRole('textbox')
+  await expect(moving.locator('[data-field-caption]')).toHaveCount(0)
+  await expect(line).toHaveCSS('box-shadow', 'none')
+  await value.hover()
+  await expect(line).toHaveCSS('box-shadow', /-1px/)
+  await value.focus()
+  await expect(line).toHaveCSS('box-shadow', /-2px/)
   await moving.getByRole('button', { name: 'Choose color' }).click()
   await expect(page.getByRole('button', { name: 'rose' })).toBeVisible()
   await page.getByRole('button', { name: 'rose' }).click()
@@ -561,7 +573,7 @@ test('shared options support reordering, localized edits and Enter in the persis
   await pill.click()
   await expect(appearance.locator('.tag-frame')).toHaveText('Pill · Soft')
   await expect(moving.locator('.tag-frame svg')).toBeVisible()
-  await moving.getByRole('textbox', { name: 'Value' }).fill('Under review')
+  await value.fill('Under review')
   await expect(moving.locator('.tag-frame')).toHaveText('Under review')
   const key = dialog.getByRole('textbox', { name: 'Option key' }).last()
   const name = dialog.getByRole('textbox', { name: 'Value' }).last()
@@ -570,6 +582,7 @@ test('shared options support reordering, localized edits and Enter in the persis
   await expect(add).toBeDisabled()
   await expect(add).toHaveText('')
   await key.fill('inQueue-2')
+  await expect(dialog.locator('[data-option-key] [data-field-entry]').last()).toHaveCSS('box-shadow', /-2px/)
   await expect(add).toBeDisabled()
   await name.fill('Waiting')
   await expect(add).toBeEnabled()
