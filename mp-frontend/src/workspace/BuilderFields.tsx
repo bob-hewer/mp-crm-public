@@ -136,7 +136,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const [catalogVersion, resetCatalog] = useState(0)
   const [changed, setChanged] = useState<CatalogOption[]>()
   const [blocked, setBlocked] = useState(false)
-  const [checked, check] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const issue = problem(field)
   const scoped = setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
   const scopeIssue = taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
@@ -183,7 +183,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
     <DraftRequired dark={dark} field={field} conditions={conditions} update={update} />
   return <FieldDialogFrame dark={dark} title={title} close={close} dirty={field !== initial || !!changed || blocked}
     blocked={blocked || !!scopeIssue || missingFormulaCurrency(field.type, field.settings)} save={() => {
-      check(true)
+      setAttempt(previous => previous + 1)
       if (!issue && !blocked) apply(field, changed)
     }}>
     <FieldBasics {...parameters} draftRequired={requiredControl}>
@@ -238,6 +238,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
       settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
         ...(optionValues && { options: optionValues }), ...(field.pipeline && { defaultValue: field.stageRoles.start }) }} />}
-    {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
+    {/* A dismissed or expired error must be shown again on the next apply. */}
+    {attempt > 0 && issue && <Alert key={attempt} dark={dark} tone="error" title={b(issue)} />}
   </FieldDialogFrame>
 }

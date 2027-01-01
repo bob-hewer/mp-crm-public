@@ -773,11 +773,15 @@ test('ownership and calendar switches are independent and reserve their field ke
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await input('Название поля').fill('Ссылка')
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  const invalid = dialog.getByRole('alert').filter({ hasText: 'Недопустимый ключ поля' })
   for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames',
     'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline']) {
     await input('Ключ поля').fill(key)
     await apply.click()
-    await expect(dialog.getByText('Недопустимый ключ поля')).toBeVisible()
+    await expect(invalid).toBeVisible()
+    // A previous validation message must not satisfy the next submission.
+    await invalid.getByRole('button', { name: 'Скрыть сообщение' }).click()
+    await expect(invalid).toHaveCount(0)
   }
   await input('Ключ поля').fill('reference')
   await apply.click()
