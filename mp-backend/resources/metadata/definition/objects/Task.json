@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 12,
+  "RevisionVersion": 13,
   "settings": {
     "allowCreateManual": false,
     "titleField": "name"
@@ -86,6 +86,9 @@
         "min": 0,
         "max": 525600
       }
+    },
+    "reminderOffsets": {
+      "type": "string_array"
     },
     "repeat": {
       "type": "enum",

@@ -35,10 +35,7 @@ export function BuilderFieldPreview({ dark, csrfToken, object, name, descriptor,
   return <section className="grid gap-2" aria-label={b('fieldPreview')}>
     <div><ButtonControl appearance={action} label={b(open ? 'hideFieldPreview' : 'fieldPreview')}
       onClick={() => setOpen(!open)} /></div>
-    {open && <>
-      <p className="text-sm text-muted">{b(local ? 'previewLocal' : 'previewPublished')}</p>
-      <Sample key={JSON.stringify([key, type, settings.defaultValue, settings.options, settings.currency, settings.defaultCurrency])}
-        dark={dark} csrfToken={csrfToken} object={object} name={key} field={field} />
-    </>}
+    {open && <Sample key={JSON.stringify([key, type, settings.defaultValue, settings.options, settings.currency, settings.defaultCurrency])}
+      dark={dark} csrfToken={csrfToken} object={object} name={key} field={field} />}
   </section>
 }

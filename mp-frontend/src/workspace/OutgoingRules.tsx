@@ -1,4 +1,6 @@
-import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IntegrationCommands } from './IntegrationCommands'
+import { Disclosure } from './Disclosure'
+import { IconHistory, IconPencil, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
 import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
@@ -70,12 +72,8 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section ref={viewport} className="shell-page" aria-label={title}>
       <div className="grid max-w-5xl min-w-0 grid-cols-1 gap-3">
-        <header className="flex flex-wrap items-center justify-end gap-2">
-          <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
-            onClick={() => void result.refetch()} disabled={result.isFetching || invalid} />
-          {editable && result.isSuccess && <ButtonControl label={text('newRule')} appearance={primary} leading={<IconPlus />}
-            onClick={() => open('new')} />}
-        </header>
+        <IntegrationCommands dark={dark} reload={() => void result.refetch()} disabled={result.isFetching || invalid}
+          label={text('newRule')} create={editable && result.isSuccess ? () => open('new') : undefined} />
         {!remove && update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
         {invalid ? <Alert tone="error" dark={dark} title={text('invalidName')} /> :
           result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
@@ -117,7 +115,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
                 onClick={() => select({ search, offset: offset + keyPageSize })} />
             </footer>}
           </>}
-        {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
+        {children && <Disclosure title={text('signedSubscriptions')}>{children}</Disclosure>}
       </div>
       {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} canEditAction={canEditAction} canAddAction={canAddAction} id={edit === 'new' ? undefined : edit.id}
         withdrawn={() => { refreshCommands(); void result.refetch() }}
@@ -174,14 +172,13 @@ function DeliveryHistory({ dark, csrfToken, rule, close }: Props & { rule: Rule;
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
-                {!!row.attempts?.length && <details className="text-sm">
-                  <summary className="cursor-pointer">{text('attempts')} · {row.attempts.length}</summary>
+                {!!row.attempts?.length && <Disclosure className="text-sm" title={text('attempts') + ' · ' + row.attempts.length}>
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>
                     <span>{text('retryCount')} {attempt.retryCount} · {attempt.status ? 'HTTP ' + attempt.status : text('noResponse')}</span>
                     <DiagnosticReport dark={dark} event={attempt.diagnostic} />
                   </div>)}
-                </details>}
+                </Disclosure>}
               </div>}
             </RecordList>
           </div>

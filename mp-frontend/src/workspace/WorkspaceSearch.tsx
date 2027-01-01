@@ -15,7 +15,7 @@ import { useAppearanceLabels } from './appearance-labels'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { filterSettings, settingMatches, type Settings } from './settings-search'
 import { usePersonalLabels } from './Personal'
-import { useLinkedCard } from './card-navigation'
+import { useWorkspaceCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
 import { useTagCatalog } from './tag-catalog'
 import type { CatalogItem } from './schema'
@@ -131,7 +131,7 @@ function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = p
   const labels = useMemo(() => searchLabels(locale), [locale])
   const subject = useSubject()
   const navigate = useNavigate()
-  const entry = useLinkedCard('search')
+  const entry = useWorkspaceCard('search')
   const input = useSearchInput(sidebar, initial)
   const [settled, settle] = useState('')
   const term = input.popup && !input.popup.open ? '' : searchTerm(input.query)
@@ -165,7 +165,7 @@ function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = p
     records={matches} objectLabel={objectLabel} empty={empty} total={total} placeholder={sidebar ? undefined : t('start')}
     onSelect={row => {
       close()
-      requestLeave(() => void navigate(searchRecordPath(row), { state: entry }))
+      requestLeave(() => void navigate(searchRecordPath(row), entry))
     }}
     onAll={search => show({ search })} />
 }

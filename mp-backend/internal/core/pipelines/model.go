@@ -247,8 +247,11 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		m.Stages[s.Key] = stage
 		m.StageOrder = append(m.StageOrder, s.Key)
 	}
-	if kinds["start"] != 1 || kinds["success"] != 1 || kinds["failure"] != 1 {
-		return nil, errors.New("expected one start, success and failure stage")
+	if kinds["start"] != 1 || kinds["success"] != 1 || kinds["failure"] > 1 {
+		return nil, errors.New("expected one start, one success and at most one failure stage")
+	}
+	if m.Failure == "" {
+		m.CancelLabel = ""
 	}
 	if value := f.Settings["defaultValue"]; primary && value != nil {
 		var key string

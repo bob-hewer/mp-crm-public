@@ -178,8 +178,8 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await expect(page.getByRole('button', { name: 'Add local folder' })).toHaveCount(0)
   const remove = list.getByRole('button', { name: 'Remove', exact: true })
   await remove.click()
-  const confirmation = page.getByRole('dialog', { name: /Remove connection/ })
-  await expect(confirmation.getByRole('button', { name: 'Remove' })).toHaveCSS('height', '32px')
+  const confirmation = page.getByRole('alertdialog', { name: /Remove connection/ })
+  await expect(confirmation.getByRole('button', { name: 'Remove' })).toHaveCSS('height', '36px')
   await confirmation.getByRole('button', { name: 'Cancel' }).click()
   await expect(confirmation).toBeHidden()
   expect(calls).toEqual([])
@@ -339,7 +339,7 @@ test('removing a connection requires one explicit confirmation and allows retry 
   await page.goto('/crm/storage-connections')
   const trigger = page.getByRole('button', { name: 'Remove', exact: true })
   await trigger.click()
-  const dialog = page.getByRole('dialog', { name: /Remove connection/ })
+  const dialog = page.getByRole('alertdialog', { name: /Remove connection/ })
   const remove = dialog.getByRole('button', { name: 'Remove' })
   await expect(dialog).toBeFocused()
   await page.keyboard.press('Enter')
@@ -371,7 +371,7 @@ test('a local folder still used by older files stays in System after a removal c
     route.fulfill({ status: 409, json: { error: 'storage_conflict' } }))
   await page.goto('/crm/storage')
   await page.getByRole('button', { name: 'Remove' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('alertdialog', { name: /Remove connection/ })
   await dialog.getByRole('button', { name: 'Remove' }).click()
   await expect(dialog.getByRole('alert')).toContainText('This connection is still in use')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -399,7 +399,7 @@ test('connection editor keeps actions on screen and preserves the draft for a co
   const dialog = page.getByRole('dialog', { name: 'New connection' })
   const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
   const save = dialog.getByRole('button', { name: 'Save' })
-  await expect(dialog).toHaveCSS('width', '640px')
+  await expect(dialog).toHaveCSS('width', '688px')
   await page.setViewportSize({ width: 390, height: 270 })
   await name.fill('Draft')
   await expect(save).toBeInViewport({ ratio: 1 })
@@ -476,13 +476,18 @@ test.describe('a jobs monitor', () => {
     const run = area.getByRole('row', { name: /Record export/ })
     await expect(run).toContainText('Running')
     await expect(area.getByRole('heading', { level: 1 })).toHaveText(['System'])
-    await expect(run.getByRole('button', { name: 'Cancel job' })).toBeVisible()
-    await expect(area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0)
-    await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
-    await run.getByRole('button', { name: 'Details' }).click()
-    await expect(page.getByRole('dialog')).toContainText(job.id)
+    await area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: /Record actions ·/ }).click()
+    await expect(page.getByRole('menuitem', { name: 'Details' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Cancel job' })).toHaveCount(0)
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
+    await run.getByRole('button', { name: 'Record actions · ' + job.id }).click()
+    await expect(page.getByRole('menuitem', { name: 'Cancel job' })).toBeVisible()
+    await page.getByRole('menuitem', { name: 'Details' }).click()
+    const details = page.getByRole('dialog', { name: 'Details' })
+    await expect(details).toContainText(job.id)
+    await page.keyboard.press('Escape')
+    await expect(details).toHaveCount(0)
   })
 
   for (const screen of ['audit', 'storage', 'storage-connections', 'environment', 'integrations', 'webhooks']) {
@@ -536,11 +541,13 @@ test('OAuth replacements survive a conflict and reset independently without a pa
   await expect(area.getByRole('alert')).toContainText('The data has changed')
   await expect(save).toBeDisabled()
   await area.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(client).toHaveAttribute('title', /concurrent/)
+  await expect(save).toBeEnabled()
+  await client.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('concurrent')
   await expect(client).toHaveValue('mine')
   await expect(control).toHaveValue('synthetic')
   await save.click()
-  await expect(client).toHaveAttribute('title', /OAuth configured/)
+  await expect(client.locator('xpath=ancestor::tr')).toContainText(/OAuth configured/)
   await expect(client).toHaveValue('mine')
   await expect(control).toHaveValue('')
   await expect(control).toHaveAttribute('placeholder', 'Configured')
@@ -553,7 +560,7 @@ test('OAuth replacements survive a conflict and reset independently without a pa
   await expect(control).toHaveValue('')
   await expect(client).toHaveValue('mine')
   await save.click()
-  await expect(client).toHaveAttribute('title', /OAuth not configured/)
+  await expect(client.locator('xpath=ancestor::tr')).toContainText(/OAuth not configured/)
   await expect(control).toHaveAttribute('placeholder', 'Not configured')
   await expect(save).toBeDisabled()
   expect(writes).toEqual([
@@ -674,13 +681,11 @@ test('the empty storage catalog creates independent S3 connections without assig
   await expect(page.getByRole('list', { name: 'Connections' }).getByRole('listitem')).toHaveCount(2)
 })
 
-test('Yandex Disk signs in, creates a nested folder and restores the original account after revocation', async ({ page, iam, baseURL }) => {
-  iam.state = 'authenticated'
-  iam.canManageTheme = true
+async function yandexDisk(page: Page, baseURL: string | undefined, initial: 'new' | 'revoked') {
   const disk = { id: crypto.randomUUID(), name: 'Studio', type: 'yandex_disk', oauth: true }
   const callback = baseURL + '/api/web/admin/storage/oauth/yandex_disk/callback'
   let attempt = 0
-  let saved = false
+  let saved = initial === 'revoked'
   let reachable = false
   let configured = true
   await page.route('https://oauth.yandex.ru/**', route => route.fulfill({ contentType: 'text/html',
@@ -722,7 +727,7 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     expect(path).toBe('oauth/save')
     if (saved) {
       expect(body).toEqual({ draftId })
-      if (attempt === 2) return route.fulfill({ status: 409, json: { error: 'storage_conflict' } })
+      if (attempt === 1) return route.fulfill({ status: 409, json: { error: 'storage_conflict' } })
       reachable = true
     } else {
       expect(body).toEqual({ draftId, name: 'Studio', folder: 'Office/Archive' })
@@ -731,7 +736,6 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     return route.fulfill({ status: 204 })
   })
   await page.goto('/crm/storage-connections')
-  await page.getByRole('button', { name: 'Connect Yandex Disk' }).click()
   const dialog = page.getByRole('dialog', { name: /Yandex Disk/ })
   const signIn = async () => {
     await expect(dialog.getByLabel('Access token')).toHaveCount(0)
@@ -744,6 +748,15 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
   }
+  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
+  return { dialog, row, signIn, attempts: () => attempt, isSaved: () => saved, disableOAuth: () => { configured = false } }
+}
+
+test('Yandex Disk saves a new connection with a nested folder across reload', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const { dialog, row, signIn, attempts, isSaved } = await yandexDisk(page, baseURL, 'new')
+  await page.getByRole('button', { name: 'Connect Yandex Disk' }).click()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
   await signIn()
   await dialog.getByRole('button', { name: 'Office' }).click()
@@ -752,12 +765,19 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   await dialog.getByRole('button', { name: 'Archive' }).click()
   await dialog.getByRole('button', { name: 'Use this folder' }).click()
   await expect(dialog).toContainText('Office/Archive')
-  expect(saved).toBe(false)
+  expect(isSaved()).toBe(false)
   await dialog.getByRole('button', { name: 'Save' }).click()
-  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
   await expect(row).toHaveCount(1)
   await page.reload()
   await expect(page.getByRole('button', { name: 'Add another account Yandex Disk' })).toBeVisible()
+  await expect(row).toHaveCount(1)
+  expect(attempts()).toBe(1)
+})
+
+test('Yandex Disk requires the original account after revocation', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const { dialog, row, signIn, attempts, disableOAuth } = await yandexDisk(page, baseURL, 'revoked')
   await row.getByRole('button', { name: 'Check' }).click()
   await expect(row).toContainText('expired or was revoked')
   await row.getByRole('button', { name: 'Replace credentials' }).click()
@@ -769,12 +789,12 @@ test('Yandex Disk signs in, creates a nested folder and restores the original ac
   await expect(dialog).toHaveCount(0)
   await row.getByRole('button', { name: 'Check' }).click()
   await expect(row).toContainText('Check passed')
-  configured = false
+  disableOAuth()
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(row).toContainText('configure Yandex OAuth')
   await expect(row.getByRole('button', { name: 'Replace credentials' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /account Yandex Disk/ })).toHaveCount(0)
-  expect(attempt).toBe(3)
+  expect(attempts()).toBe(2)
 })
 
 test('Google Drive returns to the same setup and needs a folder and explicit save', async ({ page, iam, baseURL }) => {
@@ -847,7 +867,7 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await expect(dialog).toContainText('full access to Google Drive')
   await expect(dialog.getByLabel('Service account key (JSON)')).toBeAttached()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
-  const warning = page.getByRole('dialog', { name: 'Full access to Google Drive' })
+  const warning = page.getByRole('alertdialog', { name: 'Full access to Google Drive' })
   await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
   await expect(warning).toContainText('outside the selected folder')
   await warning.getByRole('button', { name: 'Cancel' }).click()
@@ -896,7 +916,8 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await expect(page.getByRole('combobox', { name: 'Replica' })).toContainText('NAS')
   expect(resumes).toBe(2)
   expect(writes).toEqual([{ draftId: 'pending', name: 'Studio', folder: 'chosen' }])
-  await page.goto('/crm/storage-connections')
+  await page.getByRole('button', { name: 'Storage connections' }).click()
+  await expect(page).toHaveURL('/crm/storage-connections')
   const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
   await row.getByRole('button', { name: 'Replace credentials' }).click()
   await dialog.getByRole('button', { name: 'Sign in with Google' }).click()

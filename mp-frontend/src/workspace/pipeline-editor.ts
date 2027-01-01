@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { objectValue, relation, type Definition, type Manager, type Settings } from './builder-model'
 import { defaultPipelineLabel } from './pipeline'
+import { initialRoles, initialStages, stagePlan, type StageRoles } from './pipeline-stages'
 import { options, translatedOptionLabel } from './schema'
 import { columnAutomations } from './workflow-model'
 
@@ -66,12 +67,20 @@ export function writeGraph(source: Definition, next: Graph): Definition {
   // Clear optional properties completely. Nulls and empty lists have a
   // different meaning (or are invalid) in the published settings schema.
   const root = readGraph(source)
+  if (next.cancelLabel && !next.stages.some(stage => stage.kind === 'failure')) next = { ...next, cancelLabel: undefined }
   if (root?.alternatives && next.key && next.key !== root.key) {
     // Replace just the selected graph. The shared fields and primary
     // graph stay at the root of the authored pipeline setting.
     const { field, selector, alternatives, label, ...body } = next
     next = { ...root, alternatives: root.alternatives.map(other =>
       other.key === body.key ? { ...body, key: other.key } : other) }
+  }
+  const field = source.fields?.[next.field]
+  const start = next.stages.find(stage => stage.kind === 'start')
+  if (start && field?.settings?.defaultValue != null && field.settings.defaultValue !== start.key) {
+    source = { ...source, fields: { ...source.fields, [next.field]: {
+      ...field, settings: { ...field.settings, defaultValue: start.key },
+    } } }
   }
   const pipeline = z.json().parse(JSON.parse(JSON.stringify(next)))
   return { ...source, settings: { ...source.settings, pipeline } }
@@ -167,7 +176,7 @@ export function eligibleFields(source: Definition, available?: Catalogs) {
     if (type !== 'enum' || settings?.archived || settings?.deleted || settings?.allowCustomOptions ||
       settings?.systemManaged || settings?.editability && settings.editability !== 'editable') return []
     const active = stageOptions(source, key, available).filter(item => item.active)
-    return active.length >= 3 && active.length <= 200 ? [key] : []
+    return active.length >= 2 && active.length <= 200 ? [key] : []
   })
 }
 
@@ -187,28 +196,21 @@ export function defaultAssignee(source: Definition) {
   return ['assignee', 'assign'].find(key => available.includes(key))
 }
 
-export function activatePipeline(source: Definition, field: string | undefined, labels: Labels, fieldOnly = false, available?: Catalogs) {
+export function activatePipeline(source: Definition, field: string | undefined, labels: Labels,
+  { fieldOnly, available, roles }: { fieldOnly?: boolean; available?: Catalogs; roles?: StageRoles } = {}) {
   if (!field) {
     field = 'stage'
     for (let i = 2; source.fields?.[field]; i++) field = 'stage' + i
-    const options = [
-      { key: 'new', label: labels.start, color: '#3b82f6' },
-      { key: 'work', label: labels.normal, color: '#8b5cf6' },
-      { key: 'won', label: labels.success, color: '#16a34a' },
-      { key: 'lost', label: labels.failure, color: '#e11d48' },
-    ]
+    const options = initialStages(labels)
+    roles = initialRoles
     source = { ...source, fields: { ...source.fields, [field]: { type: 'enum', settings: { label: labels.stage, options } } } }
   }
   if (fieldOnly) return source
   const keys = stageOptions(source, field, available).filter(option => option.active).map(option => option.key)
-  const first = source.fields?.[field]?.settings?.defaultValue
-  if (typeof first === 'string' && keys.includes(first)) keys.unshift(...keys.splice(keys.indexOf(first), 1))
-  const stages = keys.map((key, index): Stage => ({
-    key, kind: index === 0 ? 'start' : index === keys.length - 1 ? 'failure' :
-      index === keys.length - 2 ? 'success' : 'normal',
-  }))
-  const transitions = keys.slice(0, -2).flatMap((from, i) => [{ from, to: keys[i + 1] }, { from, to: keys[keys.length - 1] }])
-  return writeGraph(source, { ...labels.pipeline, field, assignee: defaultAssignee(source), stages, transitions })
+  const plan = roles && stagePlan(keys, roles)
+  if (!plan) return source
+  return writeGraph(source, { ...labels.pipeline, field, assignee: defaultAssignee(source),
+    stages: plan.stages, transitions: plan.transitions })
 }
 
 export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number,
@@ -235,9 +237,7 @@ export function saveStage(source: Definition, pipeline: Graph, stage: Stage, lab
       settings.options = options
     }
   }
-  const first = stages.find(item => item.kind === 'start')
-  if (first && settings.defaultValue != null && pipeline.key === readGraph(source)?.key) settings.defaultValue = first.key
-  const fields = settings.options === field.settings?.options && settings.defaultValue === field.settings?.defaultValue
+  const fields = settings.options === field.settings?.options
     ? source.fields : { ...source.fields, [pipeline.field]: { ...field, settings } }
   return writeGraph({ ...source, fields }, { ...pipeline, stages })
 }
@@ -262,7 +262,8 @@ export function canLink(pipeline: Graph, from: string, to: string, index = -1) {
 export function graphIssue(pipeline: Graph) {
   const { stages, transitions } = pipeline
   if (!pipeline.assignee && (pipeline.perAssignee || stages.some(item => item.perAssignee))) return 'missingAssignee'
-  if (kinds.some(kind => kind !== 'normal' && stages.filter(item => item.kind === kind).length !== 1)) return 'missingKind'
+  if (stages.filter(item => item.kind === 'start').length !== 1 || stages.filter(item => item.kind === 'success').length !== 1 ||
+    stages.filter(item => item.kind === 'failure').length > 1) return 'missingKind'
   const start = stages.find(item => item.kind === 'start')!
   const active = new Set(stages.filter(item => !terminal(item)).map(item => item.key))
   const seen = new Set([start.key])
@@ -277,4 +278,12 @@ export function graphIssue(pipeline: Graph) {
     for (const [to, enabled] of pairs.get(from)!) if (enabled) seen.add(to)
   }
   if (seen.size !== stages.length) return 'unreachable'
+}
+
+export function pipelineIssue(root?: Graph) {
+  if (!root) return
+  for (const graph of [root, ...root.alternatives ?? []]) {
+    const issue = graphIssue({ ...graph, field: root.field })
+    if (issue) return { issue, key: graph.key ?? 'main' } as const
+  }
 }

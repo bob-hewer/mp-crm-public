@@ -1,3 +1,4 @@
+import { PopoverContent } from '../../components/ui/popover'
 import { Field } from '@base-ui/react/field'
 import { Popover } from '@base-ui/react/popover'
 import { IconCalendarEvent, IconPlus, IconRepeat, IconX } from '@tabler/icons-react'
@@ -12,13 +13,13 @@ import type { InterfaceLocale } from '../InterfaceSettings'
 import { CheckboxControl } from '../ValueControls'
 import { calendarFormats, rangeSeparator } from '../calendar-values'
 import { defaultAppearance, type ControlAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import { FieldSet } from '../field-presentation'
 import { cardMetrics } from './card-layout'
 import { useScheduleLabels } from './card-schedule-messages'
 import {
   changeDates, changeDuration, editSchedule, readSchedule, reminderIssue, reminderPresets, repeats, scheduleIssues, units,
-  type Reminder, type ScheduleDraft, type ScheduleValue,
+  minutesBefore, offsetUnits, taskReminder, withInitialReminder, type TaskReminder, type Reminder, type ScheduleDraft, type ScheduleValue,
 } from './schedule'
 
 export { emptySchedule, type ScheduleValue } from './schedule'
@@ -26,15 +27,19 @@ export { emptySchedule, type ScheduleValue } from './schedule'
 export type ScheduleProps = {
   value: ScheduleValue
   onChange: (value: ScheduleValue) => void
+  /** A saved card compares the submitted edit against its original projection. */
+  bindEdit?: boolean
   locale: InterfaceLocale
   dark: boolean
   compact?: boolean
+  triggerSize?: ControlAppearance['size']
   columnWidth?: number
   disabled?: boolean
   summary?: string
   available?: {
     recurrence?: { units: string[]; weekdays: string[]; every: boolean; nth: boolean; until: boolean; afterCompletion: boolean }
     reminder?: boolean
+    multipleReminders?: boolean
     milestone?: boolean
     interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
 }
@@ -230,9 +235,65 @@ function TaskTimers({ draft, update, issues, locale, t, appearance, attempted, a
         </div>}
       </>}
     </>}
-    {available?.reminder && input('reminderMinutes', draft.reminderMinutes ?? '',
-      reminderMinutes => update({ ...draft, reminderMinutes }), issues.reminder ?? issues.timerDate, 'reminderHelp')}
   </>
+}
+
+function TaskReminders({ draft, update, issues, t, locale, appearance, attempted, available }: EditorProps) {
+  const rows = draft.taskReminders ?? []
+  const { dark } = appearance
+  const modes = available?.multipleReminders ? ['0', 'start', 'onDay', 'at'] as const : ['0', 'start'] as const
+  const setRows = (taskReminders: TaskReminder[]) => update({ ...draft, taskReminders })
+  function add() {
+    const used = new Set(rows.flatMap(row => 'kind' in row ? [] : [minutesBefore(row)]))
+    let offset = [0, 15, 60, 1440, 10080].find(value => !used.has(value)) ?? 5
+    while (used.has(offset)) offset += 5
+    const id = Math.max(0, ...rows.map(row => row.id)) + 1
+    setRows([...rows, taskReminder(offset, id)])
+  }
+  return <section className="col-span-4 grid min-w-0 gap-2" aria-label={t('reminders')}>
+    {rows.map(row => {
+      const replace = (next: TaskReminder) => setRows(rows.map(item => item === row ? next : item))
+      const mode = 'kind' in row ? row.kind : row.amount === '0' ? '0' : 'start'
+      const error = issues.reminder?.id === row.id ? issues.reminder.issue : !('kind' in row) && issues.timerDate
+      const issue = attempted && error ? t(error) : undefined
+      return <div key={row.id} className="flex min-w-0 items-end gap-1">
+        <div className="grid min-w-0 flex-1 grid-cols-2 items-end gap-2 @min-[24rem]:grid-cols-4">
+          <div className={mode === '0' ? 'col-span-full' : 'col-span-2'}>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('reminder')}
+              issue={mode === '0' ? issue : undefined}>
+              {control => <Choice label="reminder" options={modes} t={t} appearance={control.appearance} value={mode}
+                change={kind => {
+                  if (kind === mode) return
+                  replace(kind === 'at' || kind === 'onDay' ? { id: row.id, kind, date: '' } :
+                    taskReminder(kind === '0' ? 0 : 15, row.id))
+                }} />}
+            </CrmField>
+          </div>
+          {'kind' in row ? <div className="col-span-2">
+            <CrmField standalone dark={dark} widthUnits="full" fieldType={row.kind === 'at' ? 'datetime' : 'date'}
+              label={t('scheduleDate')} issue={issue}>
+              {control => <CalendarControl {...control} t={t} locale={locale} kind={row.kind === 'at' ? 'datetime' : 'date'}
+                clearLabel={t('clear')} value={row.date} onValueChange={date => replace({ id: row.id, kind: row.kind, date })} />}
+            </CrmField>
+          </div> : mode === 'start' && <>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('offset')} issue={issue}>
+              {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={row.amount}
+                onValueChange={amount => replace({ ...row, amount })} />}
+            </CrmField>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('offsetUnit')}>
+              {control => <Choice label="offsetUnit" options={offsetUnits} t={t} appearance={control.appearance}
+                value={row.unit} change={unit => replace({ ...row, unit })} />}
+            </CrmField>
+          </>}
+        </div>
+        <ButtonControl iconOnly label={t('removeReminder')} leading={<IconX />}
+          appearance={{ ...appearance, variant: 'ghost', tone: 'content', size: 'sm' }}
+          onClick={() => setRows(rows.filter(item => item !== row))} />
+      </div>
+    })}
+    {(available?.multipleReminders || !rows.length) && <ButtonControl label={t('addReminder')} leading={<IconPlus />}
+      className="justify-self-start" appearance={{ ...appearance, variant: 'ghost', tone: 'content', size: 'sm' }} onClick={add} />}
+  </section>
 }
 
 function RepeatOptions({ draft, update, issues, locale, t, appearance, attempted }: EditorProps) {
@@ -357,25 +418,36 @@ function Reminders({ draft, update, t, locale, appearance, attempted }: EditorPr
   )
 }
 
-export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available, summary,
+export function CardSchedule({ value, onChange, bindEdit, locale, dark, compact, triggerSize = 'sm', disabled, available, summary,
   columnWidth = cardMetrics.scheduleColumnWidth[0] }: ScheduleProps) {
   const t = useScheduleLabels(locale)
   const portal = useContext(ControlPortalContext)
   const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState<ScheduleDraft>()
+  const [draft, setDraft] = useState<{ data: ScheduleDraft; source?: Pick<ScheduleProps, 'value' | 'onChange'> }>()
   const [attempted, setAttempted] = useState(false)
-  const current = draft ?? editSchedule(value)
+  const current = draft?.data ?? editSchedule(value)
   const appearance = { ...defaultAppearance, dark }
   const issues = scheduleIssues(current)
-  const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted, available }
+  function update(next: ScheduleDraft) {
+    // The adapter computes a patch relative to the value it was built from.
+    const source = draft?.source ?? (bindEdit ? { value, onChange } : undefined)
+    setDraft({ data: withInitialReminder(source?.value ?? value, next), source })
+  }
+  const props = { draft: current, update, issues, locale, t, appearance, attempted, available }
   const label = summary || scheduleSummary(value, locale)
   function finish(cancel = false) {
     if (!cancel && !disabled && draft) {
-      const result = readSchedule(draft)
-      if (result) onChange(result)
+      const result = readSchedule(draft.data)
+      if (!result) {
+        setAttempted(true)
+        return false
+      }
+      const submit = draft.source?.onChange ?? onChange
+      submit(result)
     }
     setOpen(false)
     setDraft(undefined)
+    return true
   }
   return (
     <Popover.Root open={open && !disabled} onOpenChange={(next, details) => {
@@ -383,24 +455,24 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
         setDraft(undefined)
         setAttempted(false)
         setOpen(true)
-      } else finish(details.reason === 'escape-key')
+      } else if (!finish(details.reason === 'escape-key')) details.cancel()
     }}>
       <Hint content={t('schedule')} trigger={
         <Popover.Trigger disabled={disabled} render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
           iconOnly={compact && !label} leading={<IconCalendarEvent />} data-card-schedule=""
           className="min-w-0 max-w-full overflow-hidden"
-          appearance={{ ...appearance, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
+          appearance={{ ...appearance, size: triggerSize, fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner align="start" sideOffset={4} collisionPadding={8} className="z-20">
-          <Popover.Popup aria-label={t('schedule')} style={{ width: columnWidth * 4 }} onBlur={() => setAttempted(true)}
+          <PopoverContent aria-label={t('schedule')} style={{ width: columnWidth * 4 }} onBlur={() => setAttempted(true)}
             onKeyDown={event => {
               if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement) || event.nativeEvent.isComposing) return
               event.preventDefault()
               if (readSchedule(current)) finish()
               else setAttempted(true)
             }}
-            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none ${popupSurface}`}>
+            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto p-3`}>
             <FieldSet usage="admin" locale={locale} layout="tile">
               {(!available || available.interval) && <ScheduleDates {...props} />}
               {available && <TaskTimers {...props} />}
@@ -412,13 +484,14 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
                     issue={attempted && issues.deadline ? t(issues.deadline) : undefined}>
                     {control => <CalendarControl {...control} kind={current.deadlineDate ? 'date' : 'datetime'}
                       locale={locale} t={t} value={current.deadline.slice(0, 16)}
-                      clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current,
+                      clearLabel={t('clear')} onValueChange={deadline => update({ ...current,
                         deadline: withPrecision(current.deadline, deadline, 16) })} />}
                   </CrmField>
                 </div>
               </div>}
+              {available?.reminder && <TaskReminders {...props} />}
             </FieldSet>
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>

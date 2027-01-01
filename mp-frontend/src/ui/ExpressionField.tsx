@@ -4,11 +4,12 @@ import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'rea
 import { ToggleControl, clearAction } from './ActionControls'
 import { SubstitutionCombobox, type SubstitutionInput } from './SubstitutionCombobox'
 import { ControlGroup } from './ControlGroup'
-import { ExpressionMenu } from './ExpressionMenu'
+import { ExpressionMenu, expressionAction } from './ExpressionMenu'
 import { applyExpressionEdit, useExpressionView } from './ExpressionView'
 import { MonacoInput, useMonacoDraft } from './MonacoInput'
 import { buttonTone } from './button-preview'
 import { CrmField, type FieldControl } from './CrmField'
+import { useFieldContent } from './field-presentation'
 import { expressionInsertion, type ExpressionItem, type ExpressionLeaf } from './expression'
 
 type Props = {
@@ -40,7 +41,7 @@ export function ExpressionField({ fieldType, label, dark, disabled, required, wi
 }) {
   const inputId = useId()
   return (
-    <CrmField standalone outline="always" controlId={inputId} widthUnits={widthUnits} fieldType={fieldType}
+    <CrmField standalone controlId={inputId} widthUnits={widthUnits} fieldType={fieldType}
       label={label} dark={dark} disabled={disabled} required={required}>
       {control => <ExpressionControl {...control} inputId={inputId} {...props} />}
     </CrmField>
@@ -56,6 +57,9 @@ function ExpressionControl({
   const combo = useRef<HTMLInputElement>(null)
   const draft = useMonacoDraft()
   const fx = filter?.fx ?? true
+  // Monaco's hidden textarea holds only part of the model. Free filter
+  // text can also be present without a selected combobox option.
+  useFieldContent({ filled: !!value || (!fx && !!filter?.input?.text) })
   const items = [formulas, ...fields]
   const activeTone = buttonTone(appearance.dark, 'teal')
 
@@ -88,12 +92,13 @@ function ExpressionControl({
 
   function group(entry: ReactElement, search: ReactElement) {
     return (
-      <ControlGroup label={label} appearance={appearance} disabled={disabled} growIndex={0} segmentBorders>
+      <ControlGroup label={label} appearance={appearance} disabled={disabled} growIndex={0} detached
+        className="crm-expression items-stretch! [&>div>button]:h-auto! [&>div>button]:self-stretch">
         {entry}
         {search}
         {!template && filter?.allowFx !== false && <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
-          appearance={{ ...appearance, variant: 'subtle', tone: hover && !disabled ? activeTone : 'content' }}
-          activeTone={activeTone} activeVariant="subtle"
+          appearance={{ ...expressionAction(appearance), tone: hover && !disabled ? activeTone : 'content' }}
+          activeTone={activeTone} activeVariant="soft"
           onPointerEnter={event => setHover(event.pointerType !== 'touch')} onPointerLeave={() => setHover(false)}
           onPressedChange={next => {
             if (filter) {

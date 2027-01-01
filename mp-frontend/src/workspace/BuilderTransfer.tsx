@@ -233,8 +233,8 @@ export function BuilderTransfer({ dark, csrfToken, onPublished, onRestored, impo
       onClick={() => records.length ? ask(true) : apply.mutate()} /> :
       data && pack && <ButtonControl label={b('preview')} appearance={primary} disabled={blocked}
         onClick={() => { apply.reset(); check.mutate({ choices }) }} />)
-  const picker = (disabled: boolean) => <CrmField dark={dark} disabled={disabled} standalone widthUnits="full"
-    fieldType="files" label={b('packageFile')}>
+  const picker = (disabled: boolean, description?: string) => <CrmField dark={dark} disabled={disabled} standalone widthUnits="full"
+    fieldType="files" label={b('packageFile')} description={description}>
     {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={b('removeFile')} />}
   </CrmField>
   const mode = (disabled: boolean) => <Choice dark={dark} disabled={disabled} label={b('transferMode')}

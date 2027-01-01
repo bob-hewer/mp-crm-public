@@ -6,8 +6,7 @@ import { IconCalendar, IconLayoutGrid, IconLayoutKanban, IconList, IconSearch, I
 import { useMemo, useState } from 'react'
 import type en from '../../../resources/i18n/en/record-views.json'
 import { ButtonControl, InputControl } from '../ActionControls'
-import { ActionMenu } from '../ActionMenu'
-import { MoreButton } from '../MoreButton'
+import { RowActionMenu } from '../ActionMenu'
 import { SelectControl } from '../ChoiceControls'
 import { CoverFormatControl, type CoverFormat } from '../CoverFormat'
 import { ControlAvatar } from '../ControlAvatar'
@@ -244,12 +243,10 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: '
           return <CheckboxControl appearance={choice} checked={all} disabled={!rows.length} label={t('selectAll')}
             indeterminate={!all && rows.some(item => checked.has(item.id))} onCheckedChange={enabled => check(rows, enabled)}>{false}</CheckboxControl>
         }}
+        isSelected={row => checked.has(row.id)}
         selectRow={row => <CheckboxControl appearance={choice} label={t('select') + ' ' + row.title} checked={checked.has(row.id)}
           onCheckedChange={enabled => check([row], enabled)}>{false}</CheckboxControl>}
-        rowActions={{ label: t('actions'), render: row => <ActionMenu label={t('actions') + ' · ' + row.title}
-          placement={{ side: 'right', align: 'start' }}
-          appearance={{ ...defaultAppearance, dark, variant: 'ghost' }}
-          trigger={<MoreButton aria-label={t('actions') + ' · ' + row.title} />}
+        rowActions={{ label: t('actions'), floating: true, render: row => <RowActionMenu label={t('actions') + ' · ' + row.title}
           items={[{ id: 'open', label: t('open'), onClick: () => select(row.id) }]} /> }}
         virtual={virtual ? { height: 560, criteria: query } : undefined} />
     )

@@ -1,4 +1,4 @@
-import type { WebSocketRoute } from '@playwright/test'
+import type { LiveStream } from './live-route'
 import { expect, test } from './iam'
 import { actions, id, openLiveWorkspace, schema, watchWorkspace, workspaceRoutes } from './workspace-fixture'
 
@@ -210,7 +210,7 @@ test('two open cards follow the menu, schema, layout, views and revoked CRM acce
   const tabs = await Promise.all([page, other].map(async tab => {
     await tab.setViewportSize({ width: 1720, height: 900 })
     await workspaceRoutes(tab)
-    const streams = new Map<WebSocketRoute, number>()
+    const streams = new Map<LiveStream, number>()
     const channel = await watchWorkspace(tab, socket => {
       const selection = 1 + (streams.get(socket) ?? 0)
       streams.set(socket, selection)

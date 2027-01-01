@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { tablerIcons } from './src/tabler-icons.js'
 
 export default defineConfig({
+  resolve: { tsconfigPaths: true },
   plugins: [tablerIcons()],
   test: {
     environment: 'happy-dom',

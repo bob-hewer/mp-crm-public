@@ -2,6 +2,127 @@
 @import "tailwindcss" theme(static);
 @import "@fontsource-variable/nunito-sans/ytlc.css";
 @import "@fontsource-variable/nunito-sans/ytlc-italic.css";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/inter/wght-italic.css";
+@import "./ui/fields.css";
+@import "./ui/menus.css";
+
+@custom-variant dark (&:where(.scheme-dark, .scheme-dark *));
+
+/* shadcn Base Maia, neutral. CRM uses muted and accent as text colors,
+   so keep the two shadcn background utilities in their own namespace. */
+@theme inline {
+  --font-heading: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-maia-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-maia-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-maia-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root, .scheme-light {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.scheme-dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
 
 /* Monaco sanitizes decoration classes to letters, digits, underscores and
    hyphens. The native editor and inline source share these Tailwind tokens. */
@@ -39,11 +160,12 @@
 }
 
 @theme {
-  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-sans--font-variation-settings: "YTLC" 518;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans--font-variation-settings: normal;
 }
 
 @theme {
+  --font-nunito-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-onest: "Onest Variable", ui-sans-serif, system-ui, sans-serif;
   --font-commissioner: "Commissioner Variable", ui-sans-serif, system-ui, sans-serif;
   --font-geologica: "Geologica Variable", ui-sans-serif, system-ui, sans-serif;
@@ -91,7 +213,7 @@
   --border-width-card: 1px;
   --border-width-rule: 1px;
   --border-width-action: 0px;
-  --color-role-primary: var(--color-blue-500);
+  --color-role-primary: var(--primary);
   --color-accent: var(--color-role-primary);
   --color-record-header: var(--color-elevated);
   --color-record-header-ink: var(--color-muted);
@@ -129,9 +251,9 @@
   --spacing-field-label: 11rem;
   --spacing-field-empty: 12.5rem;
   --spacing-field-date: 11.5rem;
-  --spacing-field-datetime: 14rem;
+  --spacing-field-datetime: 15rem;
   --spacing-field-date-range: 18.5rem;
-  --spacing-field-datetime-range: 24.5rem;
+  --spacing-field-datetime-range: 25.5rem;
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
   --spacing-choice-limit: 100px;
@@ -259,10 +381,17 @@
     content: '';
     border-color: var(--heading-ink);
   }
+  /* Follow the outer capsule exactly, including when its controls are joined. */
+  [data-segment]:first-child:not(:only-child) > &::after { @apply rounded-s-full; }
+  [data-segment]:last-child:not(:only-child) > &::after { @apply rounded-e-full; }
   &:not([data-disabled]):is(:hover, :focus-visible, [aria-expanded="true"]) {
     color: var(--heading-ink) !important;
     & svg { @apply opacity-80!; }
     &::after { @apply opacity-30; }
+  }
+  &:focus-visible {
+    @apply outline-none! ring-0!;
+    &::after { @apply opacity-100!; }
   }
   @media (hover: hover) {
     .group\/card-section:not(:hover, :has(.relation-heading-action:is(:focus-visible, [aria-expanded="true"]))) & {
@@ -299,11 +428,10 @@
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;
   }
-  :root:has([data-dnd-dragging][data-menu-slot]), :root:has([data-dnd-dragging][data-menu-slot]) *,
   :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
   :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
   :root:has([data-board-preview]), :root:has([data-board-preview]) *,
-  :root[data-record-grabbing], :root[data-record-grabbing] * {
+  :root[data-pointer-grabbing], :root[data-pointer-grabbing] * {
     cursor: grabbing !important;
   }
   :is(input, textarea, [contenteditable]):read-write { @apply select-text; }
@@ -324,19 +452,29 @@
   :focus-visible { @apply outline-1 -outline-offset-1; }
 }
 
+/* Editable matrices keep header associations and sticky cells. The controls
+   give each choice its own boundary. */
+table.choice-matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  & tr {
+    border: 0;
+    background: transparent;
+  }
+  & th { height: 2rem; }
+  & td { padding: 0.25rem; }
+  & td:last-child { padding-inline-end: 0.5rem; }
+}
+
+/* The filter and its expanding search share one rounded frame. */
+[data-control-group]:has([data-shell=search] input:focus-visible) {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
 /* A text entry (including Monaco's hidden textarea) delegates its indicator
    to the nearest frame. Adjacent actions keep their own focus target. */
-:root[data-enhanced-focus] {
-  --keyboard-ring: 3px;
-}
-
-.control-frame:not([data-control-group]):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
-  outline: var(--keyboard-ring, 1px) solid currentColor;
-  outline-offset: calc(-1px - var(--keyboard-ring, 1px));
-}
-
-/* Keep the ring inside clipped groups, leaving a pixel for the stroke. */
-:root[data-enhanced-focus] :focus-visible {
-  outline-width: var(--keyboard-ring);
-  outline-offset: calc(-1px - var(--keyboard-ring));
+.control-frame:not([data-control-group], [data-slot=input-group]):not(:where(.crm-entry [data-field-entry] *, [data-control-group] [data-shell=search] *)):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
 }

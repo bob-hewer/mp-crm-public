@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Lifecycle, Trash } from './Trash'
@@ -33,6 +34,11 @@ function mount(handler: (path: string, init: RequestInit) => Response) {
 
 async function click(name: string) {
   fireEvent.click(await screen.findByRole('button', { name }))
+}
+
+async function openRecordActions() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Record actions · Acme' }))
+  await screen.findByRole('menuitem', { name: 'Restore' })
 }
 
 const trashed = { ...row, deletedAt: '2026-03-04T10:00:00Z' }
@@ -79,6 +85,10 @@ it('searches only deleted titles in bounded batches and keeps purge scoped to th
   rows.push(trashed)
   const calls = openTrash({ page: (offset, limit) => rows.slice(offset, offset + limit) })
   await screen.findByText('Old 0')
+  const pages = screen.getByRole('navigation', { name: 'Record pages' })
+  expect(pages).toHaveTextContent('1–50')
+  expect(pages).not.toHaveTextContent('Total records')
+  expect(within(pages).getByRole('combobox', { name: 'Records per page' })).toHaveTextContent('50')
   await click('Search')
   const input = screen.getByLabelText('Search', { selector: 'input' })
   fireEvent.change(input, { target: { value: ' ACME ' } })
@@ -87,26 +97,38 @@ it('searches only deleted titles in bounded batches and keeps purge scoped to th
   expect(calls.mock.calls.filter(([url]) => url.includes('limit=200'))).toHaveLength(1)
   await click('Search more records')
   await screen.findByText('Acme')
-  await screen.findByRole('button', { name: 'Restore' })
+  await openRecordActions()
+  await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('button', { name: 'Search more records' })).toBeNull()
   await click('Empty trash')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*regardless of filters/)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Deal.*all pages.*regardless of filters/)
   await click('Cancel')
   fireEvent.change(input, { target: { value: 'old' } })
   await screen.findByText('Old 0')
-  await click('Next')
+  expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 200')
+  await click('Next page')
   await screen.findByText('Old 50')
   expect(screen.queryByText('Old 0')).toBeNull()
   expect(calls.mock.calls.filter(([url]) => url.includes('trash?')).map(([url]) => url)).toEqual([
     prefix + 'trash?limit=50&offset=0', prefix + 'trash?limit=200&offset=0', prefix + 'trash?limit=200&offset=200',
   ])
   expect(calls.mock.calls.every(([url]) => url.startsWith(prefix) && !url.endsWith('trash/empty'))).toBe(true)
+  // A 200-row page shares the first request with the search batches. Clearing
+  // the search must allow advancing past the first batch even after its end was found.
+  await userEvent.click(screen.getByRole('combobox', { name: 'Records per page' }))
+  await userEvent.click(await screen.findByRole('option', { name: '200' }))
+  await click('Clear search')
+  await screen.findByText('Old 199')
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled()
+  await click('Next page')
+  await screen.findByText('Acme')
+  expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 201')
 })
 
 it.each([{ admin: false }, { catalog: false }])('does not expose administrator commands without both grants %o', async options => {
   openTrash(options)
-  await screen.findByRole('button', { name: 'Restore' })
-  expect(screen.queryByRole('button', { name: 'Delete permanently' })).toBeNull()
+  await openRecordActions()
+  expect(screen.queryByRole('menuitem', { name: 'Delete permanently' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Empty trash' })).toBeNull()
 })
 
@@ -114,7 +136,12 @@ it.each([{ canPurge: false }, { version: 4 }])('requires a matching purge capabi
   const calls = openTrash(options)
   await screen.findByText('Acme')
   await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
-  expect(screen.queryByRole('button', { name: 'Delete permanently' })).toBeNull()
+  if ('version' in options) {
+    expect(screen.queryByRole('button', { name: 'Record actions · Acme' })).toBeNull()
+  } else {
+    await openRecordActions()
+    expect(screen.queryByRole('menuitem', { name: 'Delete permanently' })).toBeNull()
+  }
 })
 
 it('confirms one irreversible purge, sends its trash version once and reloads the first page', async () => {
@@ -123,11 +150,13 @@ it('confirms one irreversible purge, sends its trash version once and reloads th
     page: () => removed ? [] : [trashed],
     respond: () => { removed = true; return new Response(null, { status: 204 }) },
   })
-  await click('Delete permanently')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Acme.*cannot be undone/i)
+  await openRecordActions()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete permanently' }))
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Acme.*cannot be undone/i)
   await click('Cancel')
   expect(removed).toBe(false)
-  await click('Delete permanently')
+  await openRecordActions()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete permanently' }))
   await click('Confirm')
   await waitFor(() => expect(screen.queryByText('Acme')).toBeNull())
   const writes = calls.mock.calls.filter(([url]) => url.endsWith('/purge'))
@@ -142,7 +171,8 @@ it('confirms one irreversible purge, sends its trash version once and reloads th
 
 it('keeps a record with required links and refreshes the list on conflict', async () => {
   const calls = openTrash({ respond: () => Response.json({ error: 'record_in_use' }, { status: 409 }) })
-  await click('Delete permanently')
+  await openRecordActions()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete permanently' }))
   await click('Confirm')
   expect(await screen.findByRole('alert')).toHaveTextContent(/requires this record/)
   expect(screen.getByText('Acme')).toBeVisible()
@@ -199,10 +229,10 @@ it.each(['succeeded', 'failed'])('empties the whole object from the second page 
     },
   })
   await screen.findByText('First 0')
-  await click('Next')
+  await click('Next page')
   await screen.findByText('Acme')
   await click('Empty trash')
-  expect(await screen.findByRole('dialog')).toHaveTextContent(/Deal.*all pages.*cannot be undone/i)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/Deal.*all pages.*cannot be undone/i)
   expect(calls.mock.calls.some(([url]) => url.endsWith('/empty'))).toBe(false)
   await click('Confirm')
   expect(await screen.findByText(/50 \/ 51/)).toBeVisible()
@@ -235,9 +265,10 @@ it('keeps entered values through more validation errors, previews the correction
   fireEvent.change(city, { target: { value: 'Lyon' } })
   await click('Preview')
   await screen.findByText(/Affected records.*3/)
-  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('h-control-md')
+  const confirm = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirm' })
+  expect(confirm).toHaveClass('h-9')
   expect(done).not.toHaveBeenCalled()
-  await click('Confirm')
+  fireEvent.click(confirm)
   await waitFor(() => expect(done).toHaveBeenCalledOnce())
   const expected = { version: 5, values: { code: 'A01', city: 'Lyon' } }
   const [, , preview, commit] = calls.mock.calls

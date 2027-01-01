@@ -11,6 +11,7 @@ type Segment = {
   hideDividers: boolean
   segmentBorders: boolean
   autoWidth: boolean
+  size?: ControlAppearance['size']
   detached?: boolean
 }
 
@@ -102,8 +103,9 @@ export function ControlGroup({
           const layout = vertical ? (detached ? 'min-w-0' : verticalSegment)
             : `${detached ? 'flex items-center' : horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
           return (
-            <div className={`${layout} ${edge} ${colorTransition} ${segmentClasses?.[index] ?? ''}`}>
-              <GroupSegment.Provider value={{ anchor, sharePopupAnchor: shared, tone, hideDividers, autoWidth, segmentBorders: separate, detached }}>
+            <div data-segment={!vertical && !detached ? '' : undefined} className={`${layout} ${edge} ${colorTransition} ${segmentClasses?.[index] ?? ''}`}>
+              <GroupSegment.Provider value={{ anchor, sharePopupAnchor: shared, tone, hideDividers, autoWidth,
+                size: vertical || detached ? undefined : appearance.size, segmentBorders: separate, detached }}>
                 {child}
               </GroupSegment.Provider>
             </div>

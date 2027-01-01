@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  IconCalendarMonth, IconChartBar, IconChecks, IconLayoutKanban, IconList, IconPhoto,
+  IconCalendarMonth, IconChartBar, IconFileExport, IconFileImport, IconChecks, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconSortAscending, IconTable, IconX,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -32,6 +32,7 @@ import { canEditMetadata, type WorkspaceSnapshot } from './preferences'
 import { FilterTags } from './Filter'
 import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
+import { LaunchButton } from './WorkflowButton'
 import { useListLaunch, useListCommands } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
 import { Board, BoardVisibleFields, Analytics, type PipelineColumn } from './Boards'
@@ -706,9 +707,9 @@ function RecordViews(props: Props & {
   const toggleSelection = canQuery && rows && rows !== 'table' && (exchange || bulk || workflows.canSelect || checked)
   const viewActions = (toggleSelection || rowExchange || props.createAction) && <>
     {toggleSelection && <ButtonControl label={t(checked ? 'stopSelecting' : 'selectRows')} iconOnly
-      leading={checked ? <IconX /> : <IconChecks />} appearance={action}
+      leading={checked ? <IconX /> : <IconChecks />} appearance={{ ...action, size: 'md' }}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
-    {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
+    {directory && rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
   const failed = ['revoked', 'invalid', 'resync'].includes(status)
@@ -834,7 +835,20 @@ function RecordViews(props: Props & {
   </>
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} endActions={viewActions}
+        adaptive={{
+          label: i18n._('workflows.actions'),
+          actions: unavailable ? [] : workflows.commands.map(command => ({
+            command, control: command.button?.placement !== 'menu' && <LaunchButton dark={dark} {...command} />,
+          })),
+          exchange: rowExchange ? {
+            control: <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />,
+            commands: [
+              { id: 'export', label: labels('exportRecords'), icon: <IconFileExport />, onClick: rowExchange.onExport },
+              ...rowExchange.onImport ? [{ id: 'import', label: labels('importRecords'), icon: <IconFileImport />, onClick: rowExchange.onImport }] : [],
+            ],
+          } : undefined,
+        }}
         dark={dark} overflow={overflow} menu={menu}>
         {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
           index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}

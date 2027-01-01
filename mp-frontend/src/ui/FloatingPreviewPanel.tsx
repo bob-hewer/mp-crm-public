@@ -1,3 +1,5 @@
+import { Textarea } from '../components/ui/textarea'
+import { Slider } from '../components/ui/slider'
 import { IconCheck, IconCopy, IconGripVertical, IconRefresh, IconX } from '@tabler/icons-react'
 import { motion, useDragControls, useMotionValue } from 'motion/react'
 import { useRef, useState, type ReactNode } from 'react'
@@ -94,8 +96,8 @@ export function PreviewActions({ t, dark, text, reset }: Pick<PanelProps, 't' | 
     <>
       {result === 'manual' && (
         <label className="shrink-0 px-3 text-xs">{t('manual')}
-          <textarea readOnly value={text} rows={2} onFocus={event => event.target.select()}
-            className="block w-full rounded border p-1 font-mono select-text" />
+          <Textarea readOnly value={text} rows={2} onFocus={event => event.target.select()}
+            className="font-mono select-text" />
         </label>
       )}
       <footer className="flex shrink-0 flex-wrap justify-between gap-1 border-t border-current/10 p-2">
@@ -115,17 +117,19 @@ export function PreviewSizeRow({ t, dark, compact, label, value, bounds, change 
   bounds: { min: number; max: number; step?: number }
   change: (next: number) => void
 }) {
-  const columns = compact ? 'grid-cols-[minmax(0,1fr)_5.5rem] gap-1' : 'grid-cols-[1fr_6rem] gap-3 sm:grid-cols-[11rem_1fr_6rem]'
+  const columns = compact ? 'grid-cols-[minmax(0,1fr)_5.5rem] gap-1' : 'grid-cols-[minmax(0,1fr)_6rem] gap-2 @sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_6rem]'
   return (
-    <div className={`grid items-center py-1 ${columns}`}>
-      <span>{label}</span>
-      <input type="range" aria-label={label} {...bounds} value={value}
-        onChange={event => change(event.target.valueAsNumber)}
-        className={`min-w-0 cursor-pointer ${compact ? 'col-start-1 row-start-2 h-3 accent-accent' : 'hidden accent-blue-600 sm:block'}`} />
-      <div className={compact ? 'col-start-2 row-span-2 row-start-1' : undefined}>
-        <NumberControl appearance={{ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }} label={label} {...bounds} value={value}
-          increase={t('increaseMetric') + ' ' + label} decrease={t('decreaseMetric') + ' ' + label}
-          onValueChange={next => { if (next !== null) change(next) }} />
+    <div className="@container">
+      <div className={`grid items-center py-1 ${columns}`}>
+        <span className="wrap-anywhere">{label}</span>
+        <Slider aria-label={label} {...bounds} value={value}
+          onValueChange={change}
+          className={`min-w-0 cursor-pointer ${compact ? 'col-start-1 row-start-2 h-3' : 'hidden @sm:block'}`} />
+        <div className={compact ? 'col-start-2 row-span-2 row-start-1' : undefined}>
+          <NumberControl appearance={{ ...defaultAppearance, dark, size: 'sm', fontSize: 'sm' }} label={label} {...bounds} value={value}
+            increase={t('increaseMetric') + ' ' + label} decrease={t('decreaseMetric') + ' ' + label}
+            onValueChange={next => { if (next !== null) change(next) }} />
+        </div>
       </div>
     </div>
   )

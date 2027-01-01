@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 import { expectListFit } from './workspace-fixture'
 
@@ -30,7 +31,7 @@ test('resource section cards create a person category and edit work mode without
   const refreshing = new Promise<void>(resolve => { release = resolve })
   const record = () => ({ id, version, values, ruleStates: draft().ruleStates })
   const updates = new Set<() => void>()
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let cursor = 0
     let selection = 0
     const emit = () => {
@@ -206,7 +207,7 @@ test('creating a resource in a category preselects the type and the category wit
   const patch: Record<string, unknown> = {}
   const record = () => ({ id: member, version: 1, values: { ...patch, sectionName: section.values.name },
     relationAccess: { section: { canOpen: true } } })
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => {
+  await routeLive(page, ws => ws.onMessage(() => {
     const items = saved ? [record()] : []
     ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
       page: { items, order: items.map(r => r.id), total: items.length } }))

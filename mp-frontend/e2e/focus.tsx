@@ -11,7 +11,6 @@ const params = new URLSearchParams(location.search)
 const dark = params.has('dark')
 const appearance = { ...defaultAppearance, dark }
 const choice = { appearance, items: ['First', 'Second'], emptyLabel: 'Empty' }
-document.documentElement.toggleAttribute('data-enhanced-focus', params.has('enhanced'))
 
 createRoot(document.querySelector('main')!).render(
   <div className="grid gap-2 bg-surface p-3 text-content" style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}>

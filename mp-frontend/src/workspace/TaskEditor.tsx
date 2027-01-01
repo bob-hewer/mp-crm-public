@@ -17,10 +17,13 @@ import { canReassignTask } from './task-summary'
 import { proposedTaskPlacement } from './task-fields'
 import { allowsTaskStatus } from './task-completion'
 import { stageOutcome, useTaskStages, useTaskColumnRules } from './task-stages'
+import { useDraftSave } from './useDraftSave'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
-import { QuickTaskForm, TaskEntryFrame } from './TaskQuickForm'
+import { EntryFrame } from '../ui/EntryFrame'
+import { QuickTaskForm } from './TaskQuickForm'
+import { withPresetReminder } from './card-schedule'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
@@ -83,7 +86,7 @@ export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry)
       reset(n => n + 1)
       entry.onClose?.()
     }} />
-  return <TaskEntryFrame>{form}</TaskEntryFrame>
+  return <EntryFrame data-quick-entry="" className="rounded-b-lg">{form}</EntryFrame>
 }
 
 function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {
@@ -253,8 +256,15 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     (edit.mode !== 'changeDeadline' || !!edit.row && canPlanTaskField(schema, edit.row, grant, 'deadline')) &&
     (edit.mode !== 'changeAssignee' || !!edit.row && canReassignTask(schema, edit.row, grant)) &&
     (!moving || !!grants.includes('relate') && Object.keys(edits).every(key => canPlanTaskField(schema, moving, grant, key)))
-  const defaults = draft?.preview?.find(record => record.object === edit.object && record.id === draft.id)?.values
-  const values = { ...defaults, ...source?.values, ...edits }
+  function draftDefaults(current?: TaskDraft) {
+    return current?.preview?.find(record => record.object === edit.object && record.id === current.id)?.values
+  }
+  function quickEdits(patch: RecordValues, current?: TaskDraft) {
+    if (!inline || !(edit.initial.start || edit.initial.end || edit.initial.deadline)) return patch
+    const values = { ...draftDefaults(current), ...current?.values }
+    return withPresetReminder(schema, { values, ruleStates: current?.ruleStates }, patch)
+  }
+  const values = { ...draftDefaults(draft), ...source?.values, ...quickEdits(edits, draft) }
   const taskPlacement = edit.object === 'Task' && source ? proposedTaskPlacement(edits, source.values, taskContext) : undefined
   const listId = typeof values.listId === 'string' ? values.listId : undefined
   const typeId = typeof values.taskTypeId === 'string' ? values.taskTypeId : undefined
@@ -263,9 +273,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const canChooseBoard = assigning && (full || !edit.initial?.boardId) && editableTaskField(schema, 'board', !!draft) &&
     source?.ruleStates?.board?.visible !== false && source?.ruleStates?.board?.editable !== false &&
     (!!draft || !!grants?.includes('relate'))
-  const assignee = (assigning || edit.mode === 'changeAssignee') && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
+  const assignee = !inline && (assigning || edit.mode === 'changeAssignee') && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
   const list = useTaskReference('TaskList', assigning || assignee ? listId : undefined, [
-    ...(full && edit.initial?.listId === listId ? ['name'] : []),
+    ...(!inline && edit.initial?.listId === listId ? ['name'] : []),
     ...(assignee ? ['private', 'sharingEnabled', 'owner', 'createdBy', 'members'] : []),
   ], csrfToken)
   const subject = useSubject()
@@ -377,7 +387,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const hint = useTaskColumnRules(schema, destination, compact && schema.kanban?.manage && schema.kanban.entryRequired &&
     (draft || input.name) ? edit.stage : undefined)
   function askForFields(keys: string[]) {
-    if (!compact || !keys.length) return false
+    // Only boards have column hints, but any quick entry can require
+    // additional inputs after the server evaluates the draft.
+    if (!inline || !keys.length) return false
     setRequested(old => [...new Set([...old, ...keys])])
     setAsking(true)
     return true
@@ -387,6 +399,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     return missingFields(issue, 'Task', current.id)
   }
   const writing = useRef(false)
+  const saveDraft = useDraftSave(csrfToken, edit.object)
   const save = useMutation({
     ...quiet,
     mutationFn: async (operation: 'discard' | 'submit' | 'apply' | { backlog: string }) => {
@@ -403,7 +416,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         let accepted = current
         try {
           if (Object.keys(commands).length) {
-            const body = { revision: current.revision, values: commands }
+            // Enter may have started the save before draft defaults and permissions arrived.
+            const body = { revision: current.revision, values: quickEdits(commands, current) }
             accepted = taskDraft.parse(await request(draftPath, { method: 'PATCH', csrfToken, body }))
             if (accepted.id !== current.id) throw new RecordRequestError(409)
           }
@@ -419,9 +433,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           return
         }
         try {
-          return recordRow.parse(await request(draftPath + '/save', {
-            method: 'POST', csrfToken, body: { revision: accepted.revision, taskContext, bookingBacklog: typeof operation === 'object' || undefined },
-          }))
+          return await saveDraft(current.id, accepted.revision, taskContext, typeof operation === 'object')
         } catch (reason) {
           // Retain the accepted revision for repair or retry. A successful
           // save closes the form without refetching candidates for a deleted draft.
@@ -608,17 +620,17 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         fieldFor={name => localize(name, schema.fields[name])} confirmLabel={text('save')}
         error={error} clear={save.reset} close={dismissPrompt}
         onDraftChange={change} submit={() => writeDraft('submit')} />}
-      <QuickTaskForm reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
+      <QuickTaskForm schema={schema} ruleStates={source?.ruleStates} reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}
         submit={() => writeDraft('submit')} discard={() => {
           if (!draft && !opening.current) close()
           else writeDraft('discard')
         }}
         priority={schema.fields.priority && localize('priority', schema.fields.priority)}
-        render={(name, compact) => name === 'stage' ? columnChoice : visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
-          cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
-          field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
-          candidateIds={name === 'assignee' ? eligible : undefined}
+        stage={columnChoice}
+        tags={visible && draft && available('tags') && <RecordInput dark={dark} csrfToken={csrfToken} name="tags" mode="admin"
+          cardTags="compact" hideLabel publishing={setCreatingTag} field={localize('tags', schema.fields.tags)}
+          row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
         {bookingConflict || !prompt && !!error && <Alert inline={edit.compact} dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>

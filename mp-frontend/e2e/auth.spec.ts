@@ -36,6 +36,15 @@ async function submit(page: Page, action: 'Sign in' | 'Register', locked?: 'emai
   await page.getByRole('button', { name: action, exact: true }).click()
 }
 
+async function expectFixedLabels(page: Page, count: number) {
+  const fields = page.getByRole('form').locator('.crm-entry[data-field-layout=tile]')
+  await expect(fields).toHaveCount(count)
+  for (const field of await fields.all()) {
+    await expect(field.locator('[data-field-caption] > label')).toHaveCSS('translate', 'none')
+    await expect(field.locator('[data-field-entry]')).toHaveCSS('box-shadow', /-1px/)
+  }
+}
+
 test('sign-in restores the full protected URL across a login page reload', async ({ page, iam }) => {
   await page.goto(deepLink)
   await expect(page).toHaveURL('/login')
@@ -66,6 +75,7 @@ test('one setup submission registers, signs in and restores the protected destin
   await expect(page.getByRole('heading', { name: 'Registration', exact: true })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Remember me' })).not.toBeChecked()
   await expect(page.getByRole('form').locator('[data-field-usage=admin][data-field-layout=tile]')).toHaveCount(4)
+  await expectFixedLabels(page, 4)
   await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('width', '320px')
   await expect(page.getByRole('button', { name: 'Register' })).toHaveCSS('height', '32px')
   await submit(page, 'Register')
@@ -218,7 +228,10 @@ test('keeps preferences across reload and saves them after automatic sign-in fro
   await checkSurface()
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(shell).toHaveCSS('color-scheme', 'light')
-  await checkSurface()
+  for (const control of await switches.all()) {
+    const active = await control.locator(':scope > span').evaluate(el => getComputedStyle(el).backgroundColor)
+    await expect(control).not.toHaveCSS('background-color', active)
+  }
   await page.getByRole('radio', { name: 'Dark theme' }).click()
   await page.getByRole('radio', { name: 'Русский' }).click()
   await page.reload()
@@ -272,6 +285,7 @@ test('keeps the tile positions stable and checks both empty inputs in the active
   const login = page.getByLabel('Login', { exact: true })
   const password = page.getByLabel('Password', { exact: true })
   const caption = form.getByText('Login', { exact: true })
+  await expectFixedLabels(page, 2)
   const normal = await caption.evaluate(node => getComputedStyle(node).color)
   const button = form.getByRole('button', { name: 'Sign in' })
   const before = await button.boundingBox()
@@ -361,9 +375,9 @@ test('login limits use the last response, retain the form and expire without sub
   await expect(alert).toContainText('Превышено число неудачных попыток.')
   await expect(timer).toHaveText('Разблокировка через 1 ч, 2 м')
   await page.evaluate(() => document.fonts.ready)
-  const lines = await alert.locator('p').evaluateAll(nodes => nodes.map(node =>
+  const lines = await alert.locator('[data-slot=alert-title], [data-slot=alert-description]').evaluateAll(nodes => nodes.map(node =>
     Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))))
-  expect(lines).toEqual([1, 2])
+  expect(lines).toEqual([1, 3])
   await page.setViewportSize({ width: 300, height: 640 })
   const duration = timer.locator('time')
   await expect(duration).toHaveText('1 ч, 2 м')
@@ -399,9 +413,9 @@ test('manual lockout on the challenge has no timer and sends no credentials', as
   await page.goto('/login')
   await submit(page, 'Sign in')
   const alert = page.getByRole('alert')
-  await expect(alert.locator('p')).toHaveText(['Sign-in blocked', 'Too many failed sign-in attempts.'])
+  await expect(alert.locator('[data-slot=alert-title], [data-slot=alert-description]')).toHaveText(['Sign-in blocked', 'Too many failed sign-in attempts.'])
   await page.getByRole('radio', { name: 'Русский' }).click()
-  await expect(alert.locator('p')).toHaveText(['Вход заблокирован', 'Превышено число неудачных попыток.'])
+  await expect(alert.locator('[data-slot=alert-title], [data-slot=alert-description]')).toHaveText(['Вход заблокирован', 'Превышено число неудачных попыток.'])
   await expect(page.getByRole('timer')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Войти' })).toBeDisabled()
   expect(submissions(iam.requests, 'login')).toHaveLength(0)

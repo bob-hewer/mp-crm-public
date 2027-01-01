@@ -13,6 +13,7 @@ import { TaskGantt } from './TaskGantt'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { saveTaskListOrder } from './task-lists'
+import type { TaskDraft } from './task-model'
 import { useTaskTransition } from './task-transition'
 import { useTaskPlan } from './task-plan'
 import { useRelatedFields, useRelationColumns } from './useRelationColumns'
@@ -444,8 +445,8 @@ const listSchema = { object: 'TaskList', revision: 'r', maxHops: 1, titleField: 
   createdBy: relation('createdBy', 'User'),
 } }
 
-function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
-  scope = 'all', schema = descriptor, record: RecordRow = task, details = record) {
+function taskRequests(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
+  schema = descriptor, record: RecordRow = task, details = record) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
@@ -462,10 +463,21 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
     })
     return other(path, body, init)
   })
+  return { wrapper, fetch }
+}
+
+function loadTasks(other: Parameters<typeof taskRequests>[0], scope = 'all', schema = descriptor, record: RecordRow = task, details = record) {
+  const { wrapper, fetch } = taskRequests(other, schema, record, details)
   render(<Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />, { wrapper })
   return fetch
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
+
+it('loads the digest opened from a notification without adding a task menu section', async () => {
+  const requests = loadTasks(() => Response.json({ items: [] }), 'digest')
+  await waitFor(() => expect(requests.mock.calls.some(([url, init]) =>
+    url.endsWith('tasks/query') && JSON.parse(String(init.body)).scope === 'digest')).toBe(true))
+})
 
 it('keeps the list, assignee, week and board tabs fixed and groups the same list without selecting a board', async () => {
   const { wrapper, fetch } = setup()
@@ -592,7 +604,42 @@ it('opens an inline quick task without a server draft, cancels outside and submi
   await userEvent.click(entry())
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(entry()).toHaveValue(''))
-  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
+  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String),
+    duration: expect.any(Number), reminderMinutes: 0 }])
+})
+
+it.each<{ preset: string; initial?: RecordValues; draft: Partial<TaskDraft>; create?: boolean; expected: RecordValues }>([
+  { preset: 'deadline', initial: { deadline: '2026-04-01T09:00:00Z' }, draft: {}, expected: { reminderMinutes: 0 } },
+  { preset: 'weekday', initial: { start: '2026-04-01T00:00:00Z', end: '2026-04-02T00:00:00Z', allDay: true },
+    draft: {}, expected: { reminderMinutes: 0 } },
+  { preset: 'backlog', initial: { deadline: null }, draft: {}, expected: {} },
+  { preset: 'no create access', draft: {}, create: false, expected: {} },
+  { preset: 'hidden timer', draft: { ruleStates: { reminderMinutes: { visible: false } } }, expected: {} },
+  { preset: 'locked timer', draft: { ruleStates: { reminderMinutes: { editable: false } } }, expected: {} },
+  { preset: 'existing reminder', draft: { values: { reminderMinutes: 15 } }, expected: {} },
+  { preset: 'existing offsets', draft: { values: { reminderOffsets: ['60'] } }, expected: {} },
+  { preset: 'server default', draft: { preview: [{ object: 'Task', id: first, values: { reminderMinutes: 10 } }] }, expected: {} },
+])('checks the opened draft for a quick column preset before saving: $preset', async ({ initial, draft, create = true, expected }) => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const model = { ...descriptor, fields: { ...descriptor.fields,
+    start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
+    reminderMinutes: { ...field('reminderMinutes', 'integer'), create }, reminderOffsets: field('reminderOffsets', 'string_array'),
+  } }
+  let resolve!: (response: Response) => void
+  const opening = new Promise<Response>(done => { resolve = done })
+  fetch.mockResolvedValueOnce(Response.json(model)).mockReturnValueOnce(opening)
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 2, values: { name: 'Plan' } }))
+    .mockResolvedValueOnce(Response.json(task))
+  const preset = initial ?? { deadline: '2026-04-01T09:00:00Z' }
+  render(<TaskQuickEntry {...props} compact initial={preset} />, { wrapper })
+  const title = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(title, 'Plan{Enter}')
+  expect(fetch).toHaveBeenCalledTimes(2)
+  resolve(Response.json({ id: first, revision: 1, values: {}, ...draft }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+  const [, request] = fetch.mock.calls[2]
+  expect(JSON.parse(String(request.body))).toEqual({ revision: 1, values: { ...preset, name: 'Plan', ...expected } })
 })
 
 it('focuses quick entry for a subtask and preserves its parent, list, board and column', async () => {
@@ -628,14 +675,20 @@ it('focuses quick entry for a subtask and preserves its parent, list, board and 
   expect(written).toEqual([{ name: 'Confirm', parentTaskId: first, ...placement }])
 })
 
-it('sends the rich description as a document from quick task creation', async () => {
+function DraftEditor({ listId }: { listId?: string }) {
+  const editor = useTaskEditor(props)
+  return <><button onClick={() => editor.create({ object: 'Task', initial: listId ? { listId } : {} })}>New task</button>
+    {editor.content}</>
+}
+
+it('sends the rich description as a document from the full task editor', async () => {
   const schema = { ...descriptor, descriptionField: 'description', fields: { ...descriptor.fields,
     description: { ...field('description', 'rich_text'), attributes: [
       { key: 'description', role: 'value', kind: 'json', sortable: false },
     ] },
   } }
   const written: unknown[] = []
-  loadTasks((path, body) => {
+  const { wrapper } = taskRequests((path, body) => {
     if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
     if (path === 'PATCH records/Task/drafts/' + second) {
       written.push(body.values)
@@ -643,18 +696,18 @@ it('sends the rich description as a document from quick task creation', async ()
     }
     expect(path).toBe('POST records/Task/drafts/' + second + '/save')
     return Response.json({ ...task, id: second })
-  }, 'all', schema)
-  await click('Add task', 'textbox')
-  const entry = screen.getByRole('textbox', { name: 'Add task' })
+  }, schema)
+  render(<DraftEditor />, { wrapper })
+  await click('New task')
+  const entry = await screen.findByRole('textbox', { name: 'Name' })
   fireEvent.change(entry, { target: { value: 'Plan' } })
-  await click('More task settings')
   const input = await screen.findByLabelText('Description', { selector: '[role="textbox"]' })
   const editor = 'editor' in input && input.editor
   if (!(editor instanceof Editor)) throw Error('Document editor missing')
   act(() => { editor.commands.insertContent('First step') })
   await userEvent.click(entry)
-  await click('Add')
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  await click('Create')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(written).toEqual([{ name: 'Plan', description: { schemaVersion: 1, doc: { type: 'doc', content: [
     { type: 'paragraph', content: [{ type: 'text', text: 'First step' }] },
   ] } } }])
@@ -698,6 +751,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     await click('Edit and assign', 'menuitem')
   }
   await click('Add tag')
+  expect(await screen.findByRole('combobox', { name: 'Tag name' })).toHaveFocus()
   await userEvent.keyboard('Печать{Enter}')
   const submit = draft ? 'Add' : 'Save'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
@@ -772,7 +826,7 @@ it.each([true, false])('moving between lists only retains a board required by th
 
 it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versioned draft for an eligible assignee (%s)', async mode => {
   const paths: string[] = []
-  loadTasks((path, body, init) => {
+  const { wrapper } = taskRequests((path, body, init) => {
     paths.push(path)
     if (path === 'POST records/Task/drafts') {
       expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
@@ -806,10 +860,10 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
     expect(body).toEqual({ revision: 2 })
     return Response.json({ ...task, id: second })
-  }, list)
-  await click('Add task', 'textbox')
-  fireEvent.change(screen.getByRole('textbox', { name: 'Add task' }), { target: { value: 'Prepare notes' } })
-  await click('More task settings')
+  })
+  render(<DraftEditor listId={list} />, { wrapper })
+  await click('New task')
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Prepare notes' } })
   await click('Assignee', 'combobox')
   await screen.findByRole('option', { name: 'Anna' })
   expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
@@ -817,8 +871,8 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
   await click('Board', 'combobox')
   await screen.findByRole('option', { name: 'Production' })
   await userEvent.keyboard('{Escape}')
-  await click('Add')
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  await click('Create')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
 })
 
@@ -1562,11 +1616,34 @@ it('opens the prompt immediately while a slow draft resolves and never discloses
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.queryByRole('textbox', { name: 'Result' })).toBeNull()
   release(Response.json({ id: first, revision: 1, values: {}, ruleStates: { outcome: { visible: false } } }))
-  await screen.findByText(/Access denied/)
+  await screen.findByText('The transition requires fields you cannot edit.')
   expect(screen.queryByRole('textbox', { name: 'Result' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(entry).toHaveValue('Plan')
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  { create: false, rules: {} },
+  { create: true, rules: { visible: false } },
+  { create: true, rules: { editable: false } },
+])('keeps blocked required inputs private in list quick entry ($create, $rules)', async ({ create, rules }) => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const model = { ...descriptor, fields: { ...descriptor.fields, outcome: { ...descriptor.fields.outcome, create } } }
+  fetch.mockResolvedValueOnce(Response.json(model))
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 1, values: {} }))
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 2, values: { name: 'Plan' },
+      ruleStates: { outcome: rules }, issues: [{ object: 'Task', id: first, code: 'required', field: 'outcome' }] }))
+  render(<TaskQuickEntry {...props} initial={{}} />, { wrapper })
+  const title = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(title, 'Plan{Enter}')
+  const prompt = within(await screen.findByRole('dialog'))
+  expect(prompt.queryByRole('textbox')).toBeNull()
+  expect(prompt.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await userEvent.click(prompt.getByRole('button', { name: 'Cancel' }))
+  expect(title).toHaveValue('Plan')
+  expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it('rechecks the same draft after cancelling a conditional requirement and changing the title', async () => {

@@ -3,7 +3,7 @@ import { color as toneColor, colorName as toneName, type ThemeTokens, type Tone 
 export const states = ['normal', 'hover', 'pressed'] as const
 export const layers = ['fill', 'stroke', 'ink'] as const
 export const paints = ['current', 'surface', 'text', 'white', 'black'] as const
-export const radii = ['rounded-none', 'rounded-xs', 'rounded-sm', 'rounded-md', 'rounded-lg', 'rounded-xl', 'rounded-2xl', 'rounded-full'] as const
+export const radii = ['rounded-none', 'rounded-xs', 'rounded-sm', 'rounded-md', 'rounded-lg', 'rounded-xl', 'rounded-2xl', 'rounded-4xl', 'rounded-full'] as const
 
 export type State = typeof states[number]
 type Paint = { color: typeof paints[number]; alpha: number }
@@ -26,7 +26,7 @@ function recipe(tone: Tone, fill: [number, number], stroke: number | null = null
   }
   // The theme editor can still override each state independently.
   return {
-    tone: { ...tone }, radius: 'rounded-md', width: stroke === null ? 0 : 1,
+    tone: { ...tone }, radius: 'rounded-4xl', width: stroke === null ? 0 : 1,
     states: { normal: at(0), hover: at(1), pressed: at(1) },
   }
 }

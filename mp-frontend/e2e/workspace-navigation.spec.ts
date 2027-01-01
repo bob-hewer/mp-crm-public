@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Locator, Page } from '@playwright/test'
 import type { NavigationEntry } from '../src/workspace/navigation-model'
 import { expect, test } from './iam'
@@ -50,7 +51,7 @@ async function navigationEditor(page: Page) {
     }
     return route.fulfill({ json: snapshot })
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(() => ws.send(JSON.stringify({
       type: selection === 0 ? 'ready' : 'update', cursor: ++selection, selection,
@@ -88,6 +89,14 @@ async function navigationEditor(page: Page) {
   const folder = button('Sales')
   const add = button('Add · Objects')
   const reportActions = button('More · Reports')
+  async function hoverSubmenu(name: string) {
+    const trigger = command(name)
+    // Menu entries move and temporarily ignore the pointer during the reveal.
+    await trigger.evaluate(async item => {
+      await Promise.all(item.getAnimations().map(animation => animation.finished))
+    })
+    await trigger.hover()
+  }
   const nameInput = menu.getByRole('textbox', { name: 'Menu label', exact: true })
   const shown = (action: Locator) => action.evaluate(node => node.checkVisibility({ checkOpacity: true }))
   const avatar = button('User menu')
@@ -137,15 +146,20 @@ async function navigationEditor(page: Page) {
   await expect(layout).toHaveCount(0)
   await page.evaluate(() => document.fonts.ready)
   return {
-    logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+    logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions, hoverSubmenu,
     shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure,
   }
 }
 
 test('the layout editor moves menu items between sections and folders and keeps disclosure personal', async ({ page }) => {
-  const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions,
+  const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions, hoverSubmenu,
     shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure } = await navigationEditor(page)
   await edit()
+  for (const action of [cancel, save]) {
+    await expect(action.locator('svg')).toBeHidden()
+    await expect(action).toHaveCSS('padding-inline-start', '13px')
+    await expect(action).toHaveCSS('padding-inline-end', '13px')
+  }
   await addNamed(add, 'Section', 'Reports')
   await addNamed(reportActions, 'Folder', 'Sales', 'blur')
   await folder.hover()
@@ -155,9 +169,9 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const glyph = reports.locator('.tabler-icon-briefcase').first()
   await expect(glyph).toBeVisible()
   await button('More · Sales').click()
-  await command('Icon color').hover()
+  await hoverSubmenu('Icon color')
   const rose = page.getByRole('menuitemradio', { name: 'rose', exact: true })
-  const swatch = await rose.locator('span').first().evaluate(element => getComputedStyle(element).backgroundColor)
+  const swatch = await rose.locator('span[style*=background]').evaluate(element => getComputedStyle(element).backgroundColor)
   await rose.click()
   await expect(glyph).toHaveCSS('stroke', swatch)
 
@@ -167,8 +181,10 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await expect(page.getByRole('menuitem')).toHaveText(['Delete'])
   await page.keyboard.press('Escape')
   await reportActions.click()
-  await command('Add object').hover()
+  await hoverSubmenu('Add object')
   await expect(command('Customer')).toBeVisible()
+  // Finishing the separator's exit animation must not dismiss the new submenu.
+  await expect(page.locator('[data-slot=dropdown-menu-content][data-closed]')).toHaveCount(0)
   await expect(command('User')).toHaveCount(0)
   await command('Customer').click()
   await expect(reports.getByRole('button', { name: 'Customer', exact: true })).toBeVisible()
@@ -185,16 +201,21 @@ test('the layout editor moves menu items between sections and folders and keeps 
   })
   const style = await rowStyle(order)
   await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+  await expect(order).toHaveCSS('cursor', 'pointer')
   await page.mouse.down()
+  await expect(order).toHaveCSS('cursor', 'pointer')
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
   const preview = page.locator('[data-menu-preview]')
   await expect(preview).toBeVisible()
+  await expect(page.locator('body')).toHaveCSS('cursor', 'grabbing')
+  await expect(folder).toHaveCSS('cursor', 'grabbing')
   const bounds = (await preview.boundingBox())!
   expect(bounds.width).toBeCloseTo(source.width)
   expect(bounds.height).toBeCloseTo(source.height)
   expect(await rowStyle(preview)).toEqual(style)
   await expect(preview).toHaveCSS('opacity', '0.8')
   await page.mouse.up()
+  await expect(folder).toHaveCSS('cursor', 'pointer')
   await expect(folder).toHaveAttribute('aria-expanded', 'true')
   await folder.click()
   await expect(order).toHaveCount(0)
@@ -231,6 +252,12 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const collapsed = await geometry([folder])
   await edit()
   expect(await geometry([folder])).toEqual(collapsed)
+  for (const action of [cancel, save]) {
+    await expect(action.locator('svg')).toBeVisible()
+    await expect(action).toHaveCSS('padding-inline-start', '0px')
+    await expect(action).toHaveCSS('padding-inline-end', '0px')
+    await expect(action).toHaveCSS('width', '28px')
+  }
   expect((await cancel.boundingBox())!.y).toBeLessThan((await save.boundingBox())!.y)
   await checkMenuEnd()
   await cancel.click()

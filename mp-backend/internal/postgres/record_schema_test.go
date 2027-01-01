@@ -218,7 +218,7 @@ func TestScheduleFieldProjection(t *testing.T) {
 		}
 		return view
 	}
-	task := project("Task", "name", "start", "end", "allDay", "duration", "deadline", "milestone", "reminderMinutes", "repeat")
+	task := project("Task", "name", "start", "end", "allDay", "duration", "deadline", "milestone", "reminderMinutes", "reminderOffsets", "repeat")
 	if len(task.Schedule) != 5 || task.Views != nil {
 		t.Fatal("expected a full task schedule without view defaults", task.Schedule)
 	}
@@ -227,7 +227,7 @@ func TestScheduleFieldProjection(t *testing.T) {
 			t.Fatal("missing component", field)
 		}
 	}
-	for _, field := range []string{"name", "milestone", "reminderMinutes", "repeat"} {
+	for _, field := range []string{"name", "milestone", "reminderMinutes", "reminderOffsets", "repeat"} {
 		if desc, ok := task.Fields[field]; !ok || desc.ComponentOnly {
 			t.Fatal("standalone field lost", field)
 		}
@@ -393,9 +393,9 @@ func TestTaskRepeatPriority(t *testing.T) {
 	}
 	tx := &recordTx{recordModel: newRecordModel(c)}
 	// All columns are supplied, so the template needs no query for masked values.
-	row := records.Row{Values: map[string]any{"tags": []any{}}}
+	row := records.Row{Values: map[string]any{"tags": []any{}, "reminderOffsets": []any{}}}
 	for _, field := range c.Attributes("Task") {
-		if field.Field != "tags" {
+		if _, supplied := row.Values[field.Key]; !supplied {
 			row.Values[field.Key] = "present"
 		}
 	}

@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { IconPlus } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -80,11 +81,10 @@ export function WorkflowServiceField({ dark, object, csrfToken, revision, create
     leading={<IconPlus />} onClick={() => { create.reset(); show(true) }} />
   return <fieldset className="col-span-full! grid gap-2 rounded-md border border-divider p-2!" disabled={create.isPending}>
     <Entry dark={dark} label={w('caption')} value={caption} required={!key} change={rename} maxLength={120} />
-    <details>
-      <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
+    <Disclosure title={w('technical')}>
       <Entry dark={dark} label={w('update.serviceKey')} value={key} placeholder={w('automatic')} change={name} maxLength={63}
         issue={reservedFieldKey(key) ? i18n._('builder.reservedField') : !valid ? w('keyRules') : undefined} />
-    </details>
+    </Disclosure>
     <Choice dark={dark} label={w('inputComponent')} items={types} display={key => i18n._('builder.' + key)}
       value={type} change={select} />
     <Toggle dark={dark} label={w('update.publishExternal')} value={publishExternal} change={publish} />

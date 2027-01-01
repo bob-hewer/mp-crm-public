@@ -25,7 +25,7 @@
   "editComment": "Edit comment",
   "commentEdited": "Edited",
   "newComment": "Record comment",
-  "commentHint": "+ Comment",
+  "commentHint": "Comment",
   "commentLink": "Link",
   "linkPrompt": "Enter an http:// or https:// URL",
   "attachFiles": "Attach files",

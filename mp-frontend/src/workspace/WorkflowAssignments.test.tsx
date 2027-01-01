@@ -59,7 +59,7 @@ it('answers an assignment without a linked record and refreshes the inbox after 
   expect(answered).toBe(false)
   fill('Decision', 'Ready')
   await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
-  await screen.findByRole('dialog', { name: 'Discard changes?' })
+  await screen.findByRole('alertdialog', { name: 'Discard changes?' })
   await click('No')
   expect(screen.getByDisplayValue('Ready')).toBeVisible()
   expect(answered).toBe(false)

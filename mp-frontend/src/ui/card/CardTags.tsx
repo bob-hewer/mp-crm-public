@@ -1,10 +1,11 @@
+import { ContextMenuContent, ContextMenuItem } from '../../components/ui/context-menu'
 import { Combobox } from '@base-ui/react/combobox'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { IconPencil, IconPlus } from '@tabler/icons-react'
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { CatalogColorMenu } from '../CatalogColorMenu'
-import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses, popup } from '../ChoiceControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses } from '../ChoiceControls'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
@@ -42,7 +43,6 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     onClick={() => onTagClick?.(id)}>{label}</button>
   if (!onTagEdit) return trigger
   const duplicate = !!matches && options.some(tag => tag.id !== id && matches(tag))
-  const row = menuItemClasses() + ' outline-none'
   return <ContextMenu.Root>
     {edit ? <Hint pinned tone="danger" content={duplicate ? t('duplicateTag') : undefined} trigger={
       <input ref={input} autoFocus data-field-view="" data-field-enter="" aria-label={t('tagName')} value={edit.value}
@@ -65,16 +65,38 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     } /> : <ContextMenu.Trigger render={trigger} />}
     <ContextMenu.Portal container={portal}>
       <ContextMenu.Positioner className="z-30" collisionPadding={8}>
-        <ContextMenu.Popup data-field-view="" data-field-enter="" className={popup + ' outline-none'} finalFocus={() => input.current ?? true}>
-          <ContextMenu.Item className={row} onClick={() => rename({ original: label, value: label })}>
+        <ContextMenuContent data-field-view="" data-field-enter="" finalFocus={edit ? input : undefined}>
+          <ContextMenuItem onClick={() => rename({ original: label, value: label })}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
-          </ContextMenu.Item>
+          </ContextMenuItem>
           <CatalogColorMenu dark={dark} label={t('tagColor')} locale={locale} value={color}
             select={next => onTagEdit(id, { color: next })} />
-        </ContextMenu.Popup>
+        </ContextMenuContent>
       </ContextMenu.Positioner>
     </ContextMenu.Portal>
   </ContextMenu.Root>
+}
+
+// Quick entry can offer the same button before it has a draft for the picker.
+export function TagEntry({ dark, compact, label, onOpen, buttonRef, children }: {
+  dark: boolean
+  compact: boolean
+  label: string
+  onOpen: () => void
+  buttonRef?: Ref<HTMLButtonElement>
+  children?: ReactNode
+}) {
+  return <div data-tag-entry="" data-editing={children ? '' : undefined}
+    className={`relative flex max-w-full shrink-0 items-center ${compact
+      ? '[--spacing-control-xs:var(--tag-add-size,var(--spacing-control-2xs))] [--tag-button-width:var(--tag-add-size,var(--spacing-control-sm))]'
+      : '[--tag-button-width:var(--spacing-control-md)]'}`}>
+    {children ?? <Hint content={label} trigger={
+      <ButtonControl data-field-view="" data-tag-add="" ref={buttonRef} leading={<IconPlus />} iconOnly
+        appearance={{ ...defaultAppearance, dark, size: 'xs', fontSize: 'xs', radius: 'rounded-full', tone: 'content' }}
+        label={label} className="w-full!" onClick={onOpen} />
+    } />}
+    {children && <IconPlus aria-hidden className="pointer-events-none absolute left-[calc(var(--tag-button-width)/2)] size-icon-xs -translate-x-1/2 opacity-0 motion-reduce:hidden" />}
+  </div>
 }
 
 export function CardTags({ value, onChange, options, onCreate, locale, dark, control, readOnly, compact = false, onTagClick, onTagEdit }: TagActions & {
@@ -115,7 +137,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   }, [editing])
 
   const appearance = { ...defaultAppearance, dark, size: 'xs', fontSize: 'xs', radius: 'rounded-full', tone: 'accent' } as const
-  const pill = { dark, border: defaultAppearance.border, variant: 'soft', tone: 'accent' } as const
+  const pill = { dark, border: defaultAppearance.border, tone: 'accent' } as const
 
   function close(focus: boolean) {
     restoreFocus.current = focus
@@ -123,10 +145,7 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
   }
 
   function entry(candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) {
-    if (input === null) return <Hint content={t('addTag')} trigger={
-      <ButtonControl data-field-view="" ref={addButton} appearance={{ ...appearance, tone: 'content' }} leading={<IconPlus />} iconOnly
-        label={t('addTag')} className={compact ? 'w-control-sm!' : 'w-control-md!'} onClick={() => setInput('')} />
-    } />
+    if (input === null) return null
 
     const match = search && options.find(search.exact)
     const exact = match && records.find(tag => tag.id === match.id)
@@ -199,15 +218,14 @@ export function CardTags({ value, onChange, options, onCreate, locale, dark, con
     renderMemberLabel: onTagClick || onTagEdit ? (id: string, label: string) =>
       <TagLabel id={id} label={label} color={accent(id)} t={t} options={options} locale={locale} dark={dark} onTagClick={onTagClick} onTagEdit={onTagEdit} /> : undefined,
     removeLabel: (name: string) => t('removeTag', { name }),
-    renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => (
-      // The card reserves the editor slot across wraps. On one line the
-      // chips can scroll while the plus or editor stays in reach.
-      <div className={compact
-        ? `flex max-w-full shrink-0 [--spacing-control-xs:var(--spacing-control-2xs)] ${editing ? 'w-32' : ''}`
-        : 'flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center'}>
+    renderAdd: (candidates: readonly RelationRecord[], add: (tag: RelationRecord) => void) => {
+      const picker = <TagEntry dark={dark} compact={compact} label={t('addTag')} buttonRef={addButton} onOpen={() => setInput('')}>
         {entry(candidates, add)}
-      </div>
-    ),
+      </TagEntry>
+      // Cards reserve the full slot across wraps. Compact rows let the
+      // scrollable chips yield space as the input grows.
+      return compact ? picker : <div className="flex max-w-[min(100%,8rem)] min-w-0 grow basis-20 items-center">{picker}</div>
+    },
   }
   return <RelationCollection {...pills} {...control} records={records} values={values} memberAccent={accent} memberIcon={leading} readOnly={readOnly}
     onValuesChange={next => {

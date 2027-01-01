@@ -1,9 +1,10 @@
-import { Tooltip } from '@base-ui/react/tooltip'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip'
+import { Tooltip as Primitive } from '@base-ui/react/tooltip'
 import { useContext, useEffect, useId, useState, type ComponentPropsWithRef, type ReactElement } from 'react'
-import { ControlPortalContext, popupSurface } from './control-portal'
+import { ControlPortalContext } from './control-portal'
 
 const surfaces = {
-  neutral: popupSurface,
+  neutral: 'dark:bg-maia-muted dark:text-foreground dark:ring-1 dark:ring-foreground/10 dark:shadow-md',
   danger: 'bg-danger-surface text-danger ring ring-danger/30 shadow-md',
   warning: 'bg-warning-surface text-warning ring ring-warning/30 shadow-md',
 }
@@ -18,13 +19,14 @@ type Props = {
   immediate?: boolean
   hoverable?: boolean
   popup?: Pick<ComponentPropsWithRef<'div'>, 'ref' | 'className' | 'onMouseDown' | 'onMouseLeave'>
-  placement?: Pick<Tooltip.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
+  placement?: Pick<Primitive.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
   closeOnClick?: boolean
 }
 
 // Measure on demand so changing the viewport or a label needs no observer.
 function clipped(trigger: Element | undefined) {
   if (!trigger) return false
+  if (trigger.querySelector(':scope > [data-compact-action]')?.getClientRects().length) return true
   return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
 }
 
@@ -46,24 +48,24 @@ export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pi
     return () => document.removeEventListener('keydown', escape, true)
   }, [active])
   return (
-    <Tooltip.Root open={open} disableHoverablePopup={!hoverable} onOpenChange={(next, details) => {
+    <Tooltip open={open} disableHoverablePopup={!hoverable} onOpenChange={(next, details) => {
       if (pinned || managed) return
       if (next && onlyOverflow && !clipped(details.trigger)) return details.cancel()
       setActive(next)
     }}>
-      <Tooltip.Trigger render={trigger} aria-describedby={open ? id : undefined}
+      <TooltipTrigger render={trigger} aria-describedby={open ? id : undefined}
         delay={immediate ? 0 : 1000} closeOnClick={closeOnClick} disabled={!content} />
-      <Tooltip.Portal container={portal}>
-        <Tooltip.Positioner sideOffset={6} {...placement}
+      <Primitive.Portal container={portal}>
+        <Primitive.Positioner sideOffset={6} {...placement}
           className={`data-anchor-hidden:invisible ${!hoverable ? 'pointer-events-none!' : ''} ${pinned ? 'z-30' : 'z-40'}
             ${placement?.align === 'end' ? 'max-w-[max(7rem,var(--anchor-width))]' : 'max-w-(--available-width)'}`}>
-          <Tooltip.Popup {...popup} id={id} role="tooltip" data-tone={tone}
-            className={`cursor-default whitespace-pre-wrap wrap-anywhere rounded-md ${surfaces[tone]} ${popup?.className ?? ''} ${pinned
-              ? 'max-w-72 px-1.5 py-0.5 text-xs leading-tight' : 'max-w-64 px-2 py-1 text-sm'}`}>
+          <TooltipContent {...popup} id={id} role="tooltip" aria-hidden={!open} data-tone={tone}
+            className={`cursor-default whitespace-pre-wrap wrap-anywhere ${surfaces[tone]} ${popup?.className ?? ''} ${pinned
+              ? 'max-w-72 rounded-lg px-1.5 py-0.5 leading-tight' : 'max-w-64'}`}>
             {content}
-          </Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
-    </Tooltip.Root>
+          </TooltipContent>
+        </Primitive.Positioner>
+      </Primitive.Portal>
+    </Tooltip>
   )
 }

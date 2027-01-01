@@ -383,6 +383,13 @@ it('separates schedule display from filterable attributes even when a user field
   const key = scheduleKey(model)!
   expect(key).not.toBe('schedule')
   expect(model.fields[key]).toMatchObject({ type: 'schedule', attributes: [], settings: { label: 'Сроки' } })
+  const i18n = createI18n(['ru'])
+  applyTranslations(i18n, { ru: { 'tasks.quickDates': 'Расписание' } })
+  try {
+    expect(translateSchema(raw, 'ru').fields[key].settings?.label).toBe('Расписание')
+  } finally {
+    applyTranslations(i18n)
+  }
   expect(listFields(model)).toEqual([key, 'schedule'])
   expect(valueFields(model)).toEqual(['pickup', 'delivery', 'schedule'])
   expect([...attributes(model).keys()]).toEqual(['pickup', 'delivery', 'schedule'])

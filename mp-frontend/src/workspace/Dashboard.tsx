@@ -11,7 +11,7 @@ import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
 import { SortableViewTab, SortableViewTabs } from '../ui/SortableViewTab'
-import { ViewTab, ViewTabList, viewTabButton } from '../ui/ViewTabs'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TabSettings, useDashboardLabels, WidgetSettings } from './DashboardSettings'
@@ -149,8 +149,6 @@ export function Dashboard(props: Props) {
   if (!editor && data.canManage && defaults) commands.push({ id: 'workspace', label: d('shared'),
     onClick: () => edit({ layer: 'workspace', value: defaults, base: data }) })
   if (!editor && personal !== undefined && defaults) commands.push({ id: 'reset', label: d('reset'), onClick: () => show({ kind: 'reset' }) })
-  const menu = <ActionMenu label={t('viewOptions')} appearance={action} items={commands}
-    trigger={<MoreButton {...viewTabButton} disabled={pending} aria-label={t('viewOptions')} />} />
   const compact = width <= 720
   const card = (widget: Widget) => {
     const options: Command[] = [{ id: 'expand', label: t('expand'), onClick: () => show({ kind: 'expand', widget }) }]
@@ -170,15 +168,16 @@ export function Dashboard(props: Props) {
             <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
           </h2>
           <ActionMenu label={label} appearance={action} items={[...columnOptions(widget, schema), ...options]}
-            trigger={<MoreButton aria-label={label} />} />
+            ellipsis trigger={<MoreButton aria-label={label} />} />
         </header>} />
     </div>
   }
   const expanded = dialog?.kind === 'expand' ? widgets.find(widget => widget.id === dialog.widget.id) : undefined
-  const headers = <ViewTabList label={d('title')} reveal={tab.id} data-shell="views"
+  const headers = <ViewTabList label={d('title')} reveal={tab.id} data-shell="views" dark={dark}
+    menu={{ label: t('viewOptions'), disabled: pending, items: commands }}
     add={editing ? { label: d('addTab'), disabled: tabs.length >= 50, onClick: () => show({ kind: 'addTab' }) } : undefined}>
     {tabs.map((item, index) => {
-      const props = { value: item.id, name: item.title, active: item === tab, actions: menu,
+      const props = { value: item.id, name: item.title, active: item === tab,
         badge: editing && item.id === startTab && <IconStarFilled aria-label={d('startTab')} className="size-icon-xs" /> }
       return editing ? <SortableViewTab {...props} key={item.id} index={index} moveTab={moveTab} /> :
         <ViewTab key={item.id} {...props} />
@@ -221,7 +220,7 @@ export function Dashboard(props: Props) {
             return <header className="flex items-center gap-1 p-2">
               <h2 className="flex-1 font-semibold"><span className={expanded.hideTitle ? 'sr-only' : undefined}>{expanded.title}</span></h2>
               {options.length > 0 && <ActionMenu label={label} appearance={action} items={options}
-                trigger={<MoreButton aria-label={label} />} />}
+                ellipsis trigger={<MoreButton aria-label={label} />} />}
               <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
             </header>
           }} />

@@ -17,7 +17,7 @@ import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle, workflowFeedback } from './workflow-labels'
-import { actionIcon, LaunchButton } from './WorkflowButton'
+import { actionColor, actionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, compatibleInput, projectInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -75,10 +75,10 @@ export function usePublishedActions(enabled: boolean) {
   })
 }
 
-function launchCommand(item: PublishedAction, hint: string, disabled: boolean, run: (label: string) => void) {
+function launchCommand(dark: boolean, item: PublishedAction, hint: string, disabled: boolean, run: (label: string) => void) {
   const label = item.button?.label || item.label
   return {
-    id: 'action-' + item.key, label, button: item.button, icon: actionIcon(item.button),
+    id: 'action-' + item.key, label, button: item.button, color: actionColor(dark, item.button), icon: actionIcon(item.button),
     disabled: disabled || item.disabled, hint: item.disabled ? hint : undefined,
     onClick: () => { if (!disabled && !item.disabled) run(label) },
   }
@@ -89,7 +89,7 @@ function LaunchControls({ dark, commands }: { dark: boolean; commands: ReturnTyp
   const menu = commands.filter(command => command.button?.placement === 'menu')
   return <>
     {commands.map(command => command.button?.placement !== 'menu' && <LaunchButton key={command.id} dark={dark} {...command} />)}
-    {!!menu.length && <ActionMenu label={i18n._('workflows.actions')} items={menu} appearance={action} />}
+    {!!menu.length && <ActionMenu label={i18n._('workflows.actions')} items={menu} appearance={{ ...action, size: 'md' }} />}
   </>
 }
 
@@ -102,7 +102,7 @@ export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' |
   return <>
     {!!buttons.length && <ShellAction action="globalActions" t={labels}>{close =>
       <div className="flex min-w-0 flex-wrap gap-2">
-        <LaunchControls dark={dark} commands={buttons.map(item => launchCommand(item, i18n._('workflows.noSubscribers'), direct.busy,
+        <LaunchControls dark={dark} commands={buttons.map(item => launchCommand(dark, item, i18n._('workflows.noSubscribers'), direct.busy,
           () => { close(); direct.launch(item, [], () => pick(item)) }))} />
       </div>}
     </ShellAction>}
@@ -187,13 +187,13 @@ export function useDirectAction(dark: boolean, csrfToken: string, allowExpressio
     feedback: updated && run.variables ? <WorkflowDialog allowExpressions={allowExpressions} dark={dark} csrfToken={csrfToken} ids={run.variables.ids.length ? run.variables.ids : undefined}
       picked={{ action: updated, title: updated.button?.label || updated.label }} updated initialError={run.error}
       close={() => { setUpdated(undefined); reset() }} /> : <>
-      {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
-        {run.isError && <span role="alert">{!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404 ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
-          ? i18n._('flow.changed') : problem(run.error)}</span>}
-        {multiple && <>
-          <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
-          <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')} onClick={() => showDetails(true)} />
-        </>}
+      {run.isError && <Alert inline={run.variables.action.scope !== 'global'} tone="error" dark={dark} dismiss={{ label: t('close'), onClick: reset }}
+        title={!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404
+          ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
+            ? i18n._('flow.changed') : problem(run.error)} />}
+      {multiple && <div className="flex items-center gap-1 text-sm">
+        <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
+        <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')} onClick={() => showDetails(true)} />
         <ButtonControl label={t('close')} iconOnly leading={<IconX />} appearance={dialogSecondary(dark, 'sm')} onClick={reset} />
       </div>}
       {showReceipt || multiple && details ? <LaunchDialog dark={dark} csrfToken={csrfToken} launches={run.data}
@@ -210,7 +210,7 @@ export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: 
   const [picked, pick] = useState<{ title: string; action: PublishedAction }>()
   const visible = enabled && !catalog.isError
     ? catalog.data?.filter(item => item.object === schema.object && item.scope === 'record') ?? [] : []
-  const buttons = visible.map(item => launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy,
+  const buttons = visible.map(item => launchCommand(dark, item, i18n._('workflows.noSubscribers'), disabled || direct.busy,
     title => direct.launch(item, [id], () => pick({ title, action: item }))))
   return {
     catalog, buttons,
@@ -259,18 +259,20 @@ export function useListCommands({ dark, checked, matching, ready }: Pick<ListScr
   })
   const excessive = !!checked && checked.size > 200
   const disabled = !!checked && (!ready || !checked.size || excessive)
+  const commands = visible.map(item =>
+    launchCommand(dark, item, i18n._('workflows.noSubscribers'), disabled || direct.busy, title => {
+      const ids = checked && Array.from(checked.keys())
+      direct.launch(item, ids ?? [], () => pick({ title, action: item, ids }))
+    }))
   return {
+    commands,
     canSelect: available.some(item => item.scope !== 'object'),
     rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item =>
-      launchCommand(item, i18n._('workflows.noSubscribers'), !ready || direct.busy,
+      launchCommand(dark, item, i18n._('workflows.noSubscribers'), !ready || direct.busy,
         title => direct.launch(item, [id], () => pick({ title, action: item, ids: [id] })))) : undefined,
     buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
       className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
-      <LaunchControls dark={dark} commands={visible.map(item =>
-        launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy, title => {
-          const ids = checked && Array.from(checked.keys())
-          direct.launch(item, ids ?? [], () => pick({ title, action: item, ids }))
-        }))} />
+      <LaunchControls dark={dark} commands={commands} />
     </div>,
     controls: <>
       {direct.feedback}

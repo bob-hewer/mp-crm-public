@@ -135,7 +135,7 @@ Use the same paths under `/api/web` and `/api/v1`. Browser POST requests require
 | `POST /records/{object}/bulk` | 200 after atomic commit or 201 with the queued job ID |
 | `GET /records/{object}/bulk/{id}` | 200 with progress for the job ID, same subject, credential and object |
 
-For explicit checkboxes submit `items` directly to `/bulk`. Send distinct IDs and the versions the user reviewed. For example, an atomic update applies the same patch to both rows.
+The [bulk editor](../../mp-frontend/src/workspace/Bulk.tsx) locks the selected field and its value while awaiting the response. Retrying the same values after a failed request retains the command key. For explicit checkboxes submit `items` directly to `/bulk`. Send distinct IDs and the versions the user reviewed. For example, an atomic update applies the same patch to both rows.
 
 ```json
 {

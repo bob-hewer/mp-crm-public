@@ -1,7 +1,8 @@
-import { Tabs } from '@base-ui/react/tabs'
-import { IconRestore } from '@tabler/icons-react'
+import { IconChevronDown, IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
+import { Tabs, TabsContent } from '../components/ui/tabs'
 import { useAppearanceLabels } from './appearance-labels'
 import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
@@ -10,11 +11,12 @@ import { editThemeValues, ThemeRequestError, type ThemePatch, type ThemeSnapshot
 import { PreferenceReview } from './PreferenceFeedback'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
+import { ColorPicker, useColorIconLabels } from '../ui/ColorIconField'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
 import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SaveFeedback } from '../ui/feedback/Feedback'
-import type { Tone } from '../ui/order-theme'
+import { color, themePalettes, type Tone } from '../ui/order-theme'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
 import { Choice, useBuilderLabels } from './BuilderFields'
@@ -34,20 +36,21 @@ function Sections({ scope, dark, label, items }: { scope: string; dark: boolean;
     if (desired) select(desired)
   }, [request, desired, select])
   const selected = items.some(item => item.key === saved) ? saved : items[0].key
-  return <Tabs.Root value={selected} onValueChange={select} className="grid min-w-0 gap-2">
+  return <Tabs value={selected} onValueChange={select} className="grid min-w-0 grid-cols-1">
     <ViewTabList dark={dark} reveal={selected} label={label} variant="pill" tone="neutral">
       {items.map(({ key, name }) => <ViewTab key={key} value={key} name={name} active={selected === key} />)}
     </ViewTabList>
-    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} ref={target(parent ? parent + '.' + key : key)} className="grid min-w-0 gap-2">
+    {items.map(({ key, content }) => <TabsContent key={key} value={key} ref={target(parent ? parent + '.' + key : key)} className="grid min-w-0 grid-cols-1 gap-2 text-base">
       {content}
-    </Tabs.Panel>)}
-  </Tabs.Root>
+    </TabsContent>)}
+  </Tabs>
 }
 
 export function Appearance({ general, appearance, accent }: Props) {
   const { snapshot, issue, saving, apply, setPreview, dark, locale } = appearance
   const { i18n, action, primary, t } = useBuilderLabels(dark)
   const text = useAppearanceLabels(locale)
+  const colorName = useColorIconLabels(locale)
   const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const [proposal, edit] = useState<{ patch: ThemePatch; base?: ThemeSnapshot }>()
@@ -127,91 +130,115 @@ export function Appearance({ general, appearance, accent }: Props) {
     <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!dirty}
       onClick={async () => { if (proposal && await apply({ ...proposal, layer })) close() }} />
   </>
-  if (!draft || !mode) {
-    const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
-      disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(proposal ?? { patch: {} }) }} /></div>
-    if (!general) return <>{error}{customize}
-      {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
-    </>
-    const browser = label('browserDefault')
-    return <>
-      {error}
-      <section className="grid gap-3" inert={saving || !!issue}>
-        <p className="text-sm text-muted">{label('defaults')}</p>
-        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
-        <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
-          value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
-          display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
-          change={key => update('mode', key === 'browser' ? undefined : key)} /></div>
-        {customize}
-        <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
-        <div ref={target('locale')}><Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
-          value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
-          display={key => key === 'ru' || key === 'en'
-            ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
-          change={key => update('locale', key === 'browser' ? undefined : key)} /></div>
-        {dirty && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
-      </section>
-    </>
-  }
-
-  const { shell } = draft
-  const colors = shellColors(shell, mode)
   function resetButton(key: string, title: string) {
     return <ButtonControl key={key} appearance={action} label={label('reset') + ' · ' + title}
       iconOnly leading={<IconRestore />} disabled={!Object.hasOwn(values, key)} onClick={() => update(key, undefined)} />
   }
   function row(key: string, anchor: string, title: string, content: ReactNode) {
-    return <div key={key} ref={target(anchor)} className="flex items-center gap-1">
+    return <div key={key} ref={target(anchor)} className="flex min-w-0 items-center gap-1">
       <div className="min-w-0 flex-1">{content}</div>
       {resetButton(key, title)}
     </div>
   }
   const defaults = resetShell(values)
-  // Keep the editor legible even when the draft uses identical foreground and background colors.
-  return <section style={shellVariables(initialShell, mode).style}
-    className="grid min-w-0 gap-3 rounded-lg bg-surface p-3 text-content">
-    <h2 className="font-semibold">{label(general ? 'shared' : 'personal')} · {text('settingsTitle')}</h2>
+  const shell = draft?.shell
+  const colors = shell && mode && shellColors(shell, mode)
+  // Collapsing pauses the preview without accepting or discarding a draft.
+  const customize = <Collapsible ref={target('customize')} open={!!mode} onOpenChange={open => {
+    changeMode(open ? dark ? 'dark' : 'light' : undefined)
+    if (open) edit(previous => previous ?? { patch: {} })
+  }} className="min-w-0">
+    <CollapsibleTrigger disabled={saving || !!issue}
+      className="group flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-start text-sm font-medium hover:bg-maia-muted focus-visible:outline-current">
+      {label('customize')}
+      <IconChevronDown aria-hidden className="size-4 shrink-0 motion-safe:transition-transform group-aria-expanded:rotate-180" />
+    </CollapsibleTrigger>
+    <CollapsibleContent className="min-w-0">
+      {/* Keep the editor legible even when a draft makes the workspace text and background identical. */}
+      {mode && shell && colors && <div inert={saving || !!issue} style={shellVariables(initialShell, mode).style}
+        className="mt-2 grid min-w-0 grid-cols-1 gap-3 rounded-2xl bg-surface p-3 text-content">
+        <div className="flex flex-wrap gap-2">
+          {schemes.map(id => <ButtonControl key={id} appearance={mode === id ? primary : action}
+            label={label(id + 'Preview')} onClick={() => changeMode(id)} />)}
+        </div>
+        <Sections scope={layer} dark={dark} label={text('settingsTitle')} items={sections.map(tab => ({
+          key: tab, name: text(tab), content: <>
+            {tab === 'colors' && <>
+              <ShellPalettes t={text} value={shell.roles[mode]} onChange={next => {
+                for (const role of colorRoles) {
+                  if (shell.roles[mode][role] !== next[role]) update(mode + '.roles.' + role, next[role])
+                }
+              }} />
+              <div className="flex flex-wrap items-center gap-2">
+                {colorRoles.map(role => <div key={role} className="flex items-center gap-1 text-sm">
+                  {text(`role.${role}`)}{resetButton(mode + '.roles.' + role, text(`role.${role}`))}
+                </div>)}
+              </div>
+            </>}
+            <Sections scope={layer + '.' + tab} dark={dark} label={text(tab)} items={groupsByTab[tab].map(group => ({
+              key: group.label, name: text(`group.${group.label}`),
+              content: tab === 'sizes' ? group.sizes.map(key => {
+                const label = text(`size.${key}`)
+                return row('sizes.' + key, tab + '.' + group.label + '.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
+                  value={shell.sizes[key]} bounds={sizeBounds(key, shell.sizes)} change={next => update('sizes.' + key, next)} />)
+              }) : group.colors.map(key => {
+                const name = mode + '.colors.' + key
+                const label = text(`color.${key}`)
+                return row(name, tab + '.' + group.label + '.' + key, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
+              }),
+            }))} />
+          </>,
+        }))} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <ButtonControl label={label('resetAppearance')} appearance={action} disabled={!Object.keys(defaults).length}
+            onClick={() => { for (const key of Object.keys(defaults)) update(key, undefined) }} />
+          {actions}
+        </div>
+      </div>}
+    </CollapsibleContent>
+  </Collapsible>
+  const saveCollapsed = !mode && dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>
+  if (!general) {
+    const key = label('accentColor')
+    const selected = resolveShell(snapshot, accent).roles[dark ? 'dark' : 'light'].primary
+    const palette = themePalettes.find(name => name === selected)
+    const setAccent = (value?: Tone['palette']) => appearance.autosave.edit({
+      'light.roles.primary': value, 'dark.roles.primary': value,
+    })
+    const inherited = !schemes.some(scheme => Object.hasOwn(base.values, scheme + '.roles.primary'))
+    return <>
+      {error}
+      <div ref={target('accentColor')} className="flex flex-wrap items-center gap-2" inert={!!mode || dirty || saving || !!issue}>
+        <span className="me-auto">{key}</span>
+        <ColorPicker dark={dark} value={selected} onChange={setAccent} trigger={
+          <ButtonControl appearance={action} aria-label={key} className="capitalize"
+            label={palette ? colorName(palette) : selected} trailing={<IconChevronDown />}
+            leading={<span className="size-3 rounded-sm" style={{ backgroundColor: color({ palette: selected, shade: '500' }) }} />} />
+        } />
+        <ButtonControl label={label('reset') + ' · ' + key} iconOnly leading={<IconRestore />} appearance={action}
+          disabled={inherited} onClick={() => setAccent()} />
+      </div>
+      {customize}
+      {saveCollapsed}
+    </>
+  }
+  const browser = label('browserDefault')
+  return <>
     {error}
-    <div inert={saving || !!issue} className="grid min-w-0 gap-3">
-      <p className="text-sm text-muted">{label('themePreview')}</p>
-      <div className="flex flex-wrap gap-2">
-        {schemes.map(id => <ButtonControl key={id} appearance={mode === id ? primary : action}
-          label={label(id + 'Preview')} onClick={() => changeMode(id)} />)}
-      </div>
-      <Sections scope={layer} dark={dark} label={text('settingsTitle')} items={sections.map(tab => ({
-        key: tab, name: text(tab), content: <>
-          {tab === 'colors' && <>
-            <ShellPalettes t={text} value={shell.roles[mode]} onChange={next => {
-              for (const role of colorRoles) {
-                if (shell.roles[mode][role] !== next[role]) update(mode + '.roles.' + role, next[role])
-              }
-            }} />
-            <div className="flex flex-wrap items-center gap-2">
-              {colorRoles.map(role => <div key={role} className="flex items-center gap-1 text-sm">
-                {text(`role.${role}`)}{resetButton(mode + '.roles.' + role, text(`role.${role}`))}
-              </div>)}
-            </div>
-          </>}
-          <Sections scope={layer + '.' + tab} dark={dark} label={text(tab)} items={groupsByTab[tab].map(group => ({
-            key: group.label, name: text(`group.${group.label}`),
-            content: tab === 'sizes' ? group.sizes.map(key => {
-              const label = text(`size.${key}`)
-              return row('sizes.' + key, tab + '.' + group.label + '.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
-                value={shell.sizes[key]} bounds={sizeBounds(key, shell.sizes)} change={next => update('sizes.' + key, next)} />)
-            }) : group.colors.map(key => {
-              const name = mode + '.colors.' + key
-              const label = text(`color.${key}`)
-              return row(name, tab + '.' + group.label + '.' + key, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
-            }),
-          }))} />
-        </>,
-      }))} />
-      <div className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={label('resetAppearance')} appearance={action} disabled={!Object.keys(defaults).length}
-          onClick={() => { for (const key of Object.keys(defaults)) update(key, undefined) }} />
-        {actions}
-      </div>
-    </div>
-  </section>
+    <section className="grid min-w-0 grid-cols-1 gap-3" inert={saving || !!issue}>
+      <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
+      <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
+        value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
+        display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
+        change={key => update('mode', key === 'browser' ? undefined : key)} /></div>
+      {customize}
+      <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+      <div ref={target('locale')}><Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
+        value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
+        display={key => key === 'ru' || key === 'en'
+          ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
+        change={key => update('locale', key === 'browser' ? undefined : key)} /></div>
+      {saveCollapsed}
+    </section>
+  </>
 }

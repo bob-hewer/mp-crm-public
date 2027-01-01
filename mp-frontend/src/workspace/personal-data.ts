@@ -46,11 +46,11 @@ export function useStar(csrfToken: string) {
 
 // Only the latest page is retained by the shell. Closing the popover can
 // release all the pages the user loaded while browsing their history.
-export function useInboxHead(enabled: boolean) {
+export function useInboxHead(enabled: boolean, live = false) {
   const subject = useSubject()
   return useQuery({
     ...quiet, enabled, queryKey: ['crm', 'notifications', subject, 'summary'],
-    refetchInterval: enabled ? 15000 : false,
+    refetchInterval: enabled && !live ? 15000 : false,
     queryFn: async ({ signal }) => inbox.parse(await request('notifications?limit=20', { method: 'GET' }, signal)),
   })
 }
@@ -68,7 +68,7 @@ export function useInbox(csrfToken: string, category: string) {
       return inbox.parse(await request('notifications' + query + cursor, { method: 'GET' }, signal))
     },
   })
-  // One shell timer drives both the summary and any visible history. Reuse
+  // The shell summary drives refreshes of any visible history. Reuse
   // the popover's own cursor chain only while it is actually open.
   const { dataUpdatedAt, isFetching, refetch } = read
   const refreshed = useRef(summary.dataUpdatedAt)

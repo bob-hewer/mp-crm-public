@@ -148,6 +148,32 @@ func checkSQL(t *testing.T, pool *pgxpool.Pool, query string, args ...any) {
 	}
 }
 
+func TestUpgradeTaskReminders(t *testing.T) {
+	ctx := t.Context()
+	pool := fixture.Database(t)
+	executor := Executor{Pool: pool}
+	catalog := upgradedCatalog(t, `{}`)
+	prior := catalog.Definitions()
+	delete(prior.Objects["Task"].Fields, "reminderOffsets")
+	delete(prior.Protection["objects/Task"].Fields, "reminderOffsets")
+	old, err := metadata.Compile(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Publish(ctx, old, "", executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `INSERT INTO mpcrm_data.record_identity(id,object_key) VALUES(gen_random_uuid(),'User'),(gen_random_uuid(),'Task');
+ INSERT INTO mpcrm_data.obj_user(id,a_name,a_user_type,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT id,'example','user',now(),now(),id,id FROM mpcrm_data.record_identity WHERE object_key='User';
+ INSERT INTO mpcrm_data.obj_task(id,a_start,a_reminder_minutes,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
+ SELECT i.id,'2099-01-01T10:00:00Z',15,now(),now(),u.id,u.id FROM mpcrm_data.record_identity i,mpcrm_data.obj_user u WHERE i.object_key='Task'`)
+	if err := schema.Publish(ctx, catalog, old.Digest(), executor.Apply); err != nil {
+		t.Fatal(err)
+	}
+	checkSQL(t, pool, `SELECT a_start='2099-01-01T10:00:00Z' AND a_reminder_minutes=15 AND a_reminder_offsets IS NULL FROM mpcrm_data.obj_task`)
+}
+
 func TestUpgradeTaskDescription(t *testing.T) {
 	ctx := t.Context()
 	pool := fixture.Database(t)

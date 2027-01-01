@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   composeTransitions,
@@ -13,6 +14,7 @@ const v4 = '0.1.0-alpha.4';
 const v5 = '0.1.0-alpha.5';
 const v6 = '0.1.0-alpha.6';
 const v7 = '0.1.0-alpha.7';
+const beta = '0.1.0-beta.1';
 const catalog = (transitions, floor = v3) => ({
   format: 1,
   rollback_floor: floor,
@@ -134,7 +136,7 @@ test('alpha.6 qualifies all sources and requires recovery even without a new sch
 });
 
 test('alpha.7 qualifies all sources and requires recovery without a new schema migration', () => {
-  const current = releaseCatalog();
+  const current = catalog(releaseCatalog().transitions.slice(0, 4));
   assert.deepEqual(composeTransitions(v7, current), [
     { source: v3, forward: v4, rollback: v3 },
     { source: v3, forward: v5, rollback: null },
@@ -170,6 +172,62 @@ test('alpha.7 qualifies all sources and requires recovery without a new schema m
   current.transitions[3].reverse = { migrations: [] };
   assert.throws(
     () => composeTransitions(v7, current),
+    /Unsupported Compose transition/,
+  );
+});
+
+test('the shipped deployment catalog ends at the manifest version', () => {
+  const { version } = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url)),
+  );
+  const current = releaseCatalog();
+  assert.equal(current.transitions.at(-1).to, version);
+  composeTransitions(version, current);
+});
+
+test('beta.1 qualifies every alpha source and requires the one-way catalog and task migration', () => {
+  const previous = catalog(releaseCatalog().transitions.slice(0, 4));
+  const forward = {
+    migrations: ['beta1-postgres-catalog-and-task-reminders'],
+    backupRequired: true,
+    recovery: 'restore-backup-and-file-stores',
+  };
+  const current = catalog(releaseCatalog().transitions.slice(0, 5));
+  assert.throws(() => composeTransitions(v7, current), /Invalid transition/);
+  assert.throws(() => composeTransitions(beta, previous), /must reach/);
+  assert.deepEqual(composeTransitions(beta, current), [
+    ...composeTransitions(v7, previous),
+    ...[v3, v4, v5, v6, v7].map((source) => ({
+      source,
+      forward: beta,
+      rollback: null,
+    })),
+  ]);
+  assert.deepEqual(
+    releaseCompatibility(beta, JSON.stringify(current)).transitions.at(-1),
+    {
+      from: v7,
+      to: beta,
+      forward,
+      rollback: false,
+    },
+  );
+  for (const change of [
+    { migrations: [] },
+    { migrations: ['alpha5-access-and-records'] },
+    { backupRequired: false },
+    { recovery: 'change-image' },
+  ]) {
+    const invalid = structuredClone(current);
+    Object.assign(invalid.transitions.at(-1).forward, change);
+    assert.throws(
+      () => composeTransitions(beta, invalid),
+      /Unexpected forward/,
+    );
+  }
+  current.transitions.at(-1).reverse = { migrations: [] };
+  assert.throws(
+    () => composeTransitions(beta, current),
     /Unsupported Compose transition/,
   );
 });

@@ -1,4 +1,5 @@
 import { IconFileExport, IconFileImport, IconPlus } from '@tabler/icons-react'
+import { ButtonGroup } from '../../components/ui/button-group'
 import { ButtonControl } from '../ActionControls'
 import { ActionMenu, type Command } from '../ActionMenu'
 import { ControlGroup } from '../ControlGroup'
@@ -26,17 +27,13 @@ export function ExchangeActions(props: { dark: boolean; t: ShellLabels } & (
   | { pending?: false; onImport?: () => void; onExport: () => void }
 )) {
   const { dark, t } = props
-  const appearance = { ...defaultAppearance, dark, size: 'sm', tone: 'content', variant: 'subtle' } as const
-  const command = (label: string, Icon: typeof IconFileImport, onClick: (() => void) | undefined, iconOnly: boolean, className?: string) =>
+  const appearance = { ...defaultAppearance, dark, size: 'md', tone: 'content', variant: 'subtle' } as const
+  const command = (label: string, Icon: typeof IconFileImport, onClick: (() => void) | undefined, iconOnly: boolean) =>
     <Hint content={label} hoverable={false} placement={{ side: 'bottom' }} trigger={
-      <ButtonControl label={label} className={className} iconOnly={iconOnly} leading={<Icon />} appearance={appearance} onClick={onClick} />
+      <ButtonControl label={label} iconOnly={iconOnly} collapse={iconOnly ? undefined : { below: 'xl' }} leading={<Icon />} appearance={appearance} onClick={onClick} />
     } />
   const onExport = props.pending ? undefined : props.onExport
-  // Keep the responsive alternatives in the same segment as the pane narrows.
-  const download = <>
-    {command(t('exportRecords'), IconFileExport, onExport, false, '@max-sm:hidden')}
-    {command(t('exportRecords'), IconFileExport, onExport, true, '@sm:hidden')}
-  </>
+  const download = command(t('exportRecords'), IconFileExport, onExport, false)
   if (props.pending ? !props.canImport : !props.onImport) return download
   return <ControlGroup label={t('exchange')} appearance={appearance}>
     {download}
@@ -47,33 +44,34 @@ export function ExchangeActions(props: { dark: boolean; t: ShellLabels } & (
 export function ShellActions({ context, actions, onCreate, createLabel, creating }: ShellActionsProps & {
   context: { t: ShellLabels; dark: boolean }
 }) {
-  const appearance = { ...defaultAppearance, size: 'sm', fontSize: 'sm', dark: context.dark, tone: 'content', variant: 'subtle' } as const
+  const appearance = { ...defaultAppearance, size: 'md', fontSize: 'sm', dark: context.dark, tone: 'content', variant: 'subtle' } as const
   if (!actions) {
     if (!onCreate) return null
     const create = {
       label: createLabel ?? context.t('create'), disabled: creating, leading: <IconPlus />, onClick: onCreate,
       appearance: { ...appearance, variant: 'solid', tone: 'accent' } as const,
     }
-    return <>
-      <ButtonControl {...create} className="@max-sm:hidden" />
-      <Hint hoverable={false} content={create.label} placement={{ side: 'bottom' }} trigger={
-        <ButtonControl {...create} iconOnly className="@sm:hidden" />
-      } />
-    </>
+    return <Hint onlyOverflow hoverable={false} content={create.label} placement={{ side: 'bottom' }} trigger={
+      <ButtonControl {...create} collapse={{ below: 'xl' }} />
+    } />
   }
 
+  const more = context.t('moreActions')
   const items = actions.flatMap(action => 'onClick' in action
     ? [action]
     : [...(action.buttons ?? []), ...(action.more ?? [])])
   if (!items.length) return null
-  const more = context.t('moreActions')
+  // Keep a single split action available at every width. Unrelated commands
+  // still share the compact menu when the header cannot show the full set.
+  const [single] = actions
+  const split = actions.length === 1 && !('onClick' in single) && single.buttons?.length === 1 && !!single.more?.length
   const button = (command: Command) => (
-    <ButtonControl key={command.id} appearance={appearance} label={command.label} leading={command.icon}
-      onClick={command.onClick} disabled={command.disabled} />
+    <ButtonControl key={command.id} appearance={command.tone ? { ...appearance, tone: command.tone } : appearance} label={command.label} leading={command.icon}
+      collapse={split ? { below: 'xl', icon: command.icon ?? <IconPlus /> } : undefined} onClick={command.onClick} disabled={command.disabled} />
   )
 
   return <>
-    <div className="flex min-w-0 items-center gap-1 overflow-x-auto @max-sm:hidden">
+    <div className={`flex min-w-0 items-center gap-1 overflow-x-auto ${split ? '' : '@max-sm:hidden'}`}>
       {actions.map(action => {
         if ('onClick' in action) return button(action)
         if (!action.buttons?.length) {
@@ -81,13 +79,13 @@ export function ShellActions({ context, actions, onCreate, createLabel, creating
           return <ActionMenu key={action.id} label={action.label} items={action.more} appearance={appearance} />
         }
         return (
-          <ControlGroup key={action.id} label={action.label} appearance={appearance}>
+          <ButtonGroup key={action.id} aria-label={action.label}>
             {action.buttons.map(button)}
             {!!action.more?.length && <ActionMenu label={more} items={action.more} appearance={appearance} />}
-          </ControlGroup>
+          </ButtonGroup>
         )
       })}
     </div>
-    <ActionMenu label={more} items={items} appearance={appearance} className="@sm:hidden" />
+    {!split && <ActionMenu label={more} items={items} appearance={appearance} className="@sm:hidden" />}
   </>
 }

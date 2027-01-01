@@ -1,6 +1,9 @@
 import { hashKey } from '@tanstack/react-query'
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
+import { subscribeLive, type LiveChannel } from './live-socket'
+import { observeRecordWrites } from './record-writes'
+import { RecordRequestError, request } from './records'
 import { applyPage, pageDelta, type RecordPage } from './record-page'
 
 export type LiveQuery = {
@@ -63,16 +66,34 @@ const idle: LiveRecords = { status: 'idle', rows: [] }
 class LiveStream {
   listeners = new Set<Listener>()
   visible = connecting
-  private socket?: WebSocket
+  private socket?: LiveChannel
+  private fallback?: AbortController
+  private snapshotTimer?: ReturnType<typeof setTimeout>
+  private snapshotRetries = 0
+  private savedVersion = 0
+  private stopWatching: () => void
   private timer?: ReturnType<typeof setTimeout>
   private retries = 0
   private server?: Snapshot
   private sent?: Selection
 
-  constructor(readonly identity: Identity, public desired: Selection) {}
+  constructor(readonly identity: Identity, public desired: Selection) {
+    this.stopWatching = observeRecordWrites(write => {
+      if (write.object !== identity.object || identity.id && write.id !== identity.id) return
+      void write.confirmed.then(saved => {
+        if (!saved || !this.fallback) return
+        if (identity.id) this.savedVersion = Math.max(this.savedVersion, saved.version)
+        void this.snapshot()
+      })
+    })
+  }
 
   matches({ object, id, csrfToken }: Identity) {
     return this.identity.object === object && this.identity.id === id && this.identity.csrfToken === csrfToken
+  }
+
+  refresh() {
+    if (this.fallback) void this.snapshot()
   }
 
   private publish(data: LiveRecords) {
@@ -90,6 +111,8 @@ class LiveStream {
 
   dispose() {
     streams.delete(this)
+    this.stopWatching()
+    this.stopFallback()
     this.close()
     this.visible = idle
   }
@@ -101,63 +124,143 @@ class LiveStream {
 
   private reconnect() {
     this.close()
-    // Keep only the scroll extent, never the disconnected projection.
-    // A terminal reset still drops the whole selection including the count.
-    this.publish({ status: 'reconnecting', rows: [], total: this.visible.total })
+    // Drop the disconnected projection once. A confirmed HTTP page remains
+    // usable throughout subsequent attempts to restore live delivery.
+    if (!this.fallback) {
+      this.publish({ status: 'reconnecting', rows: [], total: this.visible.total })
+      this.startFallback()
+    }
     const delay = Math.min(30000, 500 * 2 ** this.retries++)
     this.timer = setTimeout(() => this.connect(), delay)
   }
 
-  connect() {
-    const url = new URL('/api/web/live', window.location.href)
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    let socket: WebSocket
+  private waitForPage() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.reconnect(), 15000)
+    this.scheduleFallback()
+  }
+
+  private scheduleFallback() {
+    // A proxy can silently swallow the upgrade or a subscription frame.
+    // Further scrolling must not postpone the first HTTP attempt.
+    if (!this.fallback && this.snapshotTimer === undefined) {
+      this.snapshotTimer = setTimeout(() => this.startFallback(), 1000)
+    }
+  }
+
+  private resume = () => {
+    if (!document.hidden) void this.snapshot()
+  }
+
+  private startFallback() {
+    document.addEventListener('visibilitychange', this.resume)
+    window.addEventListener('online', this.resume)
+    void this.snapshot()
+  }
+
+  private stopFallback() {
+    clearTimeout(this.snapshotTimer)
+    this.snapshotTimer = undefined
+    this.snapshotRetries = this.savedVersion = 0
+    this.fallback?.abort()
+    this.fallback = undefined
+    document.removeEventListener('visibilitychange', this.resume)
+    window.removeEventListener('online', this.resume)
+  }
+
+  private retrySnapshot() {
+    const delay = Math.min(30000, 1000 * 2 ** this.snapshotRetries++)
+    this.snapshotTimer = setTimeout(() => void this.snapshot(), delay)
+  }
+
+  private outdated(cursor: number, page: RecordPage) {
+    return cursor < (this.visible.cursor ?? 0) || this.savedVersion > (page.rows[0]?.version ?? 0)
+  }
+
+  private async snapshot() {
+    clearTimeout(this.snapshotTimer)
+    this.fallback?.abort()
+    const controller = this.fallback = new AbortController()
+    const { signal } = controller
+    this.snapshotTimer = setTimeout(() => {
+      controller.abort()
+      this.retrySnapshot()
+    }, 15000)
+    const { object, id, csrfToken } = this.identity
+    const { query } = this.desired
+    let response: unknown
     try {
-      socket = new WebSocket(url)
+      response = await request('live/snapshot', { method: 'POST', body: { object, id, query }, csrfToken }, signal)
+    } catch (error) {
+      if (signal.aborted) return
+      clearTimeout(this.snapshotTimer)
+      if (error instanceof RecordRequestError) {
+        if ([401, 403, 404].includes(error.status)) return this.reset('revoked')
+        if (error.status === 409) return this.reset('resync')
+        if ([400, 413, 422].includes(error.status)) return this.reset('invalid')
+      }
+      return this.retrySnapshot()
+    }
+    if (signal.aborted) return
+    clearTimeout(this.snapshotTimer)
+    try {
+      const message = frame.parse(response)
+      if (message.type === 'unavailable') return this.retrySnapshot()
+      if (message.type === 'resync' || message.type === 'revoked') return this.reset(message.type)
+      if (message.type !== 'ready' || !message.page || message.selection !== 1) return this.reset('invalid')
+      const { cursor, selection, page } = message
+      const data = applyPage(undefined, page, id)
+      if (this.outdated(cursor, data)) return this.retrySnapshot()
+      this.snapshotRetries = 0
+      this.publish({ status: 'ready', query, cursor, selection, ...data })
     } catch {
       this.reset('invalid')
-      return
     }
-    this.socket = socket
-    this.timer = setTimeout(() => this.reconnect(), 15000)
-    socket.onopen = () => {
-      if (this.socket === socket) this.send()
-    }
-    socket.onmessage = event => {
-      if (this.socket !== socket) return
-      try {
-        this.receive(frame.parse(JSON.parse(event.data)))
-      } catch {
-        this.reset('invalid')
-      }
-    }
-    socket.onclose = event => {
-      if (this.socket !== socket) return
-      if (event.code === 1008 || event.code === 1009) this.reset('invalid')
-      else this.reconnect()
+  }
+
+  connect() {
+    this.waitForPage()
+    try {
+      this.socket = subscribeLive(this.identity.csrfToken, {
+        subscribe: () => {
+          this.sent = this.desired
+          const { object, id } = this.identity
+          return { object, id, query: this.sent.query }
+        },
+        message: value => {
+          try { this.receive(frame.parse(value)) } catch { this.reset('invalid') }
+        },
+        disconnected: () => this.reconnect(),
+      })
+    } catch {
+      this.reconnect()
     }
   }
 
   private show(snapshot: Snapshot) {
+    if (this.fallback && this.outdated(snapshot.cursor, snapshot)) return this.reconnect()
+    this.stopFallback()
+    this.retries = 0
     const { key: _, ...data } = snapshot
     this.publish({ status: 'ready', ...data })
   }
 
   select(next: Selection) {
     this.desired = next
+    this.refresh()
     // A scroll can return to A while B is pending. A may have received
     // updates while hidden, so resume from the server snapshot right away.
     if (this.server?.key === next.key) this.show(this.server)
-    else if (this.server && !this.sent) this.send()
+    // Leaving A again can require a new HTTP deadline while B is still in flight.
+    else if (this.sent) this.scheduleFallback()
+    else if (this.server) this.send()
   }
 
   private send() {
     const { query } = this.desired
     this.sent = this.desired
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.reconnect(), 15000)
-    // Only the first frame carries credentials. A new socket always starts with a snapshot.
-    this.socket!.send(JSON.stringify(this.server ? { query } : { ...this.identity, query }))
+    this.waitForPage()
+    this.socket!.send({ query })
   }
 
   private receive(message: z.infer<typeof frame>) {
@@ -179,7 +282,6 @@ class LiveStream {
         throw new Error('Missing live selection acknowledgement')
       }
       clearTimeout(this.timer)
-      this.retries = 0
     }
     // The saved card carries the complete presence set and independent
     // invalidations. Keep the last accepted page on a discussion-only frame.
@@ -209,7 +311,7 @@ class LiveStream {
         personal: (last?.personal ?? 0) + Number(!!message.personal),
         report: last?.report ?? (field => {
           if (socket !== this.socket || !this.server || field && !this.server.query.fields.includes(field)) return
-          socket?.send(JSON.stringify({ field }))
+          socket?.send({ field })
         }),
       }
     }
@@ -219,6 +321,14 @@ class LiveStream {
     // privately and send only the most recent request after acknowledgement.
     if (key === this.desired.key) this.show(this.server)
     else if (!this.sent) this.send()
+  }
+}
+
+// Creation, lifecycle commands and minimal receipts do not include a normal
+// field-write acknowledgement. Refresh affected HTTP readers explicitly.
+export function refreshLiveRecords({ object, id, csrfToken }: Identity) {
+  for (const stream of streams) {
+    if (stream.matches({ object, csrfToken }) || id && stream.matches({ object, id, csrfToken })) stream.refresh()
   }
 }
 

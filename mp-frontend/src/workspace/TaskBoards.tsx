@@ -206,18 +206,32 @@ function ListBoards(props: Props) {
   const task = catalog.find(row => row.object === 'Task')
   const schema = taskFieldSchema(props.schema, taskFieldContext(scope, id))
   return <FieldSet usage="admin" locale={i18n.locale}>
-    {!!readable && (canCreate || id || visible.length > 0) && <div className="mb-2 flex flex-wrap items-end gap-2">
-      <div role="group" aria-label={b('taskBoard')} className="flex flex-wrap items-center gap-1">
+    {!!readable && (canCreate || id || visible.length > 0) && <div className="mb-2 flex min-w-0 items-center gap-2 overflow-x-auto">
+      <div role="group" aria-label={b('taskBoard')} className="flex shrink-0 items-center gap-1">
         {[undefined, ...visible].map(row => {
           const selected = row?.id === id
           const name = row ? String(row.values.name ?? t('record')) : b('allBoards')
-          return <div key={row?.id ?? 'all'} className="flex min-w-0 items-center">
+          return <div key={row?.id ?? 'all'} className="flex shrink-0 items-center"
+            ref={selected ? element => {
+              const strip = element?.parentElement?.parentElement
+              if (!element || !strip) return
+              const reveal = () => {
+                const rect = element.getBoundingClientRect()
+                const bounds = strip.getBoundingClientRect()
+                if (rect.left < bounds.left) strip.scrollLeft += rect.left - bounds.left
+                else if (rect.right > bounds.right) strip.scrollLeft += rect.right - bounds.right
+              }
+              const observer = new ResizeObserver(reveal)
+              observer.observe(strip)
+              reveal()
+              return () => observer.disconnect()
+            } : undefined}>
             <ButtonControl label={name} appearance={{ ...action, variant: selected ? 'subtle' : 'ghost', tone: 'content' }}
               ref={row && drag?.placement({ listId: byList ? scope : undefined, boardId: row.id }, selected ? undefined : () => select(row.id))}
               aria-pressed={selected} onClick={() => select(row?.id ?? 'all')} />
             {selected && row && boardActions.length > 0 && <ActionMenu appearance={action}
               label={b('boardSettings') + ' · ' + name} items={boardActions}
-              trigger={<MoreButton aria-label={b('boardSettings') + ' · ' + name} />} />}
+              ellipsis trigger={<MoreButton aria-label={b('boardSettings') + ' · ' + name} />} />}
           </div>
         })}
       </div>
@@ -580,6 +594,18 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
         canMove={row => placement?.row.id !== row.id && !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
             .some(key => canWrite(row, key)))}
+        canDrop={(row, lane) => {
+          if (grouping) return lane.id !== 'unavailable' && !lane.records.includes(row)
+          if (lane.records.includes(row)) return !automatic && canRank(row)
+          if (lane.id === 'unplaced') return false
+          if (id && unassignedIDs.has(row.id) !== (lane.id === 'none') && !canWrite(row, 'boardId')) return false
+          const field = setup?.custom ? 'stageId' : 'status'
+          if (lane.fixed || lane.id === row.values[field]) return true
+          if (!canWrite(row, field) || !stages.some(stage => stage.value === lane.id && stage.active)) return false
+          const status = setup?.custom ? setup.choices.get(lane.id)?.outcome : lane.id
+          return (setup?.custom || routes.allowed(row.values.status, lane.id)) &&
+            (!status || allowsTaskStatus(schema, row, status, !!setup?.custom))
+        }}
         automaticIndex={(row, lane) => {
           if (grouping) return
           // Changing a stage is independent of the permission to assign positions.

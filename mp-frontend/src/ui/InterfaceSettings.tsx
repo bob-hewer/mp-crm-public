@@ -2,7 +2,8 @@ import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { IconDeviceDesktop, IconMoon, IconSun } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
-import { Hint } from './Hint'
+import flags from 'react-phone-number-input/flags'
+import { choiceCapsule, tabFill, tabSlide } from './tab-appearance'
 import { useLabels } from './primitive-preview'
 
 export type InterfaceLocale = 'ru' | 'en'
@@ -19,47 +20,46 @@ type Settings = {
 )
 
 // The slider lives behind the options. Arrow keys and Tab follow Base UI's radio semantics.
-function ChoiceBar<T extends string>({ label, value, options, onChange, dark }: {
-  dark: boolean
+function ChoiceBar<T extends string>({ label, value, options, onChange }: {
   label: string
   value: T
   options: readonly Option<T>[]
   onChange: (value: T) => void
 }) {
-  const track = options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
-  const width = options.length === 3 ? 'w-1/3' : 'w-1/2'
-  const offset = value === options[2]?.value ? 'translate-x-[200%]' : value === options[1].value ? 'translate-x-full' : ''
-  const thumb = dark ? 'bg-accent/75' : 'bg-accent/10'
-  const selected = dark ? 'data-checked:text-content' : 'data-checked:text-accent'
+  // Only the selected option takes extra space for a caption. The remaining
+  // buttons are squares, so the pill tracks changes in text and theme sizes.
+  const index = options.findIndex(option => option.value === value)
   return (
     <RadioGroup<T> aria-label={label} value={value} onValueChange={onChange}
-      className={`relative inline-grid w-fit ${track} rounded-full bg-[color:var(--choice-track,var(--color-surface))] p-0.5`}>
-      <span aria-hidden className="pointer-events-none absolute inset-0.5">
-        <span className={`block h-full ${width} rounded-full shadow-sm motion-safe:transition-transform motion-safe:duration-200 ${thumb} ${offset}`} />
-      </span>
+      className={`relative inline-flex min-w-0 items-center text-sm font-medium text-(color:--shell-tab-text)
+        [--choice-size:calc(var(--shell-tab-height,40px)-12px)] ${choiceCapsule}`}>
+      <span aria-hidden className={`pointer-events-none absolute start-[3px] h-(--choice-size) rounded-full ${tabFill} ${tabSlide}`}
+        style={{ width: `calc(100% - 6px - ${options.length - 1} * var(--choice-size))`,
+          translate: `calc(${index} * var(--choice-size))` }} />
       {options.map(option => (
-        <Hint key={option.value} content={option.label} trigger={
-          <Radio.Root nativeButton render={<button type="button" />}
-            value={option.value} aria-label={option.label}
-            className={`relative grid h-control-sm min-w-control-sm cursor-pointer place-items-center rounded-full text-xs font-semibold
-              text-muted transition-colors hover:text-content ${selected} focus-visible:outline-accent`}>
-            {option.content}
-          </Radio.Root>
-        } />
+        <Radio.Root key={option.value} nativeButton render={<button type="button" />}
+          value={option.value} lang={option.lang} aria-label={option.label}
+          className="relative inline-flex h-(--choice-size) min-w-(--choice-size) cursor-pointer items-center rounded-full
+            data-checked:pe-(--shell-tab-padding) data-checked:text-(color:--shell-tab-selected)
+            not-data-checked:hover:bg-(--shell-tab-hover) focus-visible:outline-accent">
+          <span aria-hidden className="grid w-(--choice-size) shrink-0 place-items-center [&_svg]:w-(--shell-tab-icon)">{option.content}</span>
+          {option.value === value && <span className="truncate">{option.label}</span>}
+        </Radio.Root>
       ))}
     </RadioGroup>
   )
 }
 
-type Option<T> = { value: T; label: string; content: ReactNode }
+type Option<T> = { value: T; label: string; content: ReactNode; lang?: InterfaceLocale }
 
 export function InterfaceSettings(settings: Settings) {
   const { locale, dark, onLocaleChange } = settings
   const t = useLabels(locale)
+  const { RU, GB } = flags
   return (
     <div className="flex flex-wrap items-center gap-2">
       {settings.only !== 'locale' && <>
-        <ChoiceBar<InterfaceMode> dark={dark} label={t('themeChoice')} value={settings.mode ?? (dark ? 'dark' : 'light')}
+        <ChoiceBar<InterfaceMode> label={t('themeChoice')} value={settings.mode ?? (dark ? 'dark' : 'light')}
           onChange={mode => settings.mode ? settings.onModeChange(mode) : settings.onDarkChange(mode === 'dark')}
           options={[
             { value: 'light', label: t('light'), content: <IconSun aria-hidden className="size-icon-sm" /> },
@@ -69,10 +69,10 @@ export function InterfaceSettings(settings: Settings) {
         {settings.renderReset?.('mode', t('themeChoice'))}
       </>}
       {settings.only !== 'mode' && <>
-        <ChoiceBar<InterfaceLocale> dark={dark} label={t('languageChoice')} value={locale} onChange={onLocaleChange}
+        <ChoiceBar<InterfaceLocale> label={t('languageChoice')} value={locale} onChange={onLocaleChange}
           options={[
-            { value: 'ru', label: t('russian'), content: <span lang="ru">{t('ruShort')}</span> },
-            { value: 'en', label: t('english'), content: <span lang="en">{t('enShort')}</span> },
+            { value: 'ru', lang: 'ru', label: t('russian'), content: RU ? <RU title="" /> : t('ruShort') },
+            { value: 'en', lang: 'en', label: t('english'), content: GB ? <GB title="" /> : t('enShort') },
           ]} />
         {settings.renderReset?.('locale', t('languageChoice'))}
       </>}

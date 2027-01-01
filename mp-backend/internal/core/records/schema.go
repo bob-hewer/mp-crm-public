@@ -125,7 +125,7 @@ type PipelineDescription struct {
 	Stages        []string `json:"stages"`
 	Start         string   `json:"start"`
 	Success       string   `json:"success"`
-	Failure       string   `json:"failure"`
+	Failure       string   `json:"failure,omitempty"`
 	StartActions  []string `json:"startActions,omitempty"`
 	CompleteLabel string   `json:"completeLabel,omitempty"`
 	CancelLabel   string   `json:"cancelLabel,omitempty"`

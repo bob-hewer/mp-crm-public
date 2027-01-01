@@ -151,7 +151,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
         inputMode={inputModes.get(type)} defaultValue={value.current} readOnly={save.isPending}
         aria-invalid={!!issue} aria-describedby={issue ? explanation : undefined}
         endContent={issue && <FieldHelp beside={anchor} side="bottom" issue={issue} />}
-        frameClassName="h-full! p-0! align-top! text-inherit! transition-none!" className="h-auto!" autoComplete="off"
+        frameClassName="h-full! p-0! align-top! text-inherit! leading-[inherit]! transition-none!" className="h-auto! leading-[inherit]!" autoComplete="off"
         onValueChange={text => {
           value.current = text
           if (issue) invalidate(undefined)

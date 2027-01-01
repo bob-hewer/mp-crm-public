@@ -36,7 +36,6 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
   const b = (name: string) => i18n._('builder.' + name)
   const [confirm, ask] = useState(false)
   const [open, show] = useState(false)
-  const editing = useRef(false)
   const entry = rows.find(row => row.id === id)
   const root = id === 'objects'
   const section = root || entry?.kind === 'section'
@@ -49,10 +48,6 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
     // Keep the open layout draft in this tab.
     window.open('/crm/settings/' + key, '_blank', 'noopener,noreferrer')
   }
-  function begin(row: NamedEntry, before?: string) {
-    editing.current = true
-    edit(row, before)
-  }
   function additions(): ActionMenuEntry[] {
     const restore = { id: 'reset', label: text('reset'), icon: <IconRestore />, onClick: () => ask(true) }
     if (resetOnly) return [restore]
@@ -63,7 +58,7 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
       if (next.kind === 'object' || next.kind === 'separator') {
         const entries = [...rows.filter(row => row.id !== next.id), next]
         change(moveEntry(entries, next.id, parentId, before))
-      } else begin(next, before)
+      } else edit(next, before)
       if (parentId) openFolder(parentId)
     }
     const objects = items.filter(item => item.navigation).map(item => ({
@@ -93,7 +88,7 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
   function commands(row: NavigationEntry) {
     const options: ActionMenuEntry[] = []
     if (row.kind !== 'separator') {
-      options.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => begin({ ...row, label: title }) })
+      options.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => edit({ ...row, label: title }) })
     }
     if (row.kind === 'folder') {
       options.push({ id: 'color', content: <CatalogColorMenu dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'}
@@ -108,12 +103,9 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
   if (!entry && !root) return null
   const label = (root ? text('add') : t('more')) + ' · ' + title
   return <>
-    <ActionMenu label={label} appearance={action} onOpenChange={next => {
-      if (next) editing.current = false
-      show(next)
-    }} finalFocus={() => !editing.current} items={open ? entry ? commands(entry) : additions() : []}
-      trigger={root ? <ButtonControl label={label} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} /> :
-        <MoreButton aria-label={label} disabled={disabled} className="h-control-xs w-5" />} />
+    <ActionMenu label={label} appearance={action} onOpenChange={show} items={open ? entry ? commands(entry) : additions() : []}
+      ellipsis={!root} trigger={root ? <ButtonControl label={label} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} /> :
+        <MoreButton aria-label={label} disabled={disabled} compact />} />
     {confirm && <MessageDialog open dark={dark} title={text('resetConfirm')} tone="warning"
       cancelLabel={t('cancel')} onClose={() => ask(false)}
       confirm={{ label: text('reset'), onClick: () => { ask(false); reset() } }} />}

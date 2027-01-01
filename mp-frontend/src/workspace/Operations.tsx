@@ -1,7 +1,6 @@
 import type { I18n } from '@lingui/core'
-import { useContext } from 'react'
+import { useContext, useState } from 'react'
 import { RecordRequestError } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
 import { PreferencesContext } from './preferences'
 import { type Screen, useLabels } from './runtime'
 
@@ -36,12 +35,19 @@ export function useOperations(dark: boolean) {
   }
 }
 
-export function Navigation({ dark, previous, next, busy }: {
-  dark: boolean; previous?: () => void; next?: () => void; busy: boolean
-}) {
-  const { action, op } = useOperations(dark)
-  return <div className="flex items-center justify-end gap-2">
-    <ButtonControl label={op('previous')} appearance={action} disabled={busy || !previous} onClick={previous} />
-    <ButtonControl label={op('next')} appearance={action} disabled={busy || !next} onClick={next} />
-  </div>
+// Audit events and export chunks can end early. The cursor is opaque, so
+// remember the actual number of rows crossed alongside each continuation.
+export function useCursorPages() {
+  const [pages, go] = useState<{ cursor: number; offset: number }[]>([])
+  const current = pages.at(-1)
+  const offset = current?.offset ?? 0
+  return {
+    cursor: current?.cursor,
+    reset: () => go([]),
+    page: (count: number, next?: number) => ({
+      offset,
+      previous: current ? () => go(pages.slice(0, -1)) : undefined,
+      next: next ? () => go([...pages, { cursor: next, offset: offset + count }]) : undefined,
+    }),
+  }
 }

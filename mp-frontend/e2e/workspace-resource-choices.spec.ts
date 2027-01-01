@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 
 test.use({ locale: 'en-US' })
@@ -32,7 +33,7 @@ test('task picker distinguishes roles of one performer and keeps the selected ro
   let categoryReads = 0
   let projections = 0
   const searches: string[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let cursor = 0
     const send = () => ws.send(JSON.stringify({ type: cursor ? 'update' : 'ready', selection, cursor: ++cursor,

@@ -123,6 +123,32 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     draft = call("records/ContainerSave/drafts/" + record["draft"])
     assert draft["values"]["name"] == marker + "-draft"
 
+    if stage == "legacy-reminder":
+        task = call(
+            "records/Task",
+            method="POST",
+            body={"values": {
+                "name": "Upgrade reminder", "assigneeId": session["subjectId"],
+                "start": "2099-01-01T10:00:00Z", "reminderMinutes": 15,
+            }},
+            csrf=session["csrfToken"],
+            status=201,
+        )
+        record["task"] = task["id"]
+        saved.write_text(json.dumps(record))
+    if stage in ("legacy-reminder", "extend-reminder", "check-reminder"):
+        path = "records/Task/" + record["task"]
+        task = call(path)
+        assert task["values"]["reminderMinutes"] == 15
+        if stage == "extend-reminder":
+            assert task["values"].get("reminderOffsets") in (None, [])
+            call(path, method="PATCH", csrf=session["csrfToken"],
+                 body={"version": task["version"], "values": {"reminderOffsets": ["30"]}})
+            task = call(path)
+        if stage != "legacy-reminder":
+            assert task["values"]["reminderMinutes"] == 15
+            assert task["values"]["reminderOffsets"] == ["30"]
+
     if stage in ("settings", "trial", "recovery"):
         rows = {row["name"]: row for row in call("admin/environment")}
         revision = json.loads(response_headers["etag"])
@@ -219,7 +245,8 @@ def main() -> None:
     commands.add_parser("storage", help="Verify storage status from CLI NDJSON on stdin")
     ports = commands.add_parser("port", help="Find a free loopback port or check an explicit port")
     ports.add_argument("requested", nargs="?", default="")
-    probe = commands.add_parser("setup", aliases=["restart", "write", "settings", "trial", "recovery"],
+    probe = commands.add_parser("setup", aliases=["restart", "write", "settings", "trial", "recovery",
+                                                 "legacy-reminder", "extend-reminder", "check-reminder"],
                                 help="Check login, persistence, settings or a recovery")
     probe.add_argument("address", help="127.0.0.1:PORT")
     probe.add_argument("temporary", type=Path, help="Private directory shared by both checks")

@@ -24,10 +24,14 @@ export function TransitionFailure({ dark, error, fallback, onClick }: {
     issue.code === 'pipeline_exit' ? t('exitFailed') : issue.code === 'task_parent' ? t('taskParentFailed') :
       describeIssue(issue, labels))
   const taskFailure = issues.findIndex(issue => issue.code === 'task_parent' || issue.code === 'task_open_subtasks')
+  const transition = issues.findIndex(issue => /^(pipeline|kanban)_(entry|exit|transition)$/.test(issue.code))
+  const knownFailure = error instanceof TypeError || error instanceof RecordRequestError &&
+    (error.status === 409 || error.status >= 500)
   const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') :
-    details[taskFailure] ?? fallback ?? problem(error)
+    code === 'TRANSITION_INPUT_UNAVAILABLE' ? t('inputUnavailable') :
+    details[taskFailure] ?? details[transition] ?? (knownFailure ? problem(error) : fallback ?? details[0] ?? problem(error))
   return <Alert tone="error" dark={dark} title={title} onClick={onClick}
-    description={details.filter(detail => detail !== title).join(' ')} />
+    description={[...new Set(details)].filter(detail => detail !== title).join(' ')} />
 }
 
 type Props = Screen & {
@@ -70,6 +74,7 @@ export function missingInput(field: FieldInfo | undefined, key: string, values: 
 
 export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, csrfToken, row, required, title, pending, locked, denied, notice, fieldFor, confirmLabel, error, close, clear, submit }: Props) {
   const { t, i18n, primary } = useLabels(dark)
+  const { t: pipeline } = usePipelineLabels(dark)
   const [values, setValues] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   // The caller clears its request when editing resumes. Keep the original
@@ -100,7 +105,7 @@ export function TransitionDialog({ draftRevision, onDraftChange, dark, schema, c
     <DraftFields><FieldSet usage="admin" layout="tile"><div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
       <h2 className="font-semibold">{title}</h2>
       <div className="grid min-h-0 gap-3 overflow-y-auto">
-      {denied ? <Alert dark={dark} tone="warning" title={t('denied')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
+      {denied ? <Alert dark={dark} tone="warning" title={pipeline('inputUnavailable')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
         {required.map(key => {
           const reasons = fieldIssues.get(key)
           return schema.fields[key] && <RecordInput key={key} name={key} mode={draftRevision ? 'create' : 'transition'} revision={draftRevision}

@@ -70,12 +70,12 @@ it('edits the shared object draft without publishing, and discards cancelled sta
   await userEvent.keyboard('{Escape}')
   expect(screen.getByRole('textbox', { name: 'Stage name' })).toHaveValue('Ignore')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Save changes?' })).getByRole('button', { name: 'No' }))
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Save changes?' })).getByRole('button', { name: 'No' }))
   expect(stageOptions(current(), 'stage')[0].label).toBe('New')
   fireEvent.click(screen.getByRole('button', { name: 'New' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Stage name' }), { target: { value: 'Queue' } })
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Save changes?' })).getByRole('button', { name: 'Yes' }))
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Save changes?' })).getByRole('button', { name: 'Yes' }))
   expect(stageOptions(current(), 'stage')[0].label).toBe('Queue')
   expect(screen.getByRole('button', { name: 'Queue' })).toBeVisible()
 })
@@ -176,6 +176,33 @@ it('binds only safe published updates before entry and preserves a separate proc
   ])
 })
 
+it('allows removing outcomes and reassigning the required success role', async () => {
+  const current = start()
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  function remove(name: string) {
+    fireEvent.click(screen.getByRole('button', { name }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+  }
+  remove('Cancelled')
+  expect(readGraph(current())?.transitions).toEqual([{ from: 'new', to: 'work' }, { from: 'work', to: 'won' }])
+  const missing = 'Assign one start stage and one success stage.'
+  expect(screen.queryByText(missing)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Pipeline settings' }))
+  expect(screen.queryByRole('textbox', { name: '“Cancel” button label' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  remove('Completed')
+  expect(screen.getByText(missing)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'In progress' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Stage type' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Success' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(screen.queryByText(missing)).toBeNull()
+  expect(readGraph(current())?.stages).toEqual([{ key: 'new', kind: 'start' }, { key: 'work', kind: 'success' }])
+  remove('New')
+  expect(screen.getByText(missing)).toBeVisible()
+})
+
 it('creates an editable stage, identifies an unconnected graph and keeps the original enum', () => {
   const current = start()
   fireEvent.click(screen.getByRole('button', { name: 'Add stage' }))
@@ -194,7 +221,7 @@ it('opens the actual graph on enable and provides keyboard-accessible alternativ
   expect(await screen.findByRole('dialog', { name: 'Edit stage' })).toBeVisible()
 })
 
-it('saves the draft in one step through the existing object builder, including active graph edits', async () => {
+async function openPublishedPipeline() {
   const revision = 'a'.repeat(64)
   const candidate = 'b'.repeat(64)
   const item = { key: 'Order', instance: true, open: true, addFields: true, addRelations: true,
@@ -220,6 +247,32 @@ it('saves the draft in one step through the existing object builder, including a
   const row = await screen.findByRole('row', { name: /Main pipeline.*main/ })
   expect(screen.queryByRole('button', { name: 'Pipeline settings' })).toBeNull()
   fireEvent.keyDown(row, { key: 'Enter' })
+  return { revision, graph, object, calls, published }
+}
+
+it('waits for the required outcome before autosaving a graph with no cancellation', async () => {
+  const { calls, published } = await openPublishedPipeline()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Stages' }))
+  fireEvent.click(screen.getByRole('button', { name: /^won$/i }))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+  expect(screen.getByText('Assign one start stage and one success stage.')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: /^lost$/i }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Stage type' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Success' }))
+  expect(calls.mock.calls.filter(([url, init]) => url === '/api/web/admin/metadata' && init.method === 'POST')).toHaveLength(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  const writes = calls.mock.calls.filter(([url, init]) => url === '/api/web/admin/metadata' && init.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1].body)).objects.Order.settings.pipeline).toEqual({
+    field: 'phase', stages: [{ key: 'new', kind: 'start' }, { key: 'lost', kind: 'success' }],
+    transitions: [{ from: 'new', to: 'lost' }],
+  })
+})
+
+it('saves the draft in one step through the existing object builder, including active graph edits', async () => {
+  const { revision, graph, object, calls, published } = await openPublishedPipeline()
   fireEvent.click(await screen.findByRole('button', { name: 'Pipeline settings' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Work in progress limit' }), { target: { value: '5' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
@@ -260,7 +313,8 @@ it('renames a published selector option in the same save while preserving option
     <Builder object="Order" dark={false} csrfToken="session" onPublished={vi.fn()} />
   </QueryClientProvider></I18nProvider>)
   fireEvent.click(await screen.findByRole('tab', { name: 'Pipelines' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Rename pipeline · Support' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Pipeline actions · Support' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename pipeline' }))
   expect(screen.getByRole('textbox', { name: 'Pipeline key' })).toBeDisabled()
   fireEvent.change(screen.getByRole('textbox', { name: 'Pipeline name' }), { target: { value: 'Service' } })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
@@ -277,7 +331,7 @@ it('requires confirmation to disable a pipeline and keeps the original stage fie
   const current = start()
   const enabled = current()
   fireEvent.click(screen.getByRole('button', { name: 'Disable pipeline' }))
-  const warning = await screen.findByRole('dialog', { name: 'Disable pipeline?' })
+  const warning = await screen.findByRole('alertdialog', { name: 'Disable pipeline?' })
   expect(current()).toEqual(enabled)
   fireEvent.click(within(warning).getByRole('button', { name: 'Disable pipeline' }))
   expect(current().settings).toEqual({ label: 'Order' })
@@ -285,7 +339,7 @@ it('requires confirmation to disable a pipeline and keeps the original stage fie
   expect(screen.getByRole('button', { name: 'Add pipeline' })).toBeVisible()
 })
 
-it('allows activating stages from a shared list without copying it locally', async () => {
+it('allows assigning start and success to a shared list in reverse order without copying it locally', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })))
   const change = vi.fn<(next: Definition) => void>()
   const id = 'cfc047b3-2284-47de-be2a-86757f959940'
@@ -293,18 +347,27 @@ it('allows activating stages from a shared list without copying it locally', asy
   function Editor() {
     const [definition, set] = useState<Definition>(source)
     return <PipelineSettings dark={false} object="Order" definition={definition} csrfToken="session" allowNewField={false}
-      catalogs={{ [id]: { name: 'Stages', multiUse: true, options: [{ key: 'start', label: 'Received' }, 'accepted', 'rejected'] } }}
+      catalogs={{ [id]: { name: 'Stages', multiUse: true, options: [{ key: 'accepted', label: 'Approved' }, { key: 'start', label: 'Received' }] } }}
       onChange={next => { set(next); change(next) }} />
   }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <Editor />
   </QueryClientProvider></I18nProvider>)
   fireEvent.click(screen.getByRole('button', { name: 'Add pipeline' }))
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Start' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Received' }))
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Success' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Approved' }))
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
   const next = change.mock.calls[0][0]
   expect(next.fields).toEqual(source.fields)
   expect(next.settings).not.toHaveProperty('optionCatalogs')
-  expect(readGraph(next)?.field).toBe('phase')
+  expect(readGraph(next)).toMatchObject({
+    field: 'phase', stages: [{ key: 'accepted', kind: 'success' }, { key: 'start', kind: 'start' }],
+    transitions: [{ from: 'start', to: 'accepted' }],
+  })
   expect(screen.getByRole('button', { name: 'Add stage' })).toBeDisabled()
   fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
   fireEvent.click(screen.getByRole('button', { name: 'Received' }))

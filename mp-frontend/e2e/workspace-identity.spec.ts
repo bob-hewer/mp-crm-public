@@ -1,11 +1,11 @@
-import type { Page, WebSocketRoute } from '@playwright/test'
+import { routeLive, type LiveStream } from './live-route'
+import type { Page } from '@playwright/test'
 import type { WorkspaceSnapshot } from '../src/workspace/preferences'
 import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
-test('a role card assigns a specific member and publishes a revision-bound resource permission', async ({ page, iam }) => {
-  iam.state = 'authenticated'
+async function assignRoleMember(page: Page) {
   const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
   const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const revision = '4'.repeat(64)
@@ -38,7 +38,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   let published = false
   const role = () => ({ id, version: assigned ? 5 : 4, values: { name: 'Report editors', key: 'report_editor',
     users: assigned ? [{ id: userId, canOpen: true, name: 'Jordan' }] : [] } })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(() => ws.send(JSON.stringify({
       type: selection === 0 ? 'ready' : 'update', cursor: ++selection, selection,
@@ -131,6 +131,13 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const permissions = card.getByRole('button', { name: 'Configure', exact: true })
   await expect(permissions).toHaveText('Configure')
   await expect(permissions.locator('svg')).toBeVisible()
+  const more = card.getByRole('button', { name: 'Record actions', exact: true })
+  return { id, card, dialog, permissions, more, published: () => published }
+}
+
+test('a role card assigns a member and keeps Configure visible when the member group collapses', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { id, card, dialog, permissions, more, published } = await assignRoleMember(page)
   await permissions.click()
   await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
   await page.setViewportSize({ width: 2048, height: 990 })
@@ -142,15 +149,35 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       const widths = await tables.nth(index).getByRole('columnheader').evaluateAll(headers =>
         headers.map(header => header.getBoundingClientRect().width))
       expect(widths).toEqual([224, ...Array(count - 1).fill(176)])
+      await expect(tables.nth(index).getByRole('cell').first()).toHaveCSS('border-bottom-width', '0px')
+      await expect(tables.nth(index).getByRole('rowheader').first()).toHaveCSS('border-right-width', '0px')
+      if (index === 0 && tab === 'Settings') {
+        await expect(tables.first().getByRole('combobox').first()).toHaveCSS('padding-inline-start', '14px')
+      }
     }
   }
   await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(page.viewportSize()!.width)
   await dialog.getByRole('button', { name: 'Back' }).click()
   await expect(card).toBeVisible()
   await expect(page).toHaveURL('/crm/Role/record/' + id)
-  await page.setViewportSize({ width: 390, height: 420 })
+  await page.setViewportSize({ width: 440, height: 420 })
+  await expect(card.getByRole('button', { name: 'Members and groups' })).toBeHidden()
+  await expect(more).toBeInViewport({ ratio: 1 })
   await expect(permissions).toBeInViewport({ ratio: 1 })
   await permissions.click()
+  await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
+  expect(published()).toBe(false)
+})
+
+test('a narrow role card publishes revision-bound permissions through the action menu', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { card, dialog, permissions, more, published } = await assignRoleMember(page)
+  await page.setViewportSize({ width: 390, height: 420 })
+  // The inline button stays mounted for measurement after moving into the menu.
+  await expect(permissions).toBeHidden()
+  await expect(more).toBeInViewport({ ratio: 1 })
+  await more.click()
+  await page.getByRole('menuitem', { name: 'Configure', exact: true }).click()
   const matrix = dialog.getByRole('table', { name: 'Settings' })
   await expect(matrix.getByRole('columnheader')).toHaveText(['Section', 'View', 'Edit'])
   await matrix.getByRole('rowheader', { name: 'Integrations' }).click()
@@ -173,7 +200,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
   await expect(save).toBeInViewport({ ratio: 1 })
   await page.keyboard.press('Escape')
-  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  const prompt = page.getByRole('alertdialog', { name: 'Save changes?' })
   await expect(prompt).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(prompt).toBeHidden()
@@ -275,11 +302,11 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await page.keyboard.press('Escape')
   await expect(prompt).toBeHidden()
   await expect(dialog.getByRole('switch')).not.toBeChecked()
-  expect(published).toBe(false)
+  expect(published()).toBe(false)
   await save.click()
   await expect(dialog).toHaveCount(0)
   await expect(card).toBeVisible()
-  expect(published).toBe(true)
+  expect(published()).toBe(true)
 })
 
 async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSnapshot['adminActions']>) {
@@ -303,7 +330,7 @@ async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSna
   await page.route('**/api/web/records/User/capabilities', route => route.fulfill({ json: {
     revision, items: [{ id: personId, version: 1, actions: ['read'] }],
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     const items = grant === 'users' ? [row] : []
     ws.onMessage(() => ws.send(JSON.stringify({
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
@@ -351,9 +378,9 @@ const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
 const groupId = '14aa0023-3b4d-46c0-90bb-005a25065ec3'
 const roleId = '78db8740-e59d-477d-870c-03a574281976'
 
-async function directories(page: Page, live = false) {
+async function directories(page: Page, live = false, cardWidth = 640) {
   let revision = '4'.repeat(64)
-  const sockets = new Set<WebSocketRoute>()
+  const sockets = new Set<LiveStream>()
   const actions = ['read']
   const rows = {
     User: [
@@ -372,7 +399,7 @@ async function directories(page: Page, live = false) {
       'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
       'recordViews.User': { tabs: { table: { sort: [{ field: 'login', desc: true }] } } },
     } }, canManage: true, aclRevision: live ? Number(revision[0]) : undefined,
-    personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
+    personal: { revision: 1, values: { cardWidth, 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision, items: Object.keys(rows).map(object => ({ object, navigation: false, actions })),
@@ -403,7 +430,7 @@ async function directories(page: Page, live = false) {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/records/*/layouts/compact', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/*/*/pipeline', route => route.fulfill({ status: 404 }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let object: keyof typeof rows
     let id: string | undefined
@@ -634,7 +661,7 @@ test('an administrator copies a role from its row and edits the copy after a key
   await expect(tasks).not.toBeChecked()
   await tasks.click()
   await editor.getByRole('button', { name: 'Back' }).click()
-  await page.getByRole('dialog', { name: 'Save changes?' }).getByRole('button', { name: 'Yes' }).click()
+  await page.getByRole('alertdialog', { name: 'Save changes?' }).getByRole('button', { name: 'Yes' }).click()
   await expect(editor).toHaveCount(0)
   expect(saved).toBe(true)
   await expect(source).toBeVisible()
@@ -643,7 +670,7 @@ test('an administrator copies a role from its row and edits the copy after a key
 test('user card groups authorized commands and restores keyboard launches after a resize', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.subjectId = selfId
-  await directories(page)
+  await directories(page, false, 880)
   const action = { object: 'User', scope: 'record', placements: ['button'], version: 1 }
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
     { ...action, key: 'check', label: 'Validate user details', button: { position: -100 } },
@@ -656,6 +683,14 @@ test('user card groups authorized commands and restores keyboard launches after 
   const row = header.getByRole('group', { name: 'Record actions' })
   const send = row.getByRole('button', { name: 'Send a welcome message' })
   const more = row.getByRole('button', { name: 'Record actions' })
+  async function checkHeader() {
+    const buttons = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect()
+      return { center: Math.round(box.top + box.height / 2), height: box.height }
+    }))
+    expect(new Set(buttons.map(button => button.center)).size).toBe(1)
+    expect(new Set(buttons.map(button => button.height))).toEqual(new Set([32]))
+  }
   async function checkWide() {
     await expect(send).toBeVisible()
     await expect(more).toHaveCount(0)
@@ -664,17 +699,15 @@ test('user card groups authorized commands and restores keyboard launches after 
     await expect(group.getByRole('button', { name: 'Accounts' })).toBeVisible()
     expect(await row.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual(['Validate user details', 'Roles and groups', 'Accounts', 'Favorite', 'Send a welcome message'])
+    await checkHeader()
   }
   await checkWide()
   await page.setViewportSize({ width: 360, height: 740 })
   await expect(more).toBeVisible()
   await expect(send).toBeHidden()
   await expect(more).toBeInViewport({ ratio: 1 })
-  const centres = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
-    const box = node.getBoundingClientRect()
-    return Math.round(box.top + box.height / 2)
-  }))
-  expect(new Set(centres).size).toBe(1)
+  await checkHeader()
+  await expect(more).toHaveCSS('width', '32px')
   await more.press('Enter')
   await expect(page.getByRole('menuitem', { name: 'Roles and groups' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Accounts' })).toBeVisible()
@@ -772,12 +805,13 @@ test('a user card saves direct role and group tags and confirms administrator ch
     }
   }
   await toggle.click()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  const confirmation = page.getByRole('alertdialog')
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
   await expect(toggle).not.toBeChecked()
   expect(aclRevision).toBe(1)
   for (const action of ['Make administrator', 'Remove administrator']) {
     await toggle.click()
-    await dialog.getByRole('button', { name: action }).click()
+    await confirmation.getByRole('button', { name: action }).click()
     await expect(toggle).toBeChecked({ checked: action === 'Make administrator' })
   }
   expect(aclRevision).toBe(3)

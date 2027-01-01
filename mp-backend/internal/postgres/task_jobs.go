@@ -1,10 +1,13 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +27,7 @@ type taskTicket struct {
 	Revision        int64
 }
 
-var taskScheduleFields = []string{"assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes"}
+var taskScheduleFields = []string{"assignee", "status", "start", "end", "deadline", "repeat", "repeatEvery", "repeatZone", "repeatWeekdays", "repeatNth", "afterCompletion", "repeatUntil", "reminderMinutes", "reminderOffsets"}
 
 type taskSchedule struct {
 	id, assignee, status         string
@@ -32,6 +35,8 @@ type taskSchedule struct {
 	repeatActor                  string
 	start, end, deadline, anchor *time.Time
 	reminder                     *int
+	offsets                      []string
+	pendingReminder              *time.Time
 	afterCompletion, advanced    bool
 	successor                    bool
 	repeat                       tasks.Repeat
@@ -46,6 +51,99 @@ func (s taskSchedule) base() *time.Time {
 		return s.deadline
 	}
 	return s.end
+}
+
+func fixedReminder(raw string) bool {
+	return strings.HasPrefix(raw, "at:") || strings.HasPrefix(raw, "day:")
+}
+
+type taskAlarms struct {
+	next           *time.Time
+	notify, digest bool
+}
+
+// The durable cursor represents one instant, even if a relative and a
+// fixed alarm happen to coincide after rescheduling. A digest at that
+// instant still has its own delivery channel.
+func (s taskSchedule) alarms(after time.Time) (taskAlarms, error) {
+	var result taskAlarms
+	base := s.base()
+	seen := make(map[string]bool, len(s.offsets)+1)
+	consider := func(due time.Time, digest bool) {
+		if due.Equal(after) {
+			if digest {
+				result.digest = true
+			} else {
+				result.notify = true
+			}
+		}
+		if due.After(after) && (result.next == nil || due.Before(*result.next)) {
+			result.next = &due
+		}
+	}
+	if s.reminder != nil {
+		seen[strconv.Itoa(*s.reminder)] = true
+		if base != nil {
+			consider(base.Add(-time.Duration(*s.reminder)*time.Minute), false)
+		}
+	}
+	for i, raw := range s.offsets {
+		invalid := func() error {
+			return &records.FieldError{Object: "Task", Field: "reminderOffsets", Path: "/reminderOffsets/" + strconv.Itoa(i), Code: "invalid_value"}
+		}
+		if seen[raw] {
+			return result, invalid()
+		}
+		seen[raw] = true
+		if day, ok := strings.CutPrefix(raw, "day:"); ok {
+			date, err := time.Parse(time.DateOnly, day)
+			if err != nil || date.Year() < 1 {
+				return result, invalid()
+			}
+			consider(date.Add(8*time.Hour), true)
+			continue
+		}
+		if stamp, ok := strings.CutPrefix(raw, "at:"); ok {
+			const layout = "2006-01-02T15:04:00Z"
+			at, err := time.Parse(layout, stamp)
+			if err != nil || at.Year() < 1 || at.Format(layout) != stamp {
+				return result, invalid()
+			}
+			consider(at, false)
+			continue
+		}
+		minutes, err := strconv.Atoi(raw)
+		if err != nil || minutes < 0 || minutes > 525600 || strconv.Itoa(minutes) != raw {
+			return result, invalid()
+		}
+		if s.reminder == nil {
+			return result, &records.FieldError{Object: "Task", Field: "reminderMinutes", Code: "required"}
+		}
+		if base != nil {
+			consider(base.Add(-time.Duration(minutes)*time.Minute), false)
+		}
+	}
+	return result, nil
+}
+
+// Editing an active schedule should neither replay delivered reminders nor
+// lose the queue's overdue next step. Relative-only schedules restart
+// with a new anchor or assignee. When fixed dates share the cursor, never
+// wind it back via a moved offset and replay a delivered fixed instant.
+func (s taskSchedule) reminderCutoff(c *pendingChange, now time.Time) time.Time {
+	if s.restoring {
+		return now
+	}
+	old, edited := c.Before.Columns["reminderMinutes"]
+	restart := edited && len(old) == 0 || matchesTaskEvent(c, []string{"task_assigned", "task_reopened"}) ||
+		c.affects("start") || s.start == nil && (c.affects("deadline") || s.deadline == nil && c.affects("end"))
+	if c.Action != "update" || restart && !slices.ContainsFunc(s.offsets, fixedReminder) {
+		return time.Time{}
+	}
+	if s.pendingReminder != nil && !s.pendingReminder.After(now) {
+		return s.pendingReminder.Add(-time.Microsecond)
+	}
+	return now
 }
 
 func (t *recordTx) scheduleTasks(preview bool) error {
@@ -76,12 +174,12 @@ func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]s
 		s.id = id
 		s.restoring, s.repeatActor = restoredActors != nil, restoredActors[id]
 		err := t.QueryRow(t.ctx, `SELECT l.version,coalesce(o.`+attr("assigneeId")+`::text,''),o.`+attr("status")+`,
- o.`+attr("start")+`,o.`+attr("end")+`,o.`+attr("deadline")+`,o.`+attr("reminderMinutes")+`,
+ o.`+attr("start")+`,o.`+attr("end")+`,o.`+attr("deadline")+`,o.`+attr("reminderMinutes")+`,o.`+attr("reminderOffsets")+`,s.reminder_at,
  coalesce(o.`+attr("repeat")+`,''),coalesce(o.`+attr("repeatEvery")+`,1),coalesce(o.`+attr("repeatZone")+`,''),
  o.`+attr("repeatWeekdays")+`,coalesce(o.`+attr("repeatNth")+`,0),o.`+attr("repeatUntil")+`,
  coalesce(o.`+attr("afterCompletion")+`,false),s.anchor_at,coalesce(s.advanced,false),coalesce(s.ordinal>0,false)
  FROM `+objectTable("Task")+` o JOIN `+lifecycle+` l USING(id) LEFT JOIN `+taskState+` s USING(id)
- WHERE o.id=$1 AND l.deleted_at IS NULL`, id).Scan(&s.version, &s.assignee, &s.status, &s.start, &s.end, &s.deadline, &s.reminder, &s.repeat.Unit, &s.repeat.Every, &s.repeat.Zone, &s.repeat.Weekdays, &s.repeat.Nth, &s.repeat.Until, &s.afterCompletion, &s.anchor, &s.advanced, &s.successor)
+ WHERE o.id=$1 AND l.deleted_at IS NULL`, id).Scan(&s.version, &s.assignee, &s.status, &s.start, &s.end, &s.deadline, &s.reminder, &s.offsets, &s.pendingReminder, &s.repeat.Unit, &s.repeat.Every, &s.repeat.Zone, &s.repeat.Weekdays, &s.repeat.Nth, &s.repeat.Until, &s.afterCompletion, &s.anchor, &s.advanced, &s.successor)
 		if err != nil {
 			return err
 		}
@@ -93,7 +191,12 @@ func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]s
 }
 
 func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview bool) error {
-	var next, remind time.Time
+	var next time.Time
+	alarms, err := s.alarms(s.reminderCutoff(c, t.evaluationTime))
+	remind := alarms.next
+	if err != nil {
+		return err
+	}
 	base := s.base()
 	if base == nil && (s.repeat.Unit != "" || s.reminder != nil) {
 		// A successor waiting for capacity can retain its series without
@@ -126,19 +229,14 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 			next = candidate
 		}
 	}
-	if base != nil && s.reminder != nil && s.assignee != "" && s.status != "cancelled" && s.status != "completed" {
-		remind = base.Add(-time.Duration(*s.reminder) * time.Minute)
+	if s.assignee == "" || s.status == "cancelled" || s.status == "completed" {
+		remind = nil
 	}
 	if preview {
 		return nil
 	}
-	if s.restoring {
-		if !remind.After(t.evaluationTime) {
-			remind = time.Time{}
-		}
-		if !next.After(t.evaluationTime) || s.repeatActor == "" {
-			next = time.Time{}
-		}
+	if s.restoring && (!next.After(t.evaluationTime) || s.repeatActor == "") {
+		next = time.Time{}
 	}
 	optional := func(v time.Time) *time.Time {
 		if v.IsZero() {
@@ -151,7 +249,7 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
  ON CONFLICT(id) DO UPDATE SET assignee=excluded.assignee,
  seen_at=CASE WHEN old.assignee IS NOT DISTINCT FROM excluded.assignee THEN old.seen_at END,
  generation=excluded.generation,anchor_at=excluded.anchor_at,next_at=excluded.next_at,reminder_at=excluded.reminder_at`,
-		s.id, s.assignee, s.version, s.anchor, optional(next), optional(remind)); err != nil {
+		s.id, s.assignee, s.version, s.anchor, optional(next), remind); err != nil {
 		return err
 	}
 	if !s.restoring && matchesTaskEvent(c, []string{"task_assigned"}) && s.assignee != "" {
@@ -163,7 +261,19 @@ func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview boo
 		kind string
 		due  time.Time
 	}
-	times := []timer{{"repeat", next}, {"reminder", remind}}
+	// next_at is the successor's calendar anchor, not the time to create
+	// it. Finish the current occurrence first, independent of its alarms.
+	var repeatDue time.Time
+	if !next.IsZero() {
+		repeatDue = *cmp.Or(s.deadline, s.end, s.start)
+		if s.status == "completed" {
+			repeatDue = t.evaluationTime
+		}
+	}
+	times := []timer{{"repeat", repeatDue}}
+	if remind != nil {
+		times = append(times, timer{"reminder", *remind})
+	}
 	if !s.restoring && s.deadline != nil && s.assignee != "" && s.status != "completed" && s.status != "cancelled" {
 		due := s.deadline.UTC().Truncate(24 * time.Hour).Add(8 * time.Hour)
 		times = append(times, timer{"digest", due})
@@ -210,22 +320,25 @@ func (r *RecordRepository) RunTaskJob(ctx context.Context, j jobs.Job) (jobs.Ste
 		return jobs.Step{}, err
 	}
 	p := workflowActor(j.SubjectID, ticket.KeyID)
+	var step jobs.Step
 	err := r.runMutation(ctx, p, "Task", func(t *recordTx) error {
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
 		}
-		if err := t.runTaskTicket(ticket); err != nil {
+		step = jobs.Step{Done: true, Processed: 1}
+		if err := t.runTaskTicket(ticket, &step); err != nil {
 			return err
 		}
-		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+		return finishReservedJobTx(ctx, t.Tx, j, step)
 	})
 	if err != nil {
 		return jobs.Step{}, err
 	}
-	return jobs.Step{Done: true, Committed: true}, nil
+	step.Committed = true
+	return step, nil
 }
 
-func (t *recordTx) runTaskTicket(ticket taskTicket) error {
+func (t *recordTx) runTaskTicket(ticket taskTicket, step *jobs.Step) error {
 	var recipient string
 	var next, reminder *time.Time
 	err := t.QueryRow(t.ctx, `SELECT coalesce(assignee::text,''),next_at,reminder_at FROM `+taskState+`
@@ -237,6 +350,7 @@ func (t *recordTx) runTaskTicket(ticket taskTicket) error {
 		return err
 	}
 	ref := records.Ref{Object: "Task", ID: ticket.ID}
+	var digestAt *time.Time
 	switch ticket.Kind {
 	case "repeat":
 		if next == nil {
@@ -247,24 +361,51 @@ func (t *recordTx) runTaskTicket(ticket taskTicket) error {
 		if reminder == nil || recipient == "" {
 			return nil
 		}
-		if _, err = t.Exec(t.ctx, "UPDATE "+taskState+" SET reminder_at=NULL WHERE id=$1", ref.ID); err != nil {
+		// The same leased job wakes up for the next offset. Advance from
+		// the scheduled time, even when a worker caught up after downtime.
+		var s taskSchedule
+		if err = t.QueryRow(t.ctx, `SELECT `+attr("start")+`,`+attr("deadline")+`,`+attr("end")+`,
+ `+attr("reminderMinutes")+`,`+attr("reminderOffsets")+` FROM `+objectTable("Task")+` WHERE id=$1`, ref.ID).
+			Scan(&s.start, &s.deadline, &s.end, &s.reminder, &s.offsets); err != nil {
 			return err
 		}
-		return t.deliverNotification(ref, recipient, "", records.TaskReminder)
+		alarms, err := s.alarms(*reminder)
+		due := alarms.next
+		if err != nil {
+			return err
+		}
+		if due != nil {
+			step.Done, step.NotBefore = false, *due
+		}
+		if _, err = t.Exec(t.ctx, "UPDATE "+taskState+" SET reminder_at=$2 WHERE id=$1", ref.ID, due); err != nil {
+			return err
+		}
+		if alarms.notify {
+			if err := t.deliverNotification(ref, recipient, "", records.TaskReminder); err != nil {
+				return err
+			}
+		}
+		if !alarms.digest {
+			return nil
+		}
+		digestAt = reminder
 	case "digest":
 		if recipient == "" {
 			return nil
 		}
-		// The per-user daily signal opens the authorized digest query. It
-		// contains no counts or labels from any other assignment.
-		tag, err := t.Exec(t.ctx, "INSERT INTO "+taskDigests+"(recipient,day) VALUES($1,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(recipient) DO UPDATE SET day=excluded.day WHERE "+taskDigests+".day<excluded.day", recipient)
-		if err != nil || tag.RowsAffected() == 0 {
+		// Queued tickets have no date and retries can change their due time.
+		// The locked schedule generation still identifies the original deadline.
+		if err := t.QueryRow(t.ctx, "SELECT "+attr("deadline")+" FROM "+objectTable("Task")+" WHERE id=$1", ref.ID).Scan(&digestAt); err != nil {
 			return err
 		}
-		return t.deliverNotification(ref, recipient, "", records.TaskDigest)
 	default:
 		return jobs.ErrPermanent
 	}
+	// The inbox opens today's list. A late job must not claim today's signal.
+	if digestAt == nil || digestAt.UTC().Format(time.DateOnly) != t.evaluationTime.UTC().Format(time.DateOnly) {
+		return nil
+	}
+	return t.deliverNotification(ref, recipient, "", records.TaskDigest)
 }
 
 func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
@@ -370,6 +511,23 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	}
 	if values["repeat"] == nil || values["name"] == nil {
 		return nil, records.ErrForbidden
+	}
+	// Cleared reminder collections are safe to omit when a permission
+	// change masks the field. Never silently drop actual reminders.
+	if offsets, visible := row.Values["reminderOffsets"].([]any); !visible {
+		column := attr("reminderOffsets")
+		empty = append(empty, "("+column+" IS NULL OR "+column+"='[]'::jsonb)")
+	} else {
+		// A fixed day or instant belongs to this occurrence only.
+		var relative []any
+		for _, value := range offsets {
+			if raw, ok := value.(string); ok && !fixedReminder(raw) {
+				relative = append(relative, raw)
+			}
+		}
+		if len(relative) != 0 {
+			values["reminderOffsets"] = relative
+		}
 	}
 	// A new occurrence uses the default if the old priority was retired.
 	if priority, ok := values["priority"].(string); ok {

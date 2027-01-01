@@ -42,6 +42,11 @@ func CheckTransition(previous, next []byte) error {
 		}
 		for name, setting := range old.Settings {
 			next, exists := updated.Settings[name]
+			// Publication converts creation switches and reports retired
+			// exclusions. Only match their exact historical declarations.
+			if !exists && creationDeclaration(key, name, setting, updated) {
+				continue
+			}
 			// The loader converts the retired mode to a persisted-record
 			// predicate. Only the two exact shipped choice lists can migrate.
 			if name == "editability" && next.Kind == "text" &&
@@ -85,6 +90,10 @@ func CheckTransition(previous, next []byte) error {
 				field.Settings["optionSource"] = newField.Settings["optionSource"]
 			}
 			ft := before.FieldTypes[field.Type]
+			if _, legacy := ft.Settings["allowCreate"]; legacy && creationDeclaration(field.Type, "allowCreate", ft.Settings["allowCreate"], after.FieldTypes[field.Type]) {
+				ft.Settings = maps.Clone(ft.Settings)
+				ft.Settings["allowCreateRelation"] = ft.Settings["allowCreate"]
+			}
 			if err := stableSettings(key, name, field.Settings, newField.Settings, &ft); err != nil {
 				return fmt.Errorf("field %s.%s: %w", key, name, err)
 			}
@@ -104,6 +113,23 @@ func CheckTransition(previous, next []byte) error {
 		}
 	}
 	return nil
+}
+
+func creationDeclaration(key, name string, setting metadata.SettingDefinition, updated metadata.FieldType) bool {
+	boolean := metadata.SettingDefinition{Kind: "boolean"}
+	if !reflect.DeepEqual(updated.Settings["allowCreateRelation"], boolean) {
+		return false
+	}
+	switch key {
+	case "parent", "parent_many":
+		if name == "disabledCreateTargets" {
+			return reflect.DeepEqual(setting, metadata.SettingDefinition{Kind: "textList"})
+		}
+	case "relation", "relation_many":
+	default:
+		return false
+	}
+	return name == "allowCreate" && reflect.DeepEqual(setting, boolean)
 }
 
 // A one-time source split can only point to the catalog derived for this
@@ -185,6 +211,9 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			}
 		}
 		if ft == nil {
+			if key == "allowManualCreate" && next == nil && (string(old) == "true" || string(old) == "false") {
+				continue // The object loader renamed this switch to allowCreateManual.
+			}
 			if object == "Task" && key == "taskFieldScopes" {
 				continue // Display scope changes preserve stored values.
 			}

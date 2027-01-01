@@ -30,7 +30,7 @@ export async function refreshTaskViews(client: QueryClient, throwOnError = false
   if (failure) throw failure.reason
 }
 
-const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
+const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'reminderOffsets', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
 export const taskSections = {
   quick: ['name', 'list', 'board', 'stage', 'taskType', 'assignee', 'deadline', 'tags', 'parentTask', 'description'],

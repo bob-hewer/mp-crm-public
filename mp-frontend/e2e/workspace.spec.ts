@@ -1,9 +1,10 @@
-import { expectRoundArrow } from './workspace-fixture'
+import { routeLive, unavailableSnapshots, type LiveStream } from './live-route'
+import { expectEntrySubmit } from './workspace-fixture'
 import { expect, test } from './iam'
-import { expectDanger, expectNonDestructive } from './danger'
+import { expectDanger, expectNonDestructive, resolvedColor } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
-import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
@@ -76,7 +77,7 @@ test('settings and administration keep a single workspace inset when switching p
   await page.goto('/crm/profile')
   await expectStart(area.getByRole('group', { name: 'Avatar' }))
   await navigate('Interface and region')
-  await expectStart(area.getByText(/^These settings apply/))
+  await expectStart(area.getByRole('heading', { name: 'Appearance', exact: true }))
   await navigate('Objects')
   await expectStart(area.locator('header').filter({ hasText: 'New object' }))
   await navigate('Integrations')
@@ -176,8 +177,15 @@ test('an order explains open subtasks before completing or cancelling and lets t
   })
   const alert = page.getByRole('alert')
   for (const name of ['Завершить', 'Отмена']) {
-    await strip.getByRole('button', { name, exact: true }).click()
+    const command = strip.getByRole('button', { name, exact: true })
+    expect(await command.evaluate(button => {
+      const radius = parseFloat(getComputedStyle(button).borderTopLeftRadius)
+      return radius > 0 && radius < button.clientHeight / 2
+    })).toBe(true)
+    await command.click()
     await expect(alert).toHaveText('Есть незакрытые подзадачи.')
+    await expect(alert).toHaveAttribute('data-slot', 'alert')
+    await expect(alert).toHaveAttribute('data-tone', 'error')
     await expect(strip.locator('[aria-current=step]')).toHaveText('work')
     await alert.getByRole('button', { name: 'Скрыть сообщение' }).click()
   }
@@ -199,7 +207,7 @@ test('moving commands into the card menu leaves the list menu and existing widge
       ],
     }] },
   } }))
-  const label = 'Confirm shipment and send the customer a notification'
+  const label = 'Confirm shipment and notify the customer'
   const action = { key: 'ship', object: 'Order', version: 1, scope: 'record', label, placements: ['button'] }
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [action] } }))
   await page.goto('/crm/Order/record/' + id)
@@ -267,7 +275,7 @@ for (const operation of ['delete', 'archive'] as const) {
     await expectDanger(remove)
     await expect(remove.locator('svg.tabler-icon-trash')).toBeVisible()
     await remove.click()
-    const confirmation = page.getByRole('dialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
+    const confirmation = page.getByRole('alertdialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
     await expect(confirmation).toContainText('Note × 2')
     await expectDanger(confirmation.getByRole('button', { name: 'Confirm' }), 'background-color')
     await expectNonDestructive(confirmation.getByRole('button', { name: 'Cancel' }))
@@ -520,6 +528,8 @@ test('a dedicated comment column keeps the composer below the thread until the l
   await post('Long comment '.repeat(500), 3)
   await expect(articles.first()).not.toBeInViewport()
   await expect(form).toBeInViewport({ ratio: 1 })
+  // EntryFrame shrinks back from the multiline draft after the post.
+  await expect.poll(() => form.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
   const bottom = (await thread.boundingBox())!
   const input = (await form.boundingBox())!
   expect(bottom.y + bottom.height - input.y - input.height).toBeCloseTo(8, 0)
@@ -628,7 +638,7 @@ test('the card field picker publishes a related placement and reads its live val
     saved = { ...body, version: 1 }
     return route.fulfill({ json: saved })
   })
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -687,7 +697,7 @@ test('the card follows the live window order and keeps its size when paging and 
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions })) },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let record: string | undefined
     let count = 0
     socket.onMessage(message => {
@@ -729,14 +739,14 @@ test('the card follows the live window order and keeps its size when paging and 
   await editLayout(page)
   await first.getByRole('link', { name: 'First' }).click()
   await expect(title).toHaveValue('First')
-  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
+  await expect(page.getByRole('alertdialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await next.click()
   await expect(title).toHaveValue('Second')
   await expect(layoutActions(page)).toBeVisible()
   await addSummarySection(page)
   await first.getByRole('link', { name: 'First' }).click()
   await expect(title).toHaveValue('First')
-  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
+  await expect(page.getByRole('alertdialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await expect(card.locator('[data-layout-section="1"]')).toContainText('Summary')
   await finishLayout(page, 'Cancel')
   await expect(card.locator('[data-layout-section="1"]')).toHaveCount(0)
@@ -1042,7 +1052,7 @@ test('a read-only heading wraps at most twice and keeps the full value accessibl
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, fields: { ...fields, name: { ...fields.name, update: false } },
   } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
@@ -1091,12 +1101,13 @@ test('imported table defaults and creation form use the current schema', async (
   const filters = (await page.locator('[data-shell=filters]').boundingBox())!
   expect(bounds.y).toBe(filters.y + filters.height + 5)
   for (const side of ['left', 'right']) {
-    await expect(frame).toHaveCSS('border-top-' + side + '-radius', '8px')
-    await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
+    await expect(frame).toHaveCSS('border-top-' + side + '-radius', '10px')
+    await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '10px')
   }
-  expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderWidth)).toBe('0px 1px 1px')
+  expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderWidth)).toBe('1px')
+  await expect(page.locator('[data-shell=views]')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await expect(area.locator('.shell-inset')).toHaveCSS('background-color',
-    await page.locator('[data-shell=views]').evaluate(node => getComputedStyle(node).backgroundColor))
+    await frame.locator('table').evaluate(node => getComputedStyle(node).backgroundColor))
   await page.getByRole('tab', { name: 'Table' }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
@@ -1260,7 +1271,7 @@ test('creation uses one draft across reload and switches to the saved card', asy
   await page.reload()
   await expect(title).toHaveValue('Second')
   await card.getByRole('button', { name: 'Close', exact: true }).click()
-  const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  const discard = page.getByRole('alertdialog', { name: 'Delete this draft and all of its changes?' })
   await discard.getByRole('button', { name: 'Cancel' }).click()
   await expect(title).toHaveValue('Second')
   await save.click()
@@ -1294,7 +1305,7 @@ test('closing a new record in layout mode still asks before discarding unsaved d
   const card = page.getByRole('region', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   const close = card.getByRole('button', { name: 'Close', exact: true })
-  const leave = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Delete this draft and all of its changes?' })
   await expect(title).toBeVisible()
   await editLayout(page)
   await title.fill('Unsaved subject')
@@ -1531,6 +1542,8 @@ test('tag choices stay open and catalog changes reach a second card without losi
 
   await peer.getByRole('button', { name: 'Add tag' }).click()
   const input = peer.getByRole('combobox')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveCSS('animation-name', 'tag-input-in')
   await input.fill('Del')
   await tags.getByRole('button', { name: 'Add tag' }).click()
   await tags.getByRole('combobox').fill('Delivery')
@@ -1584,7 +1597,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     await route.fulfill({ json: { revision: 'r', items: rows.filter(row => ids.includes(row.id))
       .map(({ id, version }) => ({ id, version, actions: id === third ? ['read'] : actions })) } })
   })
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       const body = JSON.parse(String(message))
@@ -1592,7 +1605,10 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
       const items = rows.filter(row => !body.id || row.id === body.id)
       const send = () => socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
         page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
-      if (body.id === second) sendSnapshot = send
+      if (body.id === second) sendSnapshot = () => {
+        rows[1].version++
+        send()
+      }
       else send()
     })
   })
@@ -1627,8 +1643,8 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     requestAnimationFrame(sample)
     return watch
   })
-  // The loaded table version lets the incoming session request grants
-  // in parallel with its first snapshot, even when paging via the header.
+  // The table already cached grants for version 1. A newer snapshot
+  // must wait for its own grants before replacing the current card.
   const pending = page.waitForRequest(request => request.url().endsWith('/capabilities') &&
     request.postDataJSON().ids.join() === second)
   if (source === 'table') await page.getByRole('table').getByRole('link', { name: 'Second', exact: true }).click()
@@ -1636,8 +1652,8 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
   await expect.poll(() => !!sendSnapshot).toBe(true)
   await expect(title).toHaveValue('First')
   expect(await title.evaluate(node => !!node.closest('[inert]'))).toBe(true)
-  await pending
   sendSnapshot()
+  await pending
   await expect(more).toBeVisible()
   expect(await more.evaluate(node => !!node.closest('[inert]'))).toBe(true)
   await expect(title).toHaveValue('First')
@@ -1846,7 +1862,7 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   const order = { id, version: 1, values: { name: 'First', headline: 'Recording' } }
   const headerFields = ['name', 'status', 'priority', 'deadline']
   let updateRoot: (() => void) | undefined
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let cursor = 0
     let row: typeof root | typeof order = order
@@ -2367,6 +2383,7 @@ test('layout keeps linear fields full width with small editable labels and acces
   await tools.getByRole('button', { name: 'Subject', pressed: false }).click()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
+  const fieldMenu = page.locator('[data-layout-tools=field]')
   const tile = section.locator('[data-placement=name]')
   for (const field of [tile, subject]) {
     const original = field.getByText('Subject', { exact: true })
@@ -2378,6 +2395,8 @@ test('layout keeps linear fields full width with small editable labels and acces
     expect(await field.boundingBox()).toEqual(before)
     await original.click()
     const input = field.getByRole('textbox', { name: 'Field label on this card' })
+    // A previous menu finishing its exit must not take focus from this field.
+    await expect(fieldMenu).toHaveCount(0)
     await expect(input).toBeFocused()
     expect(await input.evaluate(font)).toBe(size)
     expect(await field.boundingBox()).toEqual(before)
@@ -2385,19 +2404,24 @@ test('layout keeps linear fields full width with small editable labels and acces
     await input.press('Escape')
     await expect(original).toBeVisible()
     const menu = field.locator('[data-layout-menu=field]')
-    const expectTransparentMenu = async () => {
-      await expect(menu).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      await expect(menu.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-    }
+    const surface = await resolvedColor(menu, 'var(--secondary)')
+    const expectMenuFrame = () => expect(menu.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await original.hover()
-    await expectTransparentMenu()
+    await expect(menu).toHaveCSS('background-color', surface)
+    await expectMenuFrame()
     await menu.hover()
     await expect(menu.locator('svg')).toHaveCSS('opacity', '1')
-    await expectTransparentMenu()
+    await expect(menu).not.toHaveCSS('background-color', surface)
+    await expectMenuFrame()
+    const triggerBox = await menu.boundingBox()
     await menu.click()
+    await expect(fieldMenu).toHaveAttribute('data-expanding-menu', 'vertical')
+    expect(await menu.boundingBox()).toEqual(triggerBox)
     const rename = page.getByRole('menuitem', { name: 'Rename', exact: true })
     await rename.hover()
-    await expectTransparentMenu()
+    await expect(menu).toHaveCSS('background-color', surface)
+    await expect(menu).toHaveCSS('filter', 'opacity(0)')
+    await expectMenuFrame()
     await rename.click()
     await expect(input).toBeFocused()
     await input.fill(field === tile ? 'Tile name' : 'Main name')
@@ -2580,7 +2604,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
   await expect(tab('Extended')).toBeVisible()
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(card).toHaveCount(0)
-  await expect(page.getByRole('dialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
+  await expect(page.getByRole('alertdialog', { name: 'Leave without saving changes?' })).toHaveCount(0)
   await expect(page).toHaveURL('/crm/Order')
   expect(stored).toBeUndefined()
   expect(attempts).toBe(0)
@@ -2680,7 +2704,7 @@ test('quick filters combine saved conditions without changing columns and save o
     return route.fulfill({ json: created, status: 201 })
   })
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3426,12 +3450,21 @@ test('the docked composer grows upwards for files and text even on a full card',
   const form = panel.locator('form')
   const editor = form.getByRole('textbox', { name: 'Record comment' })
   const send = form.getByRole('button', { name: 'Send', exact: true })
-  const bounds = () => form.evaluate(node => {
+  const bounds = () => form.evaluate(async node => {
+    // Measure the expanded form after the editor and action buttons settle.
+    await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished))
     const { top, bottom } = node.getBoundingClientRect()
     return { top, bottom }
   })
   await expect(editor).toBeVisible()
   await expect(page.getByRole('button', { name: 'Data 9' })).toBeVisible()
+  await editor.focus()
+  await expectEntrySubmit(send, false)
+  const attach = form.getByRole('button', { name: 'Attach files' })
+  await expect(attach).toHaveCSS('height', '32px')
+  await expect(form.getByRole('button', { name: 'Formatting' })).toHaveCSS('height', '32px')
+  await editor.blur()
+  await expect(send).toBeHidden()
   const closed = await bounds()
   const file = await page.evaluateHandle(() => {
     const data = new DataTransfer()
@@ -3445,7 +3478,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   expect(attached.bottom).toBe(closed.bottom)
   expect(attached.top).toBeLessThan(closed.top)
   await expect(send).toBeInViewport({ ratio: 1 })
-  await expectRoundArrow(send)
+  await expectEntrySubmit(send, true)
   await editor.press('Shift+Enter')
   const multiline = await bounds()
   expect(multiline.bottom).toBe(closed.bottom)
@@ -3464,8 +3497,8 @@ test('the docked composer grows upwards for files and text even on a full card',
   for (let i = 0; i < 5; i++) await editor.dispatchEvent('drop', { dataTransfer: file })
   await expect(form.getByText('demo.zip')).toHaveCount(7)
   await expect(send).toBeInViewport({ ratio: 1 })
-  await expectRoundArrow(send)
-  await expect(form.getByRole('button', { name: 'Attach files' })).toBeInViewport({ ratio: 1 })
+  await expectEntrySubmit(send, true)
+  await expect(attach).toBeInViewport({ ratio: 1 })
 })
 
 test('comments retry the same submission and history shows both values in the card', async ({ page }) => {
@@ -3574,6 +3607,7 @@ test('a saved card restarts the primary inset on each change without interruptin
   await expect(marked).toHaveCount(0)
   row.values.stage = 'review'
   row.version++
+  await unavailableSnapshots(page, 'Order', 'fixture-session-csrf')
   publish('reconnect')
   await expect(stage).toContainText('review')
   expect(await marked.count()).toBe(0)
@@ -3586,7 +3620,7 @@ test('shows live discussion viewers and sends only field focus using the open ca
   await page.route('**/api/web/records/User/' + peer + '*', route => route.fulfill({
     json: { id: peer, version: 1, values: { name: 'Alex' } },
   }))
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+  await routeLive(page, ws => ws.onMessage(message => {
     const body = JSON.parse(String(message))
     if ('field' in body) return void reported.push(body)
     ws.send(JSON.stringify({
@@ -3744,7 +3778,7 @@ test('dynamic filter combines the current user with a saved comparison to a rela
     preferences: { version: 1, favorites: [favorite] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3845,7 +3879,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
     ...schema, object: 'Artist', fields: { name: title, qty: { ...quantity, settings: { label: 'Plays' } }, artist },
   } }))
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3866,9 +3900,8 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
   await expect(firstGroup.getByRole('combobox', { name: 'Field', exact: true })).toHaveCount(1)
   await expect(firstGroup.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
   await expect(modal.getByRole('combobox', { name: 'Add related fields' })).toHaveCount(0)
-  const widths = await firstGroup.locator('[data-field-type]').evaluateAll(fields =>
-    fields.map(field => field.getBoundingClientRect().width))
-  expect(widths.slice(-3)).toEqual([320, 160, 320])
+  await expect.poll(() => firstGroup.locator('[data-field-type]').evaluateAll(fields =>
+    fields.slice(-3).map(field => field.getBoundingClientRect().width))).toEqual([320, 160, 320])
   await choose('Match', 'OR')
   await expect(modal.getByRole('group', { name: 'OR' })).toBeVisible()
   const root = modal.getByRole('group', { name: 'OR', exact: true })
@@ -3935,7 +3968,7 @@ test('filter switches between the literal, a compatible field and two independen
     ] } })
   })
   let filter: unknown
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -3994,7 +4027,7 @@ async function liveCard(page: Page, snapshot: () => { version: number }) {
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: [{ id, version: snapshot().version, actions: [...actions, 'relate'] }] },
   }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let cursor = 0
     const send = (relations?: string[] | 'reconnect') => socket.send(JSON.stringify(relations === 'reconnect' ? { type: 'unavailable' } : {
@@ -4040,7 +4073,7 @@ async function expectTintedHeading(title: Locator) {
 }
 
 async function expectRelationActionStyle(button: Locator, toggle: Locator) {
-  const icon = button.locator('svg')
+  const icon = button.locator('svg:visible')
   const bounds = (await button.boundingBox())!
   const color = await toggle.evaluate(element => getComputedStyle(element).color)
   const border = () => button.evaluate(element => getComputedStyle(element, '::after').opacity)
@@ -4078,7 +4111,8 @@ async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
   await expectRelationActionStyle(button, toggle)
   expect([bounds.width, bounds.height]).toEqual([24, 24])
   const glyph = (await button.locator('svg').boundingBox())!
-  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
+  expect(glyph.x + glyph.width / 2).toBeCloseTo(bounds.x + bounds.width / 2)
+  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2)
   expect([glyph.width, glyph.height]).toEqual([14, 14])
   expect(await button.boundingBox()).toEqual(bounds)
 }
@@ -4189,7 +4223,8 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
-  const unlink = table.getByRole('button', { name: 'Unlink Bob' })
+  await table.getByRole('button', { name: 'More relation actions · Bob' }).click()
+  const unlink = page.getByRole('menuitem', { name: 'Unlink' })
   await expectNonDestructive(unlink)
   await unlink.click()
   await expect.poll(() => version).toBe(3)
@@ -4256,6 +4291,18 @@ test('related table menus save personal columns independently and preview shared
     await closeChoices()
   }
   await expect(columns).toHaveText(['Subject', 'Stage'])
+  const viewport = table.locator('..')
+  await viewport.evaluate(node => { node.style.width = '155px' })
+  await expect.poll(() => viewport.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+  for (const end of [false, true]) {
+    const overflow = await viewport.evaluate((node, end) => {
+      node.scrollLeft = end ? node.scrollWidth : 0
+      return node.scrollHeight - node.clientHeight
+    }, end)
+    expect(overflow).toBe(0)
+    await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  }
+  await viewport.evaluate(node => { node.style.width = '' })
   await menu.click()
   await hide('Stage')
   await expect(columns).toHaveText(['Subject'])
@@ -4450,6 +4497,15 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.setViewportSize({ width: 400, height: 310 })
   await expectBoardFit(modal)
   await expect(modal.getByText('Anna', { exact: true })).toBeInViewport()
+  // The viewport fits the dialog. Columns keep their width and scroll inside it.
+  const board = modal.getByRole('region', { name: 'Kanban', exact: true })
+  const lastLane = board.locator('[data-column]').last()
+  await expect(lane).toHaveCSS('width', '340px')
+  await expect(lastLane).not.toBeInViewport()
+  await board.hover()
+  await page.mouse.wheel(await board.evaluate(node => node.scrollWidth), 0)
+  await expect(lastLane).toBeInViewport({ ratio: 1 })
+  await expectBoardFit(modal)
   await expect(modal.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
   await page.setViewportSize({ width: 1280, height: 720 })
   await modal.getByRole('button', { name: 'Calendar', exact: true }).click()
@@ -4749,6 +4805,7 @@ for (const concurrent of [false, true, 'minimal', 'early', 'late', 'conflict'] a
   row.values.hours = 6
   row.version++
   cursor++
+  await unavailableSnapshots(page, 'Order', 'fixture-session-csrf')
   publish('reconnect')
   await expect(table.locator('tfoot')).toContainText('Sum · 6')
   await expect(table.locator('tbody').getByText('6', { exact: true })).toBeVisible()
@@ -4986,6 +5043,12 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(table).toBeVisible()
   await expect(header).toHaveCSS('background-color', refreshed)
   expect(await corners()).toEqual(edited)
+  await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  const viewport = await table.evaluate(node => {
+    const pane = node.parentElement!
+    return [pane.clientHeight, pane.scrollHeight]
+  })
+  expect(viewport).toEqual([81, 81])
   const toggle = heading.getByRole('button', { name: 'People', exact: true })
   const expandButton = heading.getByRole('button', { name: 'Expand People' })
   await page.mouse.move(0, 0)
@@ -5025,11 +5088,35 @@ test('adds a to-many table and creates a linked record with the version of the o
   const moreRect = (await more.boundingBox())!
   const expandRect = (await expandButton.boundingBox())!
   expect(createRect.height).toBe(expandRect.height)
-  expect([moreRect.width, moreRect.height]).toEqual([expandRect.width, expandRect.height])
+  expect(moreRect.height).toBe(expandRect.height)
+  const plus = create.locator('svg:visible')
+  const arrow = more.locator('svg:visible')
+  const icon = (await arrow.boundingBox())!
+  const divider = createRect.x + createRect.width
+  expect(icon.x - divider).toBe(6)
+  expect(moreRect.x + moreRect.width - icon.x - icon.width).toBe(8)
+  expect((await plus.boundingBox())!.x - createRect.x).toBe(5)
+  await expect(create).toHaveCSS('padding-inline-end', '12px')
+  for (const [button, side] of [[create, 'borderStartStartRadius'], [more, 'borderStartEndRadius']] as const) {
+    const radius = await button.evaluate((node, side) => parseFloat(getComputedStyle(node, '::after')[side]), side)
+    expect(radius).toBeGreaterThanOrEqual(createRect.height / 2)
+  }
   expect(createRect.y).toBeCloseTo(expandRect.y)
   expect(moreRect.y).toBeCloseTo(expandRect.y)
-  for (const action of [create, more]) await expect(action.locator('svg')).toHaveCSS('height', '14px')
-  expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
+  for (const glyph of [plus, arrow]) await expect(glyph).toHaveCSS('height', '14px')
+  expect(moreRect.x - divider).toBeLessThanOrEqual(1)
+  // Resize the widget without changing the card's active layout.
+  await section.evaluate(node => { node.style.width = '245px' })
+  try {
+    await expect(create).toHaveCSS('width', '28px')
+    await expect(split).toHaveCSS('width', '56px')
+    const start = (await split.boundingBox())!.x
+    expect((await plus.boundingBox())!.x - start).toBe(8)
+    expect((await arrow.boundingBox())!.x - start).toBe(34)
+    await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  } finally {
+    await section.evaluate(node => { node.style.removeProperty('width') })
+  }
   await more.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await page.mouse.move(0, 0)
@@ -5123,7 +5210,7 @@ for (const [view, source, target] of [
     await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: {
       revision: 'r', items: [{ id: person.id, version: 1, actions: ['read'] }],
     } }))
-    await page.routeWebSocket('**/api/web/live', ws => {
+    await routeLive(page, ws => {
       let selection = 0
       ws.onMessage(message => {
         const request = JSON.parse(String(message))
@@ -5617,7 +5704,8 @@ test('a related draft node can be edited after reload and unlinked before commit
   await modal.getByRole('textbox', { name: 'Subject' }).fill('Edited member')
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Edited member')).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Edited member' }).click()
+  await table.getByRole('button', { name: 'More relation actions · Edited member' }).click()
+  await page.getByRole('menuitem', { name: 'Unlink' }).click()
   await rejectOrderSave(page, card, 4)
   await expect.poll(() => removed).toBe(true)
   await expect(table.getByText('Edited member')).toHaveCount(0)
@@ -5684,7 +5772,7 @@ for (const mode of ['panel', 'dialog'] as const) {
     await page.route('**/api/web/records/Company/capabilities', route => route.fulfill({ json: {
       revision: 'r', items: [{ id: company, version: 1, actions: ['read'] }],
     } }))
-    await page.routeWebSocket('**/api/web/live', socket => {
+    await routeLive(page, socket => {
       let cursor = 0
       socket.onMessage(message => {
         const request = JSON.parse(String(message))
@@ -5961,7 +6049,7 @@ async function cardWithDescription(page: Page, { paragraphs = 0, calculated = fa
     content: Array.from({ length: paragraphs }, (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: 'Line ' + (i + 1) }] })),
   } } : null
   const row = { id, version: 1, values: { headline: 'Order', name: 'First', stage: 'new', checklist: [], description, tags: [] } }
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let count = 0
     socket.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return
@@ -6421,9 +6509,11 @@ test('long card description scrolls from fields through text to sticky tabs and 
   const comment = card.getByRole('textbox', { name: 'Record comment' })
   await comment.click()
   await expect.poll(async () => (await measure()).chat).toBeLessThan(start.chat)
-  const writing = await measure()
-  expect(writing.first).toBe(middle.first)
-  expect(writing.height).toBe(middle.height - (middle.chat - writing.chat))
+  // The comment composer animates to its final height after gaining focus.
+  await expect.poll(async () => {
+    const writing = await measure()
+    return { first: writing.first, gap: writing.chat - writing.height }
+  }).toEqual({ first: middle.first, gap: middle.chat - middle.height })
   await comment.blur()
   await expect.poll(measure).toEqual(middle)
   await page.mouse.move(point.x, point.y)
@@ -6532,7 +6622,7 @@ test('comment edits and deletion reach a second reader and retain replies after 
   let version = 1
   let remaining = true
   let invalidate: (() => void) | undefined
-  await reader.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(reader, ws => {
     let selection = 0
     let cursor = 0
     ws.onMessage(message => {
@@ -6604,7 +6694,7 @@ test('comment edits and deletion reach a second reader and retain replies after 
     const button = thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' })
     await expectDanger(button)
     await button.click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Delete comment' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete comment' }).click()
   }
   await remove('Corrected')
   for (const tab of [page, reader]) {
@@ -6642,7 +6732,7 @@ test('card history keeps relation details after filtering and distinguishes an u
   const rows = [id, next.id].map(id => ({ id, version: 1, values: { name: 'Payment' } }))
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: { revision: 'r',
     items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const body = JSON.parse(String(message))
@@ -6697,7 +6787,8 @@ test('a retained incompatible selection in a nested draft blocks creation until 
   await expect(table.getByText('Retained member')).toBeVisible()
   await expect(save).toBeDisabled()
   await expect(card.getByRole('alert').first()).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Retained member' }).click()
+  await table.getByRole('button', { name: 'More relation actions · Retained member' }).click()
+  await page.getByRole('menuitem', { name: 'Unlink' }).click()
   await expect(save).toBeEnabled()
   await expect(card.getByRole('alert')).toHaveCount(0)
 })
@@ -6705,7 +6796,7 @@ test('a retained incompatible selection in a nested draft blocks creation until 
 
 test('retires a revoked card once and leaves the list subscribed', async ({ page }) => {
   let reads = 0
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+  await routeLive(page, socket => socket.onMessage(message => {
     if (JSON.parse(String(message)).id === id) {
       reads++
       socket.send(JSON.stringify({ type: 'revoked' }))

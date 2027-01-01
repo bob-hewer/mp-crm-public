@@ -8,7 +8,8 @@ import {
 } from '@tabler/icons-react'
 import { useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ControlPortalContext, popupSurface } from './control-portal'
+import { menuRow, menuSurface } from '../components/ui/dropdown-menu'
+import { ControlPortalContext } from './control-portal'
 
 type Kind = 'paragraph' | 'heading' | 'bulletList' | 'orderedList' | 'taskList' | 'blockquote' | 'codeBlock' | 'horizontalRule'
 export type BlockLabels = (key: Kind | 'insertBlock' | 'moveBlock') => string
@@ -84,11 +85,11 @@ function useSuggestionMenu<Item>(title: string, renderItem: (item: Item) => Reac
     attributes: menu ? { 'aria-controls': id, 'aria-activedescendant': id + '-' + menu.index } : undefined,
     popup: menu && createPortal(
       <div ref={list} role="listbox" id={id} aria-label={title}
-        className={`z-40 max-h-[min(18rem,45dvh)] max-w-[95vw] overflow-auto overscroll-contain rounded-md p-1 text-sm ${popupSurface}`}
+        className={`${menuSurface} z-40 max-h-[min(18rem,45dvh)]! max-w-[95vw] overscroll-contain wrap-anywhere`}
         onMouseDown={event => event.preventDefault()}>
         {menu.options.items.map((item, index) => (
           <div role="option" key={index} id={id + '-' + index} aria-selected={menu.index === index}
-            className="flex min-h-control-sm cursor-pointer items-center gap-2 rounded px-2 aria-selected:bg-accent/10 hover:bg-elevated"
+            className={`${menuRow} aria-selected:bg-maia-accent aria-selected:text-accent-foreground hover:bg-maia-accent`}
             onClick={() => menu.options.command(item)}>
             {renderItem(item)}
           </div>

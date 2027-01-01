@@ -1,5 +1,7 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { resolvedColor } from './danger'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
 import type { Definition, Manager, Policy } from '../src/workspace/builder-model'
@@ -8,7 +10,7 @@ const revision = 'a'.repeat(64)
 
 test.beforeEach(async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await routeLive(page, ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: true,
@@ -39,18 +41,29 @@ test('a settings reader searches catalogs and translations independently without
   const expand = page.getByRole('button', { name: 'Search', exact: true })
   await page.goto('/crm/settings/metadata')
   await expect(page).toHaveURL('/crm/settings')
+  const pages = page.getByRole('navigation', { name: 'Record pages' })
+  await expect(pages).toContainText('Total records 2')
   await page.getByRole('tab', { name: 'Archived' }).click()
+  await expect(pages).toContainText('Total records 1')
   await expect(page.getByRole('row', { name: /Contract/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Restore object|New object|Transfer configuration/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Object actions|New object|Transfer configuration/ })).toHaveCount(0)
   await open('Catalogs')
   await expand.click()
   await search.fill('CUSTOMERLEVEL')
   await expect(page.getByRole('row', { name: /Levels/ })).toBeVisible()
+  await expect(pages.getByRole('combobox', { name: 'Records per page' })).toContainText('50')
   await search.fill('repeat')
   await expect(page.getByRole('row', { name: /Levels/ })).toHaveCount(0)
   await page.getByRole('row', { name: /Tags.*Returning/ }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await page.evaluate(() => {
+    document.addEventListener('transitionrun', event => {
+      if (event.target instanceof Element && event.target.matches('[data-field-type=long_text] [data-field-caption] > label')) {
+        document.documentElement.dataset.captionMotion = event.propertyName
+      }
+    })
+  })
   await open('Translations')
   await expect(search).toHaveValue('')
   await search.fill('сДЕлкИ')
@@ -59,6 +72,8 @@ test('a settings reader searches catalogs and translations independently without
   const title = page.getByRole('textbox', { name: 'label', exact: true })
   await expect(title).toHaveValue('Сделка')
   await expect(title).not.toBeEditable()
+  await expect(page.locator('[data-field-type=long_text] [data-field-caption] > label').first()).toHaveCSS('translate', 'none')
+  expect(await page.locator('html').getAttribute('data-caption-motion')).toBeNull()
   await expect(page.getByRole('button', { name: /^(Save|Cancel|Reset ·)/ })).toHaveCount(0)
   await open('Catalogs')
   await expect(search).toHaveValue('repeat')
@@ -120,8 +135,9 @@ test('archived field search stays with its object and restoration preserves the 
   await expect(fields).toHaveAttribute('aria-selected', 'true')
   await expect(archive).toBeChecked()
   await expect(search).toHaveValue('referen')
+  await row.getByRole('button', { name: 'Field actions · Contract number' }).click()
   const saved = await saveDeal(page, { tab: 'Fields', change: () =>
-    row.getByRole('button', { name: 'Restore field · Contract number' }).click() })
+    page.getByRole('menuitem', { name: 'Restore field' }).click() })
   expect(saved.fields).toEqual({ ...definition.fields, reference: { ...field, settings: { ...field.settings, archived: false } } })
   await expect(row).toHaveCount(0)
   await archive.click()
@@ -523,8 +539,30 @@ test('shared options support reordering, localized edits and Enter in the persis
   await moving.locator('[data-option-key]').dragTo(first, { targetPosition: { x: 16, y: 4 } })
   await expect(first).toHaveAttribute('data-record', 'review')
   const dialog = page.getByRole('dialog', { name: 'Shared list' })
-  await expect(dialog).toHaveCSS('width', '640px')
+  await expect(dialog).toHaveCSS('width', '688px')
+  const picker = moving.getByRole('group', { name: 'Color and icon · review' })
+  const bounds = (await picker.boundingBox())!
+  const glyphs = await picker.locator('button > span').evaluateAll(nodes => nodes.map(node => {
+    const { left, right } = node.getBoundingClientRect()
+    return { left, right }
+  }))
+  expect(glyphs).toHaveLength(2)
+  expect(bounds).toMatchObject({ width: 74, height: 32 })
+  const divider = bounds.x + bounds.width / 2
+  expect(glyphs[0].left - bounds.x).toBe(11)
+  expect(bounds.x + bounds.width - glyphs[1].right).toBe(11)
+  expect(divider - glyphs[0].right).toBe(8)
+  expect(glyphs[1].left - divider).toBe(8)
+  const line = moving.locator('[data-field-entry]').filter({ has: page.getByRole('textbox', { name: 'Value' }) })
+  const value = line.getByRole('textbox')
+  await expect(moving.locator('[data-field-caption]')).toHaveCount(0)
+  await expect(line).toHaveCSS('box-shadow', 'none')
+  await value.hover()
+  await expect(line).toHaveCSS('box-shadow', /-1px/)
+  await value.focus()
+  await expect(line).toHaveCSS('box-shadow', /-2px/)
   await moving.getByRole('button', { name: 'Choose color' }).click()
+  await expect(page.getByRole('button', { name: 'rose' })).toBeVisible()
   await page.getByRole('button', { name: 'rose' }).click()
   await moving.getByRole('button', { name: 'Choose icon' }).click()
   await page.getByRole('combobox', { name: 'Search icons' }).fill('star')
@@ -532,12 +570,19 @@ test('shared options support reordering, localized edits and Enter in the persis
   await expect(dialog.getByRole('combobox', { name: 'Option labels' })).toHaveCount(0)
   const appearance = dialog.getByRole('combobox', { name: 'Appearance' })
   await appearance.click()
+  for (const shape of ['Badge', 'Pill']) {
+    for (const variant of ['Soft', 'Subtle']) {
+      const tag = page.getByRole('option', { name: shape + ' · ' + variant }).locator('.tag-frame')
+      await expect(tag).toHaveCSS('border-width', '0px')
+      await expect(tag).toHaveCSS('--border-width-action', variant === 'Subtle' ? '1px' : '0px')
+    }
+  }
   const pill = page.getByRole('option', { name: 'Pill · Soft' })
   await expect(pill.locator('.tag-frame')).toHaveText('Pill · Soft')
   await pill.click()
   await expect(appearance.locator('.tag-frame')).toHaveText('Pill · Soft')
   await expect(moving.locator('.tag-frame svg')).toBeVisible()
-  await moving.getByRole('textbox', { name: 'Value' }).fill('Under review')
+  await value.fill('Under review')
   await expect(moving.locator('.tag-frame')).toHaveText('Under review')
   const key = dialog.getByRole('textbox', { name: 'Option key' }).last()
   const name = dialog.getByRole('textbox', { name: 'Value' }).last()
@@ -546,6 +591,7 @@ test('shared options support reordering, localized edits and Enter in the persis
   await expect(add).toBeDisabled()
   await expect(add).toHaveText('')
   await key.fill('inQueue-2')
+  await expect(dialog.locator('[data-option-key] [data-field-entry]').last()).toHaveCSS('box-shadow', /-2px/)
   await expect(add).toBeDisabled()
   await name.fill('Waiting')
   await expect(add).toBeEnabled()
@@ -651,8 +697,12 @@ test('search keeps a new object draft until cancellation or successful creation'
   const name = page.getByRole('textbox', { name: 'Singular name' })
   await name.fill('Deal')
   await page.getByRole('textbox', { name: 'Object key' }).fill('Deal')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(save.locator('svg')).toBeVisible()
+  await expect(save).toHaveCSS('padding-inline-start', '6px')
+  await expect(save).toHaveCSS('padding-inline-end', '15px')
   await searchProfile(page)
-  await page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('alertdialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' }).click()
   await expect(name).toHaveValue('Deal')
   const { settings } = await saveDeal(page)
   expect(settings.label).toBe('Deal')
@@ -673,6 +723,9 @@ test('card opening matrix publishes independent settings and restores them on re
   await page.getByRole('textbox', { name: 'Ключ объекта', exact: true }).fill('Deal')
   await page.getByRole('textbox', { name: 'Название в единственном числе' }).fill('Сделка')
   const matrix = page.getByRole('table', { name: 'Открытие карточки' })
+  await expect(matrix).toHaveCSS('caption-side', 'top')
+  await expect(matrix.getByRole('row').first()).toHaveCSS('border-bottom-width', '0px')
+  await expect(matrix.getByRole('combobox').first()).toHaveCSS('padding-inline-start', '16px')
   await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи', 'Из календаря', 'Из канбана'])
   await expect(matrix.getByRole('rowheader')).toHaveText(['Открыть запись', 'Создать запись'])
   const panel = 'Боковая'
@@ -716,7 +769,7 @@ test('ownership and calendar switches are independent and reserve their field ke
   await calendar.click()
   await expect(calendar).toBeChecked()
   const owner = page.getByRole('switch', { name: 'Ответственный', exact: true })
-  const group = page.getByRole('switch', { name: 'Группа', exact: true })
+  const group = page.getByRole('switch', { name: 'Группы доступа', exact: true })
   await owner.click()
   await expect(group).not.toBeChecked()
   await group.click()
@@ -726,11 +779,15 @@ test('ownership and calendar switches are independent and reserve their field ke
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await input('Название поля').fill('Ссылка')
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  const invalid = dialog.getByRole('alert').filter({ hasText: 'Недопустимый ключ поля' })
   for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames',
     'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline']) {
     await input('Ключ поля').fill(key)
     await apply.click()
-    await expect(dialog.getByText('Недопустимый ключ поля')).toBeVisible()
+    await expect(invalid).toBeVisible()
+    // A previous validation message must not satisfy the next submission.
+    await invalid.getByRole('button', { name: 'Скрыть сообщение' }).click()
+    await expect(invalid).toHaveCount(0)
   }
   await input('Ключ поля').fill('reference')
   await apply.click()
@@ -1043,7 +1100,7 @@ test('published conditions follow unsaved required changes in English', async ({
   const hidden = dialog.getByRole('switch', { name: 'Hidden globally' })
   await hidden.click()
   await expect(visible).toBeDisabled()
-  await expect(dialog.getByText('Hidden takes priority over this rule.')).toBeVisible()
+  await expect(dialog.getByText('Hidden takes priority over this rule.')).toHaveCount(0)
   await hidden.click()
   await visible.click()
   await expect(dialog.getByRole('heading', { name: 'Hidden if' })).toBeVisible()
@@ -1086,7 +1143,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(left.getByRole('textbox', { name })).toHaveValue('Контакт')
   await expect(right.getByRole('textbox', { name: key })).toHaveValue('invoices')
   await expect(right.getByRole('textbox', { name })).toHaveValue('Счета')
-  expect((await dialog.boundingBox())!.width).toBe(980)
+  expect((await dialog.boundingBox())!.width).toBe(1008)
   expect((await left.boundingBox())!.x).toBeLessThan((await middle.boundingBox())!.x)
   expect((await middle.boundingBox())!.x).toBeLessThan((await right.boundingBox())!.x)
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -1123,7 +1180,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await page.keyboard.press('Escape')
   await expect(right.getByRole('textbox', { name })).toHaveValue('Отмена')
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Сохранить изменения?' }).getByRole('button', { name: 'Нет' }).click()
+  await page.getByRole('alertdialog', { name: 'Сохранить изменения?' }).getByRole('button', { name: 'Нет' }).click()
   await expect(dialog).toHaveCount(0)
   expect(saves()).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
@@ -1195,7 +1252,7 @@ test('configures a relation from both objects, retaining manual captions and end
   })
 })
 
-test('configures polymorphic creation once for all targets and keeps the reverse direction independent', async ({ page }) => {
+async function enablePolymorphicCreation(page: Page) {
   const parent = (key: string, label: string): Definition => ({
     settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreateRelation: false } } },
     relations: { [key]: { targets: ['Item'], inverseOf: 'owner' } },
@@ -1209,7 +1266,7 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   const { dialog, left, creation, cascade, apply, saves } = await relationBuilder(page, objects)
   const create = left.getByRole('switch', { name: creation })
   const remove = left.getByRole('switch', { name: cascade })
-  async function open(object: string) {
+  async function open(object: 'Item' | 'Order' | 'Project') {
     await page.goto('/crm/settings/' + object)
     await page.getByRole('tab', { name: 'Связи', exact: true }).click()
     await page.getByRole('cell', { name: object === 'Item' ? 'Родитель' : 'Позиции', exact: true }).click()
@@ -1224,10 +1281,19 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   await expect.poll(saves).toBe(1)
   expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreateRelation: true })
   expect(objects.Project.fields?.items.settings?.allowCreateRelation).toBe(false)
+  return { open, create, remove, apply, saves, objects }
+}
+
+test('configures polymorphic creation once for all targets', async ({ page }) => {
+  const { open, create } = await enablePolymorphicCreation(page)
   await open('Order')
   await expect(create).toBeChecked()
   await open('Project')
   await expect(create).toBeChecked()
+})
+
+test('keeps reverse creation and cascade independent of polymorphic creation', async ({ page }) => {
+  const { open, create, remove, apply, saves, objects } = await enablePolymorphicCreation(page)
   await open('Item')
   await expect(create).not.toBeChecked()
   await expect(remove).not.toBeChecked()
@@ -1246,6 +1312,7 @@ test('configures polymorphic creation once for all targets and keeps the reverse
   await expect.poll(saves).toBe(3)
   expect(objects.Order.fields?.lines.settings?.allowCreateRelation).toBe(false)
   expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: false })
+  expect(objects.Item.fields?.owner.settings?.allowCreateRelation).toBe(true)
 })
 
 async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
@@ -1424,14 +1491,19 @@ test('object autosave reports a failed write with a retry and one confirmed resu
   async function checkNotice(tone: 'error' | 'success') {
     const notice = tone === 'error' ? error : success
     await expect(notice).toHaveCount(1)
-    await expect(notice.locator('svg').first()).toBeVisible()
+    const icon = notice.locator('svg').first()
+    await expect(icon).toBeVisible()
     const workspace = (await area.boundingBox())!
     const box = (await notice.boundingBox())!
     expect(Math.abs(workspace.x + workspace.width / 2 - box.x - box.width / 2)).toBeLessThan(2)
     expect(box.y - workspace.y).toBeLessThan(45)
-    const [red, green, , alpha] = await notice.evaluate(node => {
+    const surface = await resolvedColor(notice, 'var(--card)')
+    const text = await resolvedColor(notice, tone === 'error' ? 'var(--destructive)' : 'var(--card-foreground)')
+    await expect(notice).toHaveCSS('background-color', surface)
+    await expect(notice).toHaveCSS('color', text)
+    const [red, green, , alpha] = await icon.evaluate(node => {
       const ctx = document.createElement('canvas').getContext('2d')!
-      ctx.fillStyle = getComputedStyle(node).backgroundColor
+      ctx.fillStyle = getComputedStyle(node).color
       ctx.fillRect(0, 0, 1, 1)
       return [...ctx.getImageData(0, 0, 1, 1).data]
     })
@@ -1512,7 +1584,7 @@ test('cancelling a stored type change leaves a reviewable draft with retry and d
   await page.goto('/crm/settings/Deal')
   const name = page.getByRole('textbox', { name: 'Singular name' })
   await name.fill('Sale')
-  const confirmation = page.getByRole('dialog', { name: 'Change stored result type?' })
+  const confirmation = page.getByRole('alertdialog', { name: 'Change stored result type?' })
   const cancel = confirmation.getByRole('button', { name: 'Cancel' })
   await cancel.click()
   const failure = page.getByRole('alert')
@@ -1523,7 +1595,7 @@ test('cancelling a stored type change leaves a reviewable draft with retry and d
   await cancel.click()
   expect(requests).toBe(2)
   await failure.getByRole('button', { name: 'Refresh' }).click()
-  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
+  await page.getByRole('alertdialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await expect(name).toHaveValue('Deal')
   await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(page).toHaveURL('/crm/profile')
@@ -1595,7 +1667,7 @@ test('two object editors merge independent choices and require review before rep
   await using context = await browser.newContext({ baseURL })
   const other = await context.newPage()
   await iam.attach(other)
-  await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  await routeLive(other, ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
   let version = 0
   let stale = 0
@@ -1848,7 +1920,7 @@ test('object and field access publish role rows together and keep a failed draft
   await read('Editors · Cost').click()
   await choose('Own')
   await fields.click()
-  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  const prompt = page.getByRole('alertdialog', { name: 'Save changes?' })
   await expect(prompt.getByRole('button')).toHaveText(['No', 'Yes'])
   await page.keyboard.press('Escape')
   await expect(prompt).toBeHidden()
@@ -1961,7 +2033,7 @@ test('object permissions survive a cancelled search and release navigation once 
   await read.click()
   await page.getByRole('option', { name: 'All', exact: true }).click()
   await searchProfile(page)
-  const cancel = page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' })
+  const cancel = page.getByRole('alertdialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' })
   await expect(cancel).toBeVisible()
   await cancel.click()
   await expect(read).toContainText('All')
@@ -2021,7 +2093,7 @@ test('correcting an incomplete object name keeps the editor open after a blocked
   await expect(page).toHaveURL('/crm/settings/Deal')
   await name.fill('')
   await page.getByRole('button', { name: 'Object manager' }).click()
-  const discard = page.getByRole('dialog', { name: 'Discard changes?' })
+  const discard = page.getByRole('alertdialog', { name: 'Discard changes?' })
   await discard.getByRole('button', { name: 'No' }).click()
   await expect(name).toHaveValue('')
   await page.getByRole('button', { name: 'Object manager' }).click()

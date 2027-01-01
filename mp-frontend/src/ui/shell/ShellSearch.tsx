@@ -1,3 +1,4 @@
+import { ComboboxContent } from '../../components/ui/combobox'
 import { Combobox } from '@base-ui/react/combobox'
 import { IconArrowRight, IconSearch, IconX } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -5,7 +6,7 @@ import { ButtonControl, dialogSecondary, InputControl } from '../ActionControls'
 import { itemClasses } from '../ChoiceControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { defaultAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import { Modal } from '../Modal'
 import { filterRecords, searchTerm, useSearchLabels, type SearchRecord } from './search-data'
 
@@ -83,7 +84,7 @@ export function SearchDialog({ dark, locale, title, close, actions, children }: 
 }) {
   const t = useSearchLabels(locale)
   return <Modal open onClose={close} title={title}>
-    <div className="flex h-[min(var(--shell-search-max-height,30rem),85dvh)] w-[min(48rem,92vw)] flex-col gap-3 p-3">
+    <div className="flex h-[min(var(--shell-search-max-height,30rem),85dvh)] w-[min(48rem,92vw)] max-w-full flex-col gap-3">
       {/* Let the dialog focus the first interactive result or search field before the header buttons. */}
       {children}
       <div className="order-first flex items-center justify-between gap-2">
@@ -219,9 +220,9 @@ export function SearchCombobox<Row extends Match>({
       </Combobox.InputGroup>
       {popup ? <Combobox.Portal container={portal}>
         <Combobox.Positioner align="start" sideOffset={4} className="z-20">
-          <Combobox.Popup className={`flex max-h-[min(var(--available-height),var(--shell-search-max-height))] w-[min(var(--available-width),var(--shell-search-width))] flex-col rounded-md p-1 ${popupSurface}`}>
+          <ComboboxContent className={`flex max-h-[min(var(--available-height),var(--shell-search-max-height))] w-[min(var(--available-width),var(--shell-search-width))] flex-col p-1`}>
             {suggestions}
-          </Combobox.Popup>
+          </ComboboxContent>
         </Combobox.Positioner>
       </Combobox.Portal> : expanded && suggestions}
     </Combobox.Root>

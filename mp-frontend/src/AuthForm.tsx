@@ -175,7 +175,7 @@ export function AuthForm(props: Props) {
   const signingIn = mode === 'login'
   const resetting = mode === 'reset'
   const title = i18n._(resetting ? 'auth.resetTitle' : signingIn ? 'auth.loginTitle' : mode === 'setup' ? 'auth.setupTitle' : 'auth.invitationTitle')
-  const field = { dark, standalone: true, outline: 'always', widthUnits: 'full' } as const
+  const field = { dark, standalone: true, widthUnits: 'full' } as const
 
   function recheck(key: keyof Problems, form: HTMLFormElement | null) {
     if (!form || !problems[key]) return
@@ -217,7 +217,7 @@ export function AuthForm(props: Props) {
   return (
     <FieldSet usage="admin" locale={i18n.locale} placeAction={(kind, size, button) =>
       <FormAction target={kind === 'help' ? help : actions} size={size}>{button}</FormAction>}>
-      <form method="post" noValidate onSubmit={onSubmit} aria-busy={busy} aria-labelledby={titleId}
+      <form method="post" data-fixed-labels={resetting ? undefined : ''} noValidate onSubmit={onSubmit} aria-busy={busy} aria-labelledby={titleId}
         className="@container relative grid w-full min-w-0 grid-cols-1 gap-6">
         {/* Leave room for pinned field messages as the available caption width shrinks. */}
         <div className="grid min-w-0 grid-cols-1 gap-6 @max-[15rem]:gap-10 @max-[12rem]:gap-14">

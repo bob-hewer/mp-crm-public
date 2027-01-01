@@ -27,7 +27,6 @@ export function WorkflowEventConditions({ value, combined, change, ...context }:
   const { conditions, events } = value
   const replace = (conditions: EventCondition[]) => change({ ...sources, conditions })
   return <>
-    {conditions && <p className="col-span-full! text-sm">{w('matchOnce')}</p>}
     {rows.map((condition, index) => {
       const controls = <ConditionFields key={index} {...context} value={condition} eventPicker={conditions ? 'single' : combined ? 'multiple' : undefined}
         change={next => conditions ? replace(rows.map((item, i) => i === index ? next : item)) : change({ ...sources, ...next })} />

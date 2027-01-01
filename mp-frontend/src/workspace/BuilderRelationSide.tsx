@@ -31,7 +31,7 @@ export function BuilderRelationSide({ dark, object, objects, revision,
   const visible = !(settings.hidden ?? setting(published, 'hidden')?.value) && !(settings.archived ?? setting(published, 'archived')?.value)
   return <>
     <div className="grid min-w-0 gap-2.5">
-      {published || !editable ? <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed /> :
+      {published || !editable ? <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} /> :
         <TextEntry dark={dark} label={b('fieldKey')} description={b('invalidField')} issue={keyIssue}
           value={key} change={key => change({ key })} />}
       {rename ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={label => change({ label })}

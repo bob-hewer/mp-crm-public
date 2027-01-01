@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -22,7 +23,7 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
   const checks: unknown[] = []
   const writes: unknown[] = []
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(message => {
       if ('field' in JSON.parse(String(message))) return

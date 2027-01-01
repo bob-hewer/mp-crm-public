@@ -23,12 +23,13 @@ export function LocaleAvailability<T extends string>({ dark, label, fallback, it
   </CrmField>
 }
 
-export function LocaleChoice<T extends string>({ dark, label, fallback, items, labels, value, change }: Choices<T> & {
-  value?: string; change: (code?: T) => void
+export function LocaleChoice<T extends string>({ dark, label, fallback, items, labels, value, change, required }: Choices<T> & {
+  value?: string; change: (code?: T) => void; required?: boolean
 }) {
   const { t } = useLabels(dark)
-  return <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label}>
-    {control => <ComboboxControl {...control} width="full" items={['$none', ...items]} value={value ?? '$none'}
+  return <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label} required={required}>
+    {control => <ComboboxControl {...control} width="full" items={required ? items : ['$none', ...items]}
+      value={value ?? (required ? null : '$none')}
       itemToStringLabel={code => code === '$none' ? fallback : labels[code] ?? code} emptyLabel={t('empty')}
       onValueChange={next => { if (next) change(items.find(item => item === next)) }} />}
   </CrmField>

@@ -1,3 +1,4 @@
+import { RowActionMenu } from './ActionMenu'
 import { IconUnlink, IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { avatarInitials } from '../record-images'
@@ -199,9 +200,10 @@ function TableSample({ t, dark, disabled, records, onCreate }: SampleProps & {
             create={{ open: () => create(true), pending: false }} />
           const table = <RecordTable data={values} rowId={record => record.id ?? record.label} label={title} emptyLabel={t('empty')}
             columns={[{ accessorKey: 'label', header: t('fullName') }]}
-            rowActions={remove ? { label: t('unlink'), render: record => record.id && (
-              <ButtonControl label={t('unlink') + ' ' + record.label} appearance={action} iconOnly leading={<IconUnlink />}
-                onClick={() => remove(record)} />
+            rowActions={remove ? { label: t('relationActions'), floating: true, render: record => record.id && (
+              <RowActionMenu label={t('relationActions') + ' · ' + record.label} items={[
+                { id: 'unlink', label: t('unlink'), icon: <IconUnlink />, onClick: () => remove(record) },
+              ]} />
             ) } : undefined} />
           if (expanded) return <Modal open onClose={() => expand(false)} title={title}>
             <div className="w-[94vw]">

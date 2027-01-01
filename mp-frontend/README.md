@@ -21,6 +21,12 @@ Standalone Vite has no API proxy. Without the Go identity service the entry page
 
 Compose mounts the source, translations, public assets, HTML entry and Vite configuration. Rebuild after dependency changes. Run `bash scripts/dev/test-down.sh` from the repository root to stop the project and retain its data.
 
+### shadcn/ui
+
+The [component configuration](components.json) selects Base Maia. Run `pnpm exec shadcn info` from this directory to inspect the preset. Preview a registry update with `pnpm exec shadcn add button --diff`. Keep the [CRM adapters](../docs/architecture/CLIENT_RUNTIME.md#component-conventions) for field state, sizing, keyboard navigation and portal placement when adapting generated files.
+
+The optional [shadcn MCP server](https://ui.shadcn.com/docs/mcp) runs as `pnpm exec shadcn mcp` in this directory. For explicit Base Maia lookups use `@maia/button` or `@maia/tabs`. The default registry can return Radix metadata in MCP clients. The application runs independently of MCP.
+
 ## Connected routes
 
 | Route | Current behavior |

@@ -37,7 +37,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
   const width = actions ? 'min-w-0 grow basis-32' : 'shrink-0'
   const frame = controlProps(appearance, 'button')
   const ink = accent ? 'text-(color:--section-ink)!' : 'text-content!'
-  const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent!
+  const classes = `h-auto! w-full justify-start! text-start whitespace-normal! bg-transparent! border-0! px-inset-sm! gap-gutter-sm!
     ${textClasses(sectionHeading)} font-bold! leading-normal! ${ink}`
   const minHeight = height ?? 'var(--spacing-control-sm)'
   const standalone = thread === 'column'
@@ -88,7 +88,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
       <Collapsible.Trigger render={
         <ButtonControl label={title} appearance={appearance} iconSize="xs" data-field-view={actions ? '' : undefined}
           onMouseDown={thread ? event => event.preventDefault() : undefined}
-          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! before:absolute before:inset-0' : ''} ${hover}`}
+          className={`group/section ${classes} ${counter ? 'w-auto! min-w-0 pe-0! translate-none! before:absolute before:inset-0' : ''} ${hover}`}
           style={{ minHeight }}
           leading={<IconChevronRight stroke={2.5} className={arrow} />} />
       } />
@@ -100,7 +100,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
       open={open} onOpenChange={disclosure?.change}
       aria-label={standalone ? title : undefined} data-thread={thread}
       className={thread ? 'group/thread flex max-h-full min-h-0 flex-col' : 'group/card-section'}>
-      <div data-section-heading="" className={(actions ? 'flex min-w-0 flex-wrap items-center gap-1 ' : '') +
+      <div data-section-heading="" className={(actions ? '@container flex min-w-0 flex-wrap items-center gap-1 ' : '') +
         (open === false ? 'rounded-lg' : 'rounded-t-lg')}
         style={accent ? {
           '--section-accent': accent,

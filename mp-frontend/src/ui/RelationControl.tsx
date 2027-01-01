@@ -1,3 +1,4 @@
+import { ComboboxItem } from '../components/ui/combobox'
 import { Button } from '@base-ui/react/button'
 import { Combobox } from '@base-ui/react/combobox'
 import { Field } from '@base-ui/react/field'
@@ -64,7 +65,7 @@ export function RelationTableCount({ count, dark, expandLabel, disabled, onExpan
     <span>{count}</span>
     <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, ...relationHeadingSize, dark, variant: 'ghost', tone: 'content' }}
       className="relation-heading-action shrink-0"
-      iconOnly leading={<IconArrowsMaximize className="-translate-y-px" />}
+      iconOnly leading={<IconArrowsMaximize className="size-full" />}
       label={expandLabel} disabled={disabled} onClick={onExpand} />
   </span>
 }
@@ -81,15 +82,15 @@ export function RelationTableActions({ appearance, expanded, pick, create, attac
   const action = expanded ? appearance : { ...appearance, ...relationHeadingSize }
   if (!create) return <ButtonControl className={expanded ? undefined : 'relation-heading-action'}
     appearance={{ ...action, variant: action.variant === 'none' ? 'ghost' : action.variant }}
-    leading={<IconLink />} label={attachLabel} onClick={pick} />
+    leading={<IconLink className="size-full" />} collapse={{ below: 'sm' }} label={attachLabel} onClick={pick} />
   const segment = expanded
     ? { ...action, variant: 'subtle' as const }
     : { ...action, variant: 'ghost' as const, border: { ...action.border, alpha: 0 } }
   return <ControlGroup appearance={segment} segmentBorders={expanded ? undefined : false}>
-    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} onClick={() => create.open()}
-      disabled={create.pending} className={expanded ? 'data-disabled:opacity-100!' : 'relation-heading-action after:rounded-s-md!'} />
+    <ButtonControl appearance={segment} label={createLabel} leading={<IconPlus />} collapse={{ below: 'sm' }} onClick={() => create.open()}
+      disabled={create.pending} className={expanded ? 'data-disabled:opacity-100!' : 'relation-heading-action'} />
     <ActionMenu appearance={segment} label={moreLabel}
-      className={expanded ? undefined : `relation-heading-action after:rounded-e-md! before:absolute before:-start-px
+      className={expanded ? undefined : `relation-heading-action before:absolute before:-start-px
         before:inset-y-1.5 before:border-s before:border-current before:opacity-20`}
       items={[{ id: 'attach', label: attachLabel, icon: <IconLink />, onClick: pick }]} />
   </ControlGroup>
@@ -190,7 +191,7 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
       ? options.renderMemberLabel?.(value.id, value.label) : undefined}
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
     accent={accent}
-    appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
+    appearance={{ dark, variant: shape === 'pill' ? tagDefaults.variant : 'soft', tone, border: defaultAppearance.border,
       size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
 }
@@ -579,13 +580,13 @@ function RelationEditor(props: Single | Multiple) {
     <ComboboxPopup emptyLabel={labels.empty}>
       <Combobox.List className="max-h-64 overflow-y-auto overscroll-contain">
         {(option: Option) => (
-          <Combobox.Item key={recordKey(option)} value={option} disabled={option.id === null && option.command?.pending}
+          <ComboboxItem key={recordKey(option)} value={option} disabled={option.id === null && option.command?.pending}
             className={itemClasses(appearance)}>
             {option.id === null
               ? <><IconPlus aria-hidden />{option.label}</>
               : option.id && <RecordLabel record={option} dark={appearance.dark} size="2xs"
                   object={polymorphic?.objects.find(item => item.key === option.object)} />}
-          </Combobox.Item>
+          </ComboboxItem>
         )}
       </Combobox.List>
     </ComboboxPopup>

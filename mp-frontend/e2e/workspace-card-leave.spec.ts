@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page, Route } from '@playwright/test'
 import { expect, test } from './iam'
 import { actions, columnWorkspace, fields, id, orderCardModes, schema, setupWorkspace } from './workspace-fixture'
@@ -47,7 +48,7 @@ async function showOrders(page: Page, mode: Mode = 'table') {
   } }))
   let refresh!: () => void
   let revoke!: () => void
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     let cursor = 0
     let record: string | undefined
@@ -254,7 +255,7 @@ for (const [status, message] of [
       const refresh = card.getByRole('button', { name: 'Refresh', exact: true })
       await expect(refresh).toBeVisible()
       await refresh.click()
-      const prompt = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+      const prompt = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
       await prompt.getByRole('button', { name: 'Leave without saving' }).click()
       await expect(title).toHaveValue('First')
       expect(changes).toHaveLength(1)
@@ -389,7 +390,7 @@ for (const back of [false, true]) test('deleting a linked card skips duplicate p
   } }))
   const requests: string[] = []
   const closed: string[] = []
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let record: string | undefined
     let selection = 0
     socket.onClose(() => { if (record) closed.push(record) })

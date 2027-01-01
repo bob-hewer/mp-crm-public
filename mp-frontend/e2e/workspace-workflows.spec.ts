@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import type { Definition, Step } from '../src/workspace/workflow-model'
 import { expect, test } from './iam'
@@ -128,7 +129,7 @@ test('an action editor can save from the creation link without reading automatio
   await expect(dialog.getByLabel('Process key')).toHaveCount(0)
   await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill('review')
   await dialog.getByRole('button', { name: 'Close' }).click()
-  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  const prompt = page.getByRole('alertdialog', { name: 'Save changes?' })
   await expect(prompt.getByRole('button')).toHaveText(['No', 'Yes'])
   await prompt.getByRole('button', { name: 'Yes' }).click()
   await expect(dialog).toHaveCount(0)
@@ -458,7 +459,7 @@ async function configureOrders(page: Page, ids: string[] = []) {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
   const items = ids.map((id, i) => ({ id, version: 3, values: { name: 'Order ' + (i + 1) } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const { query } = JSON.parse(String(message))
@@ -643,6 +644,10 @@ test('saved card orders record launches with system commands and blocks a repeat
     await gate
     return route.fulfill({ status: 202, json: { id: run, version: 2 } })
   })
+  await page.route('**/api/web/actions/inactive/*', route => {
+    requests.push(new URL(route.request().url()).pathname)
+    return route.abort()
+  })
   await page.goto('/crm/Order/record/' + orderId)
   const card = page.getByRole('region', { name: 'Record' })
   const row = card.getByRole('group', { name: 'Record actions' })
@@ -659,6 +664,10 @@ test('saved card orders record launches with system commands and blocks a repeat
   await expect(inactive).toBeDisabled()
   await inactive.hover()
   await expect(page.getByRole('tooltip')).toContainText('No active automation or webhook uses this action.')
+  await page.mouse.down()
+  await page.mouse.up()
+  await inactive.press('Enter')
+  await expect(menu).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0)
   expect(requests).toEqual([])
@@ -835,7 +844,15 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   const background = diagram.locator('.react-flow__background')
   const light = await background.evaluate(element => getComputedStyle(element).backgroundColor)
   const original = (await end.boundingBox())!
-  await diagram.getByRole('button', { name: 'Отдалить' }).click()
+  const zoomOut = diagram.getByRole('button', { name: 'Отдалить' })
+  const controls = diagram.getByRole('group').filter({ has: page.getByRole('button', { name: 'Отдалить' }) }).getByRole('button')
+  await expect(controls).toHaveCount(4)
+  expect(await controls.evaluateAll(buttons => buttons.map(button => {
+    const box = button.getBoundingClientRect()
+    const icon = button.querySelector('svg')!.getBoundingClientRect()
+    return [icon.left - box.left, box.right - icon.right]
+  }))).toEqual([[11, 8], [7, 7], [7, 7], [8, 11]])
+  await zoomOut.click()
   await expect.poll(async () => (await end.boundingBox())!.width).toBeLessThan(original.width)
   const bounds = (await diagram.boundingBox())!
   const before = (await end.boundingBox())!
@@ -1036,7 +1053,7 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await expect(header).not.toContainText(/Draft revision|Active version|Published version is current/)
   await expect(dot).toHaveClass(/bg-green-500/)
   await expect(publish).toBeDisabled()
-  await publish.hover()
+  await page.locator('[data-slot=tooltip-trigger]').filter({ has: publish }).hover()
   await expect(page.getByRole('tooltip')).toHaveText('Published version is current')
   await expect(save).toBeDisabled()
   const seconds = page.getByLabel('Seconds', { exact: true })
@@ -1179,7 +1196,7 @@ test('workflow graph edits survive search and Back until saved or explicitly dis
   await seconds.fill('77')
   await page.getByRole('combobox', { name: 'Global search' }).fill('Profile')
   await page.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   await expect(leave).toBeVisible()
   await leave.getByRole('button', { name: 'Cancel' }).click()
   await expect(seconds).toHaveValue('77')
@@ -1775,7 +1792,7 @@ test('configures a named button for selected records without loading the API inp
   await caption.fill(button.label)
   await pair.getByRole('button', { name: 'Choose color' }).click()
   const palette = page.getByRole('group', { name: 'Colors', exact: true })
-  await expect(palette.getByRole('button')).toHaveCount(20)
+  await expect(palette.getByRole('button')).toHaveCount(18)
   await palette.getByRole('button', { name: button.color, exact: true }).click()
   await pair.getByRole('button', { name: 'Choose icon' }).click()
   await page.getByRole('option', { name: 'No icon', exact: true }).click()
@@ -1815,8 +1832,9 @@ test('configures a named button for selected records without loading the API inp
   expect(graphs).toEqual([])
   await page.route('**/api/web/actions', route => route.fulfill({ json: {
     items: [{ key: row.key, version: row.revision, ...settings },
-      { key: 'menu', version: 1, ...settings, button: { label: 'More orders', placement: 'menu' } }],
+      { key: 'menu', version: 1, ...settings, button: { label: 'More orders', color: 'rose', placement: 'menu' } }],
   } }))
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('/crm/Order')
   const table = page.getByRole('table')
   const launch = page.getByRole('button', { name: button.label, exact: true })
@@ -1825,8 +1843,41 @@ test('configures a named button for selected records without loading the API inp
   await expect(launch.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
   await expect(launch).toHaveText('')
   await expect(page.getByRole('button', { name: 'More orders' })).toHaveCount(0)
-  await page.getByRole('group').filter({ has: launch }).last().getByRole('button', { name: 'Actions', exact: true }).click()
-  await expect(page.getByRole('menuitem', { name: 'More orders' })).toBeVisible()
+  const bar = page.locator('[data-shell=views]')
+  const options = bar.getByRole('button', { name: 'View options' })
+  const height = (await bar.boundingBox())!.height
+  await options.click()
+  const direct = page.getByRole('menuitem', { name: 'More orders' })
+  await direct.hover()
+  await expect(direct).toBeFocused()
+  await expect(direct.locator('.truncate')).toHaveCSS('color', await direct.evaluate(node => getComputedStyle(node).color))
+  await expect(direct.locator('svg')).toHaveCSS('color', await direct.evaluate(node => getComputedStyle(node).color))
+  await page.keyboard.press('Escape')
+  await bar.evaluate(node => { node.style.width = '268px' })
+  await expect(launch).toBeHidden()
+  await expect(bar.getByRole('button', { name: 'Export' })).toBeHidden()
+  expect((await bar.boundingBox())!.height).toBe(height)
+  await options.click()
+  const action = page.getByRole('menuitem', { name: button.label })
+  await expect(action).toBeVisible()
+  await expect(action.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
+  await action.hover()
+  await expect(action).toBeFocused()
+  const shades = await action.evaluate((node, background) => {
+    const canvas = document.createElement('canvas').getContext('2d')!
+    return [background, getComputedStyle(node.querySelector('.truncate')!).color, getComputedStyle(node.querySelector('svg')!).color].map(color => {
+      canvas.fillStyle = color
+      canvas.fillRect(0, 0, 1, 1)
+      return [...canvas.getImageData(0, 0, 1, 1).data]
+    })
+  }, background)
+  expect(shades[1]).toEqual(shades[0])
+  expect(shades[2]).toEqual(shades[0])
+  const items = await page.getByRole('menuitem').allTextContents()
+  expect(items.slice(-3)).toEqual(['Export', button.label, 'More orders'])
+  await page.keyboard.press('Escape')
+  await bar.evaluate(node => { node.style.width = '' })
+  await expect(launch).toBeVisible()
 })
 
 test('a standalone global action appears disabled with a hint until subscribed', async ({ page, iam }) => {
@@ -2024,7 +2075,7 @@ test('the action edit link protects unfinished parameters until the user discard
   await expect(dialog.getByRole('button', { name: 'Publish' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  const confirm = page.getByRole('dialog', { name: 'Save changes?' })
+  const confirm = page.getByRole('alertdialog', { name: 'Save changes?' })
   await expect(confirm.getByRole('button', { name: 'Yes' })).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(parameter).toHaveValue('Destination')
@@ -2112,11 +2163,14 @@ test('the automation list publishes, stops, resumes and deletes the current vers
   await expect(activity).toBeChecked()
   expect(changes).toEqual([{ revision: 1, published: 0, active: true }, { revision: 1, published: 1, active: false },
     { revision: 2, published: 0, active: true, resumeVersion: 1 }])
-  const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
+  const actions = page.getByRole('button', { name: 'Actions · Ship order' })
+  await actions.click()
+  const remove = page.getByRole('menuitem', { name: 'Delete automation' })
   await expectDanger(remove)
   await remove.click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(deleted).toBe(false)
+  await actions.click()
   await remove.click()
   const confirm = page.getByRole('button', { name: 'Delete automation', exact: true })
   await expectDanger(confirm, 'background-color')
@@ -2268,7 +2322,7 @@ test('a parallel split with independent exits needs no join and confirms removin
   await expect(diagram.locator('[data-id="fork:branch1"]')).toBeVisible()
   await expect(diagram.locator('[data-id="first:next"]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Remove step' }).click()
-  await expect(page.getByRole('dialog', { name: 'Delete all parallel branches and their steps?' })).toBeVisible()
+  await expect(page.getByRole('alertdialog', { name: 'Delete all parallel branches and their steps?' })).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(diagram.locator('[data-id="second"]')).toBeVisible()
   await page.getByRole('button', { name: 'Publish', exact: true }).click()
@@ -2709,7 +2763,12 @@ test('one click on a global command without parameters starts it and reports wit
   await dialog.getByRole('button', { name: 'Close' }).click()
   await bolt.click()
   await sync.click()
-  await expect(page.getByText('This action is no longer available.')).toBeVisible()
+  const message = page.getByText('This action is no longer available.')
+  const warning = page.getByRole('alert').filter({ has: message })
+  await expect(message).toBeVisible()
+  await expect(message).toBeInViewport({ ratio: 1 })
   await expect(bolt).toHaveCount(0)
+  await warning.getByRole('button', { name: 'Close' }).click()
+  await expect(warning).toHaveCount(0)
   expect(requests).toEqual(['/api/web/actions/sync/run', '/api/web/actions/sync/run'])
 })

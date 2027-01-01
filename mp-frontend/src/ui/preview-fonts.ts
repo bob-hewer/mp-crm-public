@@ -3,7 +3,7 @@ export const fonts = [
   { name: 'Commissioner', family: 'font-commissioner' },
   { name: 'Geologica', family: 'font-geologica' },
   { name: 'Rubik', family: 'font-rubik' },
-  { name: 'Nunito Sans', family: 'font-sans' },
+  { name: 'Nunito Sans', family: 'font-nunito-sans' },
   { name: 'Montserrat', family: 'font-montserrat' },
   { name: 'IBM Plex Sans', family: 'font-ibm-plex-sans' },
   { name: 'Source Sans 3', family: 'font-source-sans-3' },

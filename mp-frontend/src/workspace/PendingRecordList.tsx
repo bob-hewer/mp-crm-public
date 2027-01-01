@@ -19,8 +19,7 @@ export function ListDimensionsProvider({ children }: { children: ReactNode }) {
   return <ListDimensions value={dimensions}>{children}</ListDimensions>
 }
 
-// On narrow panes the actions can wrap onto a second line. Reserve that
-// space until the next object supplies its own actions.
+// Reserve the previous bar height until the next object supplies its actions.
 export function useViewBarHeight(pending = false) {
   const dimensions = useContext(ListDimensions)
   return useCallback((bar: HTMLDivElement | null) => {
@@ -48,7 +47,7 @@ export function TableSurface({ children }: { children: ReactNode }) {
     }
   }, [dimensions])
   return <div ref={mount} className="group/surface relative isolate flex min-h-0 flex-1 flex-col">
-    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border-x border-b border-record-divider bg-surface
+    <div aria-hidden data-table-backdrop="" className="pointer-events-none absolute inset-x-0 top-0 -z-1 h-(--previous-table-height) max-h-full rounded-lg border border-record-divider bg-record-row
       group-has-[[data-record-pages]]/surface:hidden" />
     {children}
   </div>
@@ -64,22 +63,22 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
   const view = useWorkspaceStorage().read('records.' + item.object + '.view', z.string()) ?? 'table'
   const exchange = item.object !== 'User' && !view.startsWith('pipeline:') && !['calendar', 'board', 'analytics'].includes(view)
   const canImport = item.actions.includes('create') && (!schema || admin || Object.values(schema.fields).some(field => field.create))
-  const actions = <>
-    {exchange && <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />}
-    {createAction}
-  </>
+
   const barRef = useViewBarHeight(true)
   const directory = useContext(DirectoryToolbar)
   return <>
     {!directory && <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
-      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={actions}>
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={createAction}
+        adaptive={{ label: i18n._('workflows.actions'), actions: [], exchange: exchange ? {
+          commands: [], control: <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />,
+        } : undefined }}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
       <ViewQueryToolbar dark={dark} />
     </Tabs.Root>}
     <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>
-        <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />
+        <div aria-hidden className="h-10 rounded-t-lg border border-record-divider bg-[var(--table-header,var(--color-record-row))]" />
         <ShellLoading foreground>{t('loading')}</ShellLoading>
       </TableSurface>
     </div>

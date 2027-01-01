@@ -55,12 +55,20 @@ func TestPrepareTaskCollaboration(t *testing.T) {
 	for _, rules := range [][]row{
 		{{"kind": "at_time", "runAt": due}},
 		{{"kind": "before_start", "minutes": 15}},
-		{{"kind": "before_deadline", "minutes": 30}, {"kind": "before_deadline", "minutes": 15}},
 	} {
 		reminder["rules"] = rules
 		plan, values = convert()
 		if !slices.Contains(plan.Warnings, "legacy_task_reminder") || values["reminderMinutes"] != nil {
 			t.Fatal(rules, plan.Warnings, values)
 		}
+	}
+	reminder["rules"] = []row{
+		{"kind": "before_deadline", "minutes": 30}, {"kind": "before_deadline", "minutes": 0},
+		{"kind": "before_deadline", "minutes": 15}, {"kind": "before_deadline", "minutes": 30},
+	}
+	plan, values = convert()
+	if slices.Contains(plan.Warnings, "legacy_task_reminder") || string(entityJSON(values["reminderMinutes"])) != "30" ||
+		string(entityJSON(values["reminderOffsets"])) != `["0","15"]` {
+		t.Fatal(plan.Warnings, values)
 	}
 }

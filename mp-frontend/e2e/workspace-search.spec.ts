@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import { expect, test } from './iam'
 import { savedDealEntry } from './object-save'
 import { actions, fields, id, orderCardModes, workspaceRoutes } from './workspace-fixture'
@@ -21,7 +22,7 @@ test('local search filters only the live list while sidebar search previews all 
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
   const searches: string[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     ws.onMessage(data => {
       const query = JSON.parse(String(data)).query
@@ -83,6 +84,8 @@ test('local search filters only the live list while sidebar search previews all 
   })
   await trigger.click()
   await expect(box).toBeFocused()
+  await expect(group).toHaveCSS('outline-style', 'solid')
+  await expect(search.locator('.control-frame').first()).toHaveCSS('outline-style', 'none')
   await expect(list).toBeHidden()
   await expect(search).toHaveCSS('width', '256px')
   expect(await motion.jsonValue()).toContain('width')
@@ -343,7 +346,7 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
   await page.route('**/api/web/records/Task/layouts/*', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
   await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', socket => {
+  await routeLive(page, socket => {
     let selection = 0
     socket.onMessage(message => {
       const request = JSON.parse(String(message))
@@ -423,7 +426,7 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
 
 test('sidebar search in settings resolves a translated tag to its exact key on the shared page', async ({ page, iam }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 0 })))
   })
   await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 2, items: [
@@ -471,7 +474,7 @@ test('a draft stays editable after cancelling navigation from either a suggestio
   const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await title.fill('Unsaved subject')
   const start = page.getByRole('combobox', { name: 'Global search' })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   for (const all of [false, true]) {
     const search = page.getByRole('listbox', { name: 'Search' })
     if (all) await start.click()
@@ -486,6 +489,54 @@ test('a draft stays editable after cancelling navigation from either a suggestio
     await expect(title).toHaveValue('Unsaved subject')
     await expect(title).toBeEditable()
   }
+})
+
+test('switching search results between objects keeps the panel while the new schema loads', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  // IDs are scoped to the object. Even equal IDs require a fresh subscription.
+  const hits = ['Order', 'Person'].map(object => ({ object, row: {
+    id, version: 1, values: { name: 'Found ' + object },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: hits.map(({ object }) => ({ object, label: object, navigation: true, actions })),
+  } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: hits } }))
+  let resume!: () => void
+  const loading = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/api/web/records/Person/schema', async route => {
+    await loading
+    return route.fulfill({ json: { revision: 'r', maxHops: 2, object: 'Person', titleField: 'name', fields } })
+  })
+  await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: { revision: 'r', items: [{ id, version: 1, actions }] } }))
+  await page.route('**/api/web/records/Person/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Person/*/pipeline', route => route.fulfill({ status: 404 }))
+  await routeLive(page, ws => ws.onMessage(message => {
+    const body = JSON.parse(String(message))
+    const hit = hits.find(item => body.id === id && body.object === item.object)
+    if (hit) ws.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+      page: { items: [hit.row], order: [id], total: 1, nextCursor: '' } }))
+  }))
+  await page.goto('/crm/preferences')
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  const panel = page.locator('[data-record-panel]')
+  const title = panel.locator('[data-card-title] textarea')
+  await search.fill('Found')
+  await page.getByRole('option', { name: /Found Order/ }).click()
+  await expect(title).toHaveValue('Found Order')
+  await expect(panel).toHaveCSS('transform', 'none')
+  const frame = await panel.elementHandle()
+  const waiting = page.waitForRequest('**/api/web/records/Person/schema')
+  await search.click()
+  await page.getByRole('option', { name: /Found Person/ }).click()
+  await waiting
+  await expect(title).toHaveValue('Found Order')
+  resume()
+  await expect(title).toHaveValue('Found Person')
+  expect(await frame!.evaluate(element => element.isConnected)).toBe(true)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(panel).toHaveCount(0)
 })
 
 test('return from a global result restores the scrolled view, local query and saved filter', async ({ page, iam }) => {
@@ -506,7 +557,7 @@ test('return from a global result restores the scrolled view, local query and sa
     preferences: { version: 1, defaultId: view, favorites: [quick.id] }, canCreatePersonal: true, canCreateShared: false,
   } }))
   const searches: string[] = []
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let record = false
     ws.onMessage(message => {
@@ -583,6 +634,11 @@ test('administration tables keep local queries per object while global search st
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: objects.map(object => ({ object, navigation: false, actions: ['read'] })),
   } }))
+  await page.route('**/api/web/records/{User,Group,Role}/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    const items = ids.map((id: string) => ({ id, version: 1, actions: ['read'] }))
+    return route.fulfill({ json: { revision: 'r', items } })
+  })
   await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
@@ -591,7 +647,7 @@ test('administration tables keep local queries per object while global search st
     fields: { name: { type: 'short_text', multiple: false, create: false, update: false,
       attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
   } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     let selection = 0
     let object = ''
     ws.onMessage(message => {
@@ -645,7 +701,7 @@ test('the same global search opens from Tasks, Calendar and Trash', async ({ pag
   } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
   await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
-  await page.routeWebSocket('**/api/web/live', ws => {
+  await routeLive(page, ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 })))
   })
   await page.goto('/crm/tasks/all')
@@ -803,7 +859,7 @@ test('opening a work preference or all results protects an unsaved draft', async
   const title = page.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await title.fill('Unsaved subject')
   const start = page.getByRole('combobox', { name: 'Global search' })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   for (const all of [false, true]) {
     const search = page.getByRole('listbox', { name: 'Search' })
     if (all) await start.click()
@@ -863,7 +919,7 @@ test('leaving a profile form from search requires a decision and cancelling keep
   const suggestions = page.getByRole('listbox', { name: 'Search' })
   await page.getByRole('combobox', { name: 'Global search' }).fill('Time zone')
   await suggestions.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('alertdialog', { name: 'Leave without saving changes?' })
   await expect(leave).toBeVisible()
   await leave.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL('/crm/profile')
@@ -913,7 +969,9 @@ test('search opens nested appearance tabs and scrolls to the chosen size without
   await result.click()
   await expect(page.getByRole('tab', { name: 'Sizes, px', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Menu', selected: true })).toBeVisible()
-  await expect(page.getByRole('slider', { name: 'Menu item spacing' })).toBeInViewport()
+  // Base UI's accessible range input is clipped inside the visible thumb.
+  const slider = page.getByRole('slider', { name: 'Menu item spacing' })
+  await expect(page.locator('[data-slot=slider-thumb]').filter({ has: slider })).toBeInViewport({ ratio: 1 })
   const highlighted = page.locator('[data-crm-highlight]')
   await expect(highlighted).toHaveCount(1)
   await expect(highlighted.getByRole('slider')).toHaveAccessibleName('Menu item spacing')
@@ -999,9 +1057,10 @@ test('Russian settings search preserves an unsubmitted CRM default on cancellati
   const group = search.getByRole('group', { name: 'Настройки' })
   await expect(group.getByRole('option', { name: /Часовой пояс CRM.*Настройки CRM.*Общие/ })).toBeVisible()
   await group.getByRole('option', { name: /Часовой пояс.*Личные настройки.*Интерфейс и регион/ }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  const confirmation = page.getByRole('alertdialog')
+  await expect(confirmation).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(confirmation).toHaveCount(0)
   await expect(page).toHaveURL('/crm/general')
   await expect(shared).toHaveValue('Europe/Moscow')
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)

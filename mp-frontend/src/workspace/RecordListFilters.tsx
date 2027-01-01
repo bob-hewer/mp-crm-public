@@ -1,3 +1,5 @@
+import { Hint } from '../ui/Hint'
+import { Separator } from '../components/ui/separator'
 import { IconPlus, IconSearch, IconSend, IconStar, IconStarFilled, IconTrash, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -96,15 +98,16 @@ export function SmartFilters(props: Props) {
   }
   function row(id: string, name: string) {
     const current = selected === id
-    return <ButtonControl label={name} title={name} aria-pressed={current} disabled={busy} onClick={() => select(id)}
+    return <Hint onlyOverflow content={name} trigger={<ButtonControl label={name} aria-pressed={current} disabled={busy} onClick={() => select(id)}
       appearance={{ ...action, size: 'md' }}
-      className="min-w-0 flex-1 shrink! justify-start! overflow-hidden" />
+      className="min-w-0 flex-1 shrink! justify-start! overflow-hidden" />} />
   }
   function section(scope: Saved['scope']) {
     return <div className="grid min-w-0 gap-1">
-      <h3 className="flex items-center gap-2 text-sm text-muted after:h-px after:flex-1 after:bg-divider">
-        {t(scope === 'shared' ? 'sharedFilters' : 'myFilters')}
-      </h3>
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm text-muted">{t(scope === 'shared' ? 'sharedFilters' : 'myFilters')}</h3>
+        <Separator aria-hidden className="flex-1" />
+      </div>
       {visible.filter(item => item.scope === scope).map(item => {
         const starred = favorites.includes(item.id)
         return <div key={item.id} className={'flex min-w-0 items-center rounded ' + (selected === item.id ? 'bg-accent/10' : '')}>

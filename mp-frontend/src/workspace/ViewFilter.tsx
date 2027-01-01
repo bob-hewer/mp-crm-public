@@ -55,7 +55,7 @@ export function ViewFilterButton(props: Props) {
   const active = !!props.source.filter
   return <div>
     <ButtonControl label={t('viewFilter')} leading={<IconFilter />} aria-pressed={active} disabled={props.busy}
-      appearance={{ ...dialogSecondary(props.dark), tone: active ? 'accent' : 'content' }} onClick={() => show(true)} />
+      appearance={{ ...dialogSecondary(props.dark), ...(active && { tone: 'accent', variant: 'solid' }) }} onClick={() => show(true)} />
     {open && <ViewFilter {...props} close={() => show(false)} />}
   </div>
 }
@@ -73,7 +73,6 @@ export function ViewFilter({ source, busy, required, close, ...screen }: Props &
   }
   return <SettingsDialog wide dark={dark} title={t('viewFilter')} onClose={close} busy={save.isPending} dirty={!!draft}
     onSave={stale ? undefined : () => apply(draft?.filter)} saveDisabled={disabled || !draft?.filter}>
-    <p className="text-sm text-muted">{t('viewFilterHint')}</p>
     {stale ? <Alert tone="warning" dark={dark} title={t('conflict')} /> :
       save.isError && <Alert tone="error" dark={dark} title={problem(save.error)} />}
     <FilterPanel {...screen} value={opened.filter} onApply={apply} onClose={close} readOnly={save.isPending || stale}

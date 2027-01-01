@@ -1,3 +1,4 @@
+import { PopoverContent } from '../../components/ui/popover'
 import { Button } from '@base-ui/react/button'
 import { Popover } from '@base-ui/react/popover'
 import {
@@ -11,7 +12,7 @@ import { Hint } from '../Hint'
 import { ControlAvatar, type AvatarValue } from '../ControlAvatar'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { colorTransition } from '../button-preview'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import type { PreviewUser } from './shell-views'
 import type { Section, ShellLabels } from './shell-labels'
 
@@ -80,13 +81,13 @@ export function ShellAction({ action, t, children, onClick, active, badge, avata
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner side={side} sideOffset={8} align={sidebar ? 'start' : 'end'} className="z-20">
-          <Popover.Popup className={`grid max-h-(--available-height) ${action === 'notifications' ? 'w-[26rem]' : 'w-(--shell-popup-width)'}
-            max-w-(--available-width) gap-3 overflow-auto rounded-lg p-4 text-sm outline-none ${popupSurface}
+          <PopoverContent className={`grid max-h-(--available-height) ${action === 'notifications' ? 'w-[26rem]' : 'w-(--shell-popup-width)'}
+            max-w-(--available-width) gap-3 overflow-auto bg-surface p-4 text-sm outline-none
             ${action === 'account' ? 'bg-(--shell-menu-bg)! [--choice-track:var(--color-elevated)]' : ''}`}>
             <Popover.Title className={typeof children === 'function' ? 'sr-only' : 'font-semibold'}>{label}</Popover.Title>
             {typeof children === 'function' ? children(() => setOpen(false))
               : <div className="grid min-w-0 gap-3 text-muted [&>div]:flex-wrap">{children}</div>}
-          </Popover.Popup>
+          </PopoverContent>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
@@ -138,5 +139,3 @@ export function AccountActions({ t, dark, profile, preferences, onSignOut, pendi
       loading={pending ? 'left' : undefined} appearance={{ ...defaultAppearance, dark, size: 'md', tone: 'content', variant: 'outline' }} />
   </>
 }
-
-export const profileAction = 'flex cursor-pointer items-center gap-2 crm-link'

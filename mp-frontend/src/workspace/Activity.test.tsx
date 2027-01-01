@@ -28,6 +28,17 @@ function mount(content: ReactNode) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('hides the empty comment prompt while the editor has focus', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ canComment: true, canAttach: true, items: [] }))
+  mount(<Activity {...props} widget="comments" />)
+  const editor = await screen.findByRole('textbox', { name: 'Record comment' })
+  expect(screen.getByText('Comment')).toBeVisible()
+  await userEvent.click(editor)
+  expect(screen.queryByText('Comment')).toBeNull()
+  act(() => editor.blur())
+  expect(screen.getByText('Comment')).toBeVisible()
+})
+
 it('accepts a drop on an empty unfocused comment and waits for Send before staging', async () => {
   const file = new File(['hello'], 'test.txt')
   const writes: string[] = []

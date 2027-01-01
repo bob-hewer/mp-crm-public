@@ -1,6 +1,7 @@
 import { Accessibility, defaultPreset, PointerActivationConstraints, type Draggable } from '@dnd-kit/dom'
-import { DragDropProvider, DragOverlay, PointerSensor, useDraggable } from '@dnd-kit/react'
+import { DragDropProvider, DragOverlay, useDraggable } from '@dnd-kit/react'
 import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { GrabbingPointer } from '../GrabbingPointer'
 import type { ShellMenuGroup, ShellMenuItem } from './ShellSidebar'
 
 type Row = { group: ShellMenuGroup; item?: ShellMenuItem }
@@ -11,12 +12,19 @@ const Indicator = createContext<Mark | undefined>(undefined)
 // Only the native buttons are interactive. The default plugin would turn
 // every wrapper into a second focusable button, including fixed entries.
 const plugins = defaultPreset.plugins.filter(plugin => plugin !== Accessibility)
-const sensors = [PointerSensor.configure({
-  activationConstraints: event => event.pointerType === 'touch'
-    ? [new PointerActivationConstraints.Delay({ value: 250, tolerance: 5 })]
-    : [new PointerActivationConstraints.Distance({ value: 5 })],
-  preventActivation: event => event.target instanceof Element && !!event.target.closest('[data-menu-actions]'),
-})]
+class MenuPointer extends GrabbingPointer {
+  protected override grabOnPress = false
+
+  constructor(manager: ConstructorParameters<typeof GrabbingPointer>[0]) {
+    super(manager, {
+      activationConstraints: event => event.pointerType === 'touch'
+        ? [new PointerActivationConstraints.Delay({ value: 250, tolerance: 5 })]
+        : [new PointerActivationConstraints.Distance({ value: 5 })],
+      preventActivation: event => event.target instanceof Element && !!event.target.closest('[data-menu-actions]'),
+    })
+  }
+}
+const sensors = [MenuPointer]
 const rowKey = ({ group, item }: Row) => (group.id ?? group.label) + '/' + (item?.layoutId ?? item?.id ?? '')
 const rowId = ({ group, item }: Row) => item ? item.layoutId : group.id
 const isFolder = (row: Row) => row.item?.expanded !== undefined
@@ -162,7 +170,7 @@ export function MenuSlot({ group, item, compact, className, children, preview }:
   const { ref, isDragSource } = useDraggable<Preview>({ id, disabled: !enabled, data: { preview } })
   const side = mark?.key === id ? mark.side : undefined
   return <div ref={ref} data-menu-slot={id} className={`relative min-w-0 ${className}
-    ${enabled ? 'touch-pan-y cursor-grab [&>button]:cursor-grab! active:cursor-grabbing [&>button]:active:cursor-grabbing!' : ''}
+    ${enabled ? 'touch-pan-y cursor-pointer' : ''}
     ${isDragSource ? 'opacity-35' : ''} ${side === 'inside' ? 'rounded-md ring-2 ring-record-selection' : ''}`}>
     {children}
     {side && side !== 'inside' && <span aria-hidden className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-record-selection ${side === 'top' ? 'top-0' : 'bottom-0'}`} />}

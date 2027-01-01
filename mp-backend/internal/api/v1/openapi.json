@@ -5572,9 +5572,14 @@
                 "label": { "type": "string" },
                 "selector": { "type": "string" },
                 "start": { "type": "string" },
+                "success": { "type": "string" },
+                "failure": { "type": "string", "description": "Absent when the pipeline has no cancellation outcome." },
+                "startActions": { "type": "array", "items": { "type": "string" } },
+                "completeLabel": { "type": "string" },
+                "cancelLabel": { "type": "string" },
                 "stages": { "type": "array", "items": { "type": "string" } }
               },
-              "required": ["key", "field", "label", "start", "stages"]
+              "required": ["key", "field", "label", "start", "success", "stages"]
             }
           },
           "maxHops": {

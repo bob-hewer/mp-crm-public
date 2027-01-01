@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent } from 'react'
 import { z } from 'zod'
+import { subscribeLive, type LiveChannel } from '../live-socket'
 import { objectKey } from './schema'
 import { refreshQueries } from './workspace-updates'
 
@@ -28,18 +29,18 @@ export function usePresentationUpdates(current: z.infer<typeof scope> | undefine
     const reset = () => {
       if (disposed) return
       disposed = true
+      sockets.forEach(close => close())
       void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
       void client.resetQueries({ queryKey: ['crm'] })
     }
-    const url = new URL('/api/web/live', window.location.href)
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-    // Leave room under the account's eight-connection limit for cards and
-    // other views. A periodic reread also covers larger plans and clock rules.
+    // Bound the journal readers for a single presentation. The periodic
+    // reread also covers larger plans and clock rules.
     const sockets = objects.split(',').slice(0, 4).map(object => {
-      let socket: WebSocket | undefined
+      let socket: LiveChannel | undefined
       let timer: ReturnType<typeof setTimeout>
       let failures = 0
       function reconnect() {
+        clearTimeout(timer)
         socket?.close()
         socket = undefined
         if (!disposed) timer = setTimeout(connect, Math.min(30000, 1000 * 2 ** failures++))
@@ -47,30 +48,28 @@ export function usePresentationUpdates(current: z.infer<typeof scope> | undefine
       function connect() {
         if (disposed) return
         try {
-          const stream = new WebSocket(url)
-          socket = stream
           const after = last()
-          stream.onopen = () => {
-            if (!disposed && socket === stream) stream.send(JSON.stringify({ csrfToken, object, after }))
-          }
-          stream.onmessage = event => {
-            if (disposed || socket !== stream) return
-            try {
-              const data = frame.parse(JSON.parse(event.data))
+          timer = setTimeout(reconnect, 15000)
+          socket = subscribeLive(csrfToken, {
+            subscribe: () => ({ object, after }),
+            message(value) {
+              if (disposed) return
+              const { data } = frame.safeParse(value)
+              if (!data || data.type === 'unavailable') return reconnect()
               if (data.type === 'revoked') return reset()
+              clearTimeout(timer)
               // Unlike a projected table, a journal stream remains active
               // after resync. Refresh in place to preserve open editors.
               if (data.type === 'resync') {
                 void refreshQueries(client, ['web', 'iam', 'auth'], ['web', 'workspace'], ['crm'])
                 return
               }
-              if (data.type === 'unavailable') return reconnect()
               const catchUp = data.type === 'ready' && (failures > 0 || data.cursor !== after)
               failures = 0
               if (catchUp || data.changes?.length) reload(object)
-            } catch { reconnect() }
-          }
-          stream.onclose = () => { if (!disposed && stream === socket) reconnect() }
+            },
+            disconnected: reconnect,
+          })
         } catch { reconnect() }
       }
       connect()

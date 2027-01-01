@@ -87,3 +87,23 @@ func upgradeTaskSnapshots(ctx context.Context, tx pgx.Tx, prior *metadata.Catalo
 	}
 	return nil
 }
+
+// Older versions queued creation at the successor's start. Move only
+// untouched tickets for the current generation, preserving retry delays,
+// the original admission receipt and the planned series dates.
+func upgradeQueuedRepeats(ctx context.Context, tx pgx.Tx) error {
+	var pending bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM mpcrm_jobs.jobs
+ WHERE kind=$1 AND state='queued' AND attempts=0 AND payload->>'Kind'='repeat')`, TaskJobKind).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE mpcrm_jobs.jobs j SET due=CASE
+ WHEN o.`+attr("status")+`='completed' THEN statement_timestamp()
+ ELSE coalesce(o.`+attr("deadline")+`,o.`+attr("end")+`,o.`+attr("start")+`) END
+ FROM `+taskState+` s JOIN `+objectTable("Task")+` o USING(id)
+ WHERE j.kind=$1 AND j.state='queued' AND j.attempts=0
+ AND j.payload->>'Kind'='repeat' AND j.payload->>'ID'=s.id::text
+ AND j.payload->>'Revision'=s.generation::text AND NOT s.advanced
+ AND j.requested_start=s.next_at AND j.due=s.next_at`, TaskJobKind)
+	return err
+}

@@ -10,9 +10,11 @@ import { ButtonControl, InputControl } from './ActionControls'
 import { CatalogIcon, catalogIconNames } from './CatalogIcon'
 import { ControlGroup, GroupSegment, useControlDisabled } from './ControlGroup'
 import { Hint } from './Hint'
-import { catalogColors, colorAccent } from './catalog-colors'
+import { type catalogColors, colorAccent, themePalettes } from './catalog-colors'
 import { defaultAppearance } from './control-appearance'
-import { ControlPortalContext, popupSurface } from './control-portal'
+import { Button } from '../components/ui/button'
+import { menuSurface } from '../components/ui/dropdown-menu'
+import { ControlPortalContext } from './control-portal'
 import { useFieldPresentation } from './field-presentation'
 
 export { CatalogIcon, colorAccent }
@@ -44,17 +46,19 @@ function ColorSquare() {
 }
 
 function palette(t: Picker<string>['t']) {
-  return catalogColors.map(name => ({ name, label: t(name), accent: colorAccent(name) }))
+  return themePalettes.map(name => ({ name, label: t(name), accent: colorAccent(name) }))
 }
 
-function Palette<T extends string>({ dark, value, select, t, colors }: Picker<T> & { colors: ColorChoice<T>[] }) {
+function Palette<T extends string>({ value, select, t, colors }: Picker<T> & { colors: ColorChoice<T>[] }) {
   return <div role="group" aria-label={t('palette')} className="grid gap-0.5">
-    {colors.map(({ name, label, accent }) => <ButtonControl key={name} label={label} aria-pressed={name === value}
-      appearance={{ ...defaultAppearance, dark, tone: 'accent', variant: 'ghost', fontSize: 'sm' }}
-      style={{ '--color-control-accent': accent } as CSSProperties}
-      className="justify-start! aria-pressed:bg-current/10"
-      leading={<ColorSquare />}
-      trailing={name === value && <IconCheck />} onClick={() => select(name)} />)}
+    {colors.map(({ name, label, accent }) => <Button key={name} type="button" variant="ghost" size="sm"
+      aria-label={label} aria-pressed={name === value} style={{ color: accent }}
+      className="cursor-pointer justify-start gap-2 rounded-xl capitalize aria-pressed:bg-current/10"
+      onClick={() => select(name)}>
+      <span data-icon="inline-start" className="inline-flex size-icon-sm"><ColorSquare /></span>
+      {label}
+      {name === value && <IconCheck data-icon="inline-end" aria-hidden className="ms-auto size-icon-sm" />}
+    </Button>)}
   </div>
 }
 
@@ -180,7 +184,7 @@ function Segment<T extends string>(props: SegmentProps<T>) {
   return <Popover.Root open={open && !disabled} onOpenChange={show}>
     <Hint content={value ? label + ' · ' + value : label} trigger={
       <Popover.Trigger {...triggerLabel && { 'aria-label': triggerLabel }} disabled={disabled} render={trigger ??
-        <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="w-full! p-0!"
+        <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="p-0!"
           appearance={{ ...defaultAppearance, dark, variant: 'subtle', tone: accent ? 'accent' : 'content' }}
           style={{ '--color-control-accent': accent } as CSSProperties} />
       } />
@@ -188,7 +192,7 @@ function Segment<T extends string>(props: SegmentProps<T>) {
     <Popover.Portal container={portal}>
       <Popover.Positioner side="bottom" align="start" sideOffset={4} collisionPadding={8}
         collisionAvoidance={{ side: 'flip', align: 'flip', fallbackAxisSide: 'none' }} className="z-30">
-        <Popover.Popup aria-label={label} className={`rounded-lg outline-none ${popupSurface} ${size}`}>
+        <Popover.Popup aria-label={label} className={`${menuSurface} ${size}`}>
           <GroupSegment.Provider value={null}>
             {kind === 'color'
               ? <Palette colors={props.colors} dark={dark} value={value} t={t} select={choose(select)} />
@@ -207,7 +211,7 @@ function usePickerLabels() {
 }
 
 export function ColorPicker({ dark, value, onChange, trigger, disabled }: {
-  dark: boolean; value?: string; disabled?: boolean; trigger: ReactElement; onChange: (color: CatalogColor) => void
+  dark: boolean; value?: string; disabled?: boolean; trigger: ReactElement; onChange: (color: typeof themePalettes[number]) => void
 }) {
   const t = usePickerLabels()
   const inactive = useControlDisabled(disabled)
@@ -234,7 +238,7 @@ export function ColorIconField({ dark, label, colors, icons, color = 'neutral', 
     tinted: <span aria-hidden />,
   }[marker]
   return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
-    segmentClasses={[wide ? 'w-[calc(2*var(--spacing-control-md))]' : 'w-control-md', 'w-control-md']}>
+    segmentClasses={wide && !only ? ['[--segment-extra:var(--spacing-control-md)]'] : undefined}>
     {only !== 'icon' && <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
       select={color => onChange({ color, icon })} />}
     {only !== 'color' && <Segment {...props} kind="icon" icons={icons} content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}

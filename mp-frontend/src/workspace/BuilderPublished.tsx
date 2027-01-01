@@ -4,10 +4,9 @@ import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ChangesDialog, useDialogChanges } from '../ui/SettingsDialog'
-import { Hint } from '../ui/Hint'
+import { RowActionMenu } from '../ui/ActionMenu'
 import { MessageDialog } from '../ui/feedback/Feedback'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
-import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
@@ -21,7 +20,7 @@ import { BuilderRules, CreationRule } from './BuilderRules'
 import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, computed, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, primaryCardFields, relationType, setting, typeOf,
+  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, missingFormulaCurrency, objectValue, primaryCardFields, relationType, setting, typeOf,
   captionTarget, taskScopeProblem, withTaskFieldScope, withFieldTranslation,
   type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary, type Settings,
 } from './builder-model'
@@ -42,8 +41,6 @@ type Props = {
   editCatalog?: (id: string, options: CatalogOption[]) => void
   renderRelation?: (field: FieldSummary, close: () => void) => ReactNode
   paired?: Set<string>
-  prepareBackground?: () => void
-  canUpdateAll?: (field: string, settings: Settings) => boolean
   access?: AccessSource
 }
 
@@ -67,7 +64,7 @@ function visibleValues(field: FieldSummary, draft: Definition) {
 export function PublishedFields(props: Props) {
   const relations = !!props.renderRelation
   const { item, draft, dark } = props
-  const { t, i18n, b, action } = useBuilderLabels(dark)
+  const { t, i18n, b } = useBuilderLabels(dark)
   const [selected, select] = useState<FieldSummary>()
   const [removing, confirm] = useState<FieldSummary>()
   const entries = (item.fields ?? []).filter(f => !relations || relationType(typeOf(f))).map(f => visibleValues(f, draft))
@@ -99,20 +96,19 @@ export function PublishedFields(props: Props) {
   function actions(field: FieldSummary) {
     const archive = b(setting(field, 'archived')?.value ? 'restoreField' : 'archiveField')
     const Archive = setting(field, 'archived')?.value ? IconArchiveOff : IconArchive
-    const appearance = { ...action, variant: 'ghost' } as const
-    return <div className="flex min-h-control-md justify-end gap-1">
-      {allowed(field, 'archived') && <Hint content={archive} trigger={
-        <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
-          onClick={() => mark(field, 'archived')} />} />}
-      {allowed(field, 'deleted') && <Hint content={b('deleteField')} trigger={
-        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={{ ...appearance, tone: 'danger' }} leading={<IconTrash />}
-          onClick={() => confirm(field)} />} />}
-    </div>
+    const items = []
+    if (allowed(field, 'archived')) items.push({ id: 'archive', label: archive, icon: <Archive />, onClick: () => mark(field, 'archived') })
+    if (allowed(field, 'deleted')) items.push({
+      id: 'delete', label: b('deleteField'), icon: <IconTrash />, tone: 'danger' as const, onClick: () => confirm(field),
+    })
+    return items.length ? <RowActionMenu label={b('fieldActions') + ' · ' + caption(field)} items={items} /> : null
   }
   const rows = filterCatalog(entries, props.query, props.archived, i18n.locale, caption, item)
   const heading = b(relations ? 'relations' : 'fields')
   return <section className="grid min-w-0 gap-3">
     <RecordTable<FieldSummary> label={heading} emptyLabel={t('empty')} data={rows} rowId={row => row.key}
+      pagination={{ dark, locale: i18n.locale, criteria: JSON.stringify([relations, props.archived, props.query]) }}
+      rowActions={props.update ? { label: b('fieldActions'), floating: true, render: actions } : undefined}
       onRowOpen={select} columns={[
         { id: 'label', header: b('fieldName'), accessorFn: row => caption(row) },
         { id: 'key', header: b('fieldKey'), accessorFn: row => row.key },
@@ -121,7 +117,6 @@ export function PublishedFields(props: Props) {
           if (relations) return related(row, draft)?.targets.join(', ') ?? '—'
           return row.open && setting(row, 'required') ? b(setting(row, 'required')?.value ? 'always' : 'optional') : '—'
         } },
-        ...(props.update ? [{ id: 'actions', header: b('fieldActions'), cell: ({ row }: { row: { original: FieldSummary } }) => actions(row.original) }] : []),
       ]} />
     {removing && <MessageDialog open dark={dark} tone="error" title={b('deleteField') + ' · ' + caption(removing)}
       description={b('deleteFieldInfo')} cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
@@ -131,7 +126,7 @@ export function PublishedFields(props: Props) {
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground, canUpdateAll, catalogs, maxHops, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, access, item, objects, catalogs, maxHops, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
@@ -180,9 +175,10 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
     }
     return next
   }
-  function save(updateAll = false) {
-    if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings) || scopeIssue) return
-    if (updateAll) prepareBackground?.()
+  const cannotApply = blocked || !label.trim() || numbers.some(badLimit) || fileLimits ||
+    missingFormula(settings) || missingFormulaCurrency(type, settings) || !!scopeIssue
+  function save() {
+    if (!editable || !update || cannotApply) return
     const next = configured()
     let objectSettings = draft.settings
     if (label !== caption(field)) {
@@ -204,19 +200,12 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
     update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }) })
     close()
   }
-  const calculationSetting = type === 'expression' ? 'expressionTemplate' : 'calculation'
-  const updateAllChanged = computed.has(type) && settings.materialized === true &&
-    (original?.settings?.materialized !== true ||
-      JSON.stringify(settings[calculationSetting]) !== JSON.stringify(original?.settings?.[calculationSetting]))
-  const updateAllAllowed = updateAllChanged && !blocked && !!label.trim() && !numbers.some(badLimit) && !fileLimits &&
-    !missingFormula(settings) && !scopeIssue && canUpdateAll?.(key, settings) === true
   const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
-    updateAll: computed.has(type) ? { disabled: !updateAllAllowed, onClick: () => save(true) } : undefined,
     stage: Boolean(stage), objects, maxHops, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   const dirty = useDialogChanges(settings, label, limits, scope, edits) || blocked
   const content = <>
       <FieldBasics {...parameters} readOnly={!editable}>
-        <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
+        <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} />
         {allows('label') && labelTarget !== 'readonly' ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={rename}
           issue={!label.trim() ? b('missingName') : undefined} /> :
           <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
@@ -265,7 +254,7 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
   const saveOnClose = permissionsDirty ? accessCommand && (() => accessCommand.save(applyField ?? close)) : applyField
   return <FieldDialogFrame dirty={dirty || permissionsDirty} dark={dark} title={caption(field)} close={close} busy={saving}
     wide={permissions} save={editable && !permissions ? save : undefined} saveOnClose={saveOnClose}
-    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
+    blocked={cannotApply}>
     {access && published ? <Tabs.Root value={tab} className="grid min-w-0 grid-cols-1 gap-2.5"
       onValueChange={(next, { event }) => {
         // Returning focus after Cancel must not open the same prompt again.

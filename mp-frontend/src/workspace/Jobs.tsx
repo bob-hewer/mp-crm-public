@@ -1,5 +1,6 @@
+import { RowActionMenu } from '../ui/ActionMenu'
 import { Tabs } from '@base-ui/react/tabs'
-import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, IconRefresh } from '@tabler/icons-react'
+import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, IconPlayerStop, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { reportDiagnostic } from '../diagnostics'
@@ -16,12 +17,13 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
+import { tablePageSize } from '../ui/records/TablePagination'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { JobEditor } from './JobEditor'
 import { ExportEditor, groupLabel, Queues, Schedules } from './JobSettings'
 import { groups, handler, run, states, useJobData, useRefreshJobs, type Run } from './jobs-model'
-import { Navigation, projectedText, useOperations, type OperationsProps } from './Operations'
+import { projectedText, useCursorPages, useOperations, type OperationsProps } from './Operations'
 import { quiet } from './runtime'
 
 const tabs = { runs: IconHistory, mine: IconDatabaseExport, queues: IconListDetails, schedules: IconCalendarClock }
@@ -38,16 +40,16 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
     key === 'mine' || canRead || (key === 'schedules' && canManage))
   const tab = allowed.some(([key]) => key === selected) ? selected : canManage ? 'schedules' : 'mine'
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="@container shell-page" aria-label={op('jobs')}>
-      <Tabs.Root value={tab} onValueChange={select} className="grid max-w-7xl grid-cols-1 gap-3">
+    <section className="@container shell-page flex flex-col" aria-label={op('jobs')}>
+      <Tabs.Root value={tab} onValueChange={select} className="flex min-h-0 max-w-7xl flex-col gap-3">
         <ViewTabList label={op('jobs')} variant="pill" dark={dark}
           endActions={canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}>
           {allowed.map(([key, icon]) =>
             <ViewTab key={key} value={key} icon={icon} name={op(key)} active={tab === key} />)}
         </ViewTabList>
         {tab !== 'queues' && <p className="text-sm text-muted">{op(tab + 'Help')}</p>}
-        {canRead && <Tabs.Panel value="runs" className="min-w-0"><Runs {...props} mine={false} /></Tabs.Panel>}
-        <Tabs.Panel value="mine" className="min-w-0"><Runs {...props} mine /></Tabs.Panel>
+        {canRead && <Tabs.Panel value="runs" className="flex min-h-0 min-w-0 flex-col"><Runs {...props} mine={false} /></Tabs.Panel>}
+        <Tabs.Panel value="mine" className="flex min-h-0 min-w-0 flex-col"><Runs {...props} mine /></Tabs.Panel>
         {canRead && <Tabs.Panel value="queues" className="min-w-0"><Queues {...props} canManage={canManage} /></Tabs.Panel>}
         {(canManage || canRead) && <Tabs.Panel value="schedules" className="min-w-0">
           <Schedules {...props} canRead={canRead} canManage={canManage} />
@@ -58,7 +60,6 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
   </FieldSet>
 }
 
-const pageSize = 50
 function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
   const { op, t, action, primary, date, problem } = useOperations(dark)
   const refresh = useRefreshJobs()
@@ -69,6 +70,8 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
   const [state, setState] = useState('all')
   const [scheduleId, setSchedule] = useState('')
   const [offset, go] = useState(0)
+  // Both endpoints accept at most 100 rows, including the continuation probe.
+  const [pageSize, setPageSize] = useState<number>(tablePageSize)
   const choices = useJobData('admin/jobs/groups', groups, !mine)
   const params = new URLSearchParams({ limit: String(pageSize + 1), offset: String(offset) })
   const invalid = !!scheduleId && !z.guid().lowercase().safeParse(scheduleId).success
@@ -84,7 +87,9 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
   })
   const close = () => create(false)
   const error = choices.error || list.error || cancel.error
-  return <div className="grid gap-3">
+  const rows = list.isSuccess ? list.data.slice(0, pageSize) : []
+  const more = list.isSuccess && list.data.length > pageSize
+  return <div className="flex min-h-0 flex-col gap-3">
     <div className="flex flex-wrap items-end gap-2">
       {mine ? <div className="min-w-0 flex-1">
         <TextEntry dark={dark} label={op('schedule')} value={scheduleId} required={false}
@@ -100,27 +105,33 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
       {mine && <ButtonControl label={op('exportNow')} appearance={primary} onClick={() => create(true)} />}
     </div>
     {error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {!invalid && !list.isError && (list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-      <RecordTable data={list.data.slice(0, pageSize)} rowId={row => row.id}
-        label={op(mine ? 'mine' : 'runs')} emptyLabel={op('noJobs')} columns={[
+    {!invalid && (list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+      <RecordTable data={rows} rowId={row => row.id} busy={list.isFetching}
+        rowActions={{ label: t('recordActions'), floating: true, render: job => {
+          const items = [{ id: 'details', label: t('details'), icon: <IconListDetails />, onClick: () => {
+            if (mine && job.state === 'failed' && job.diagnostic) reportDiagnostic(csrfToken, job.diagnostic)
+            open(job)
+          } }]
+          return <RowActionMenu label={t('recordActions') + ' · ' + job.id} items={
+            (mine || job.canCancel) && (job.state === 'running' || job.state === 'queued') ? [
+              ...items, { id: 'stop', label: op('stop'), icon: <IconPlayerStop />, disabled: cancel.isPending, onClick: () => confirm(job.id) },
+            ] : items
+          } />
+        } }}
+        pagination={{ dark, size: pageSize, maxSize: 99, onSizeChange: size => { setPageSize(size); go(0) }, page: {
+          offset, go, reachable: offset + rows.length + Number(more && offset < 1_000_000),
+          total: list.isSuccess && !more && (!offset || rows.length) ? offset + rows.length : undefined,
+          previous: offset ? () => go(offset - pageSize) : undefined,
+          next: more && offset < 1_000_000 ? () => go(offset + pageSize) : undefined,
+        } }}
+        label={op(mine ? 'mine' : 'runs')} emptyLabel={list.isSuccess ? op('noJobs') : ''} columns={[
           { id: 'handler', header: op('handler'), cell: ({ row }) =>
             <>{handler(row.original.kind, op)}<div className="text-xs text-muted">{groupLabel(row.original.group, op)}</div></> },
           { id: 'state', header: op('state'), cell: ({ row }) => op(row.original.state) },
           { id: 'attempts', header: op('attempts'), cell: ({ row }) => row.original.attempts },
           { id: 'runAt', header: op('runAt'), cell: ({ row }) => date(row.original.runAt || row.original.createdAt) },
           { id: 'processed', header: op('processed'), cell: ({ row }) => row.original.processed },
-          { id: 'actions', header: '', cell: ({ row: { original: job } }) => <div className="flex flex-wrap justify-end gap-1">
-            <ButtonControl label={t('details')} appearance={action} onClick={() => {
-              if (mine && job.state === 'failed' && job.diagnostic) reportDiagnostic(csrfToken, job.diagnostic)
-              open(job)
-            }} />
-            {(mine || job.canCancel) && (job.state === 'running' || job.state === 'queued') && <ButtonControl label={op('stop')}
-              appearance={action} disabled={cancel.isPending} onClick={() => confirm(job.id)} />}
-          </div> },
         ]} />)}
-    <Navigation dark={dark} busy={list.isFetching || invalid}
-      previous={offset ? () => go(offset - pageSize) : undefined}
-      next={(list.data?.length ?? 0) > pageSize && offset < 1_000_000 ? () => go(offset + pageSize) : undefined} />
     {detail && <RunDetails dark={dark} row={detail} mine={mine} close={() => open(undefined)} />}
     {creating && mine && <ExportEditor dark={dark} csrfToken={csrfToken} manual close={close} />}
     {toCancel && <MessageDialog open dark={dark} size="md" tone="warning" title={op('stopHelp')} description={toCancel}
@@ -144,7 +155,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
         widthUnits="full" fieldType={typeof value === 'number' ? 'integer' : 'text'} value={String(value)} />)}
     </div>
     <DiagnosticReport dark={dark} event={row.diagnostic} explained={!!row.rowFailure?.issues?.length} />
-    {mine && !!row.rowFailure?.issues?.length && <RecordTable label={op('issues')} emptyLabel={op('none')}
+    {mine && !!row.rowFailure?.issues?.length && <RecordTable label={op('issues')} emptyLabel={op('none')} pagination={{ dark }}
       data={row.rowFailure.issues.map((issue, index) => ({ issue, index }))} rowId={item => String(item.index)}
       columns={[
         { id: 'issue', header: op('issues'), cell: ({ row }) =>
@@ -158,10 +169,11 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
 
 function ExportResult({ dark, id }: { dark: boolean; id: string }) {
   const { op, action, t, problem, i18n } = useOperations(dark)
-  const [pages, go] = useState<number[]>([])
-  const result = useJobData('jobs/' + id + '/result?after=' + (pages.at(-1) ?? 0), output, !!pages.length)
-  const next = result.data?.number
-  const rows = result.data?.rows.map(({ id, version, values, ...details }) => ({
+  const pages = useCursorPages()
+  const [visible, show] = useState(false)
+  const result = useJobData('jobs/' + id + '/result?after=' + (pages.cursor ?? 0), output, visible)
+  const data = result.isSuccess ? result.data : undefined
+  const rows = data?.rows.map(({ id, version, values, ...details }) => ({
     id, version, values, details: Object.keys(details).length ? projectedText(details, i18n) : '',
   })) ?? []
   const columns: Array<RecordColumns<typeof rows[number]>[number]> = [
@@ -186,18 +198,17 @@ function ExportResult({ dark, id }: { dark: boolean; id: string }) {
   return <>
     <div className="flex flex-wrap gap-2">
       <ButtonControl appearance={action} label={op('results')} disabled={result.isFetching}
-        onClick={() => { file.reset(); if (pages.length) void result.refetch(); else go([0]) }} />
+        onClick={() => { file.reset(); if (visible) void result.refetch(); else show(true) }} />
       <ButtonControl appearance={action} label={op('download')} disabled={file.isPending} onClick={() => file.mutate()} />
     </div>
     {file.isError && <Alert dark={dark} tone="error" title={problem(file.error)} />}
-    {!!pages.length && <>
-      {result.isError ? <Alert dark={dark} tone="error" title={problem(result.error)} /> :
-        result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-          <div className="max-h-64 min-w-0 overflow-auto">
-            <RecordTable label={op('record_export')} emptyLabel={t('empty')} data={rows} rowId={row => row.id} columns={columns} />
-          </div>}
-      <Navigation dark={dark} busy={result.isFetching} previous={pages.length > 1 ? () => go(pages.slice(0, -1)) : undefined}
-        next={next ? () => go([...pages, next]) : undefined} />
+    {visible && <>
+      {result.isError && <Alert dark={dark} tone="error" title={problem(result.error)} />}
+      {result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+        <div className="flex max-h-64 min-w-0 flex-col">
+          <RecordTable label={op('record_export')} emptyLabel={data ? t('empty') : ''} data={rows} rowId={row => row.id}
+            columns={columns} busy={result.isFetching} pagination={{ dark, page: pages.page(rows.length, data?.number ?? undefined) }} />
+        </div>}
     </>}
   </>
 }

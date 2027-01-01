@@ -59,7 +59,7 @@ export function settingMatches({ groups, defaults, email, theme }: Settings, lab
           }
         }
         if (tab.id === 'preferences') {
-          for (const key of ['enhancedFocus', 'dateFormat', 'work']) parameter(key, text(key))
+          for (const key of ['accentColor', 'dateFormat', 'work']) parameter(key, text(key))
           parameter('timeZone', text('zone'))
           parameter('firstDayOfWeek', text('firstDayOfWeek'))
           parameter('kanbanColumnWidth', text('kanbanWidth'))

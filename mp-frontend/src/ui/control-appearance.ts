@@ -22,7 +22,7 @@ export type ControlAppearance<V extends Variant | 'none' = NeutralVariant> = {
 }
 
 export const defaultAppearance = {
-  size: 'md', fontSize: 'md', radius: 'rounded-md', variant: 'outline', dark: false, border: { line: 'solid' },
+  size: 'md', fontSize: 'md', radius: 'rounded-4xl', variant: 'outline', dark: false, border: { line: 'solid' },
 } satisfies ControlAppearance
 
 const recipes = { light: buttonDefaults(false), dark: buttonDefaults(true) }

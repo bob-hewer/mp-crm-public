@@ -1,12 +1,13 @@
-import { Button } from '@base-ui/react/button'
-import { Popover } from '@base-ui/react/popover'
+import { Separator } from '../../components/ui/separator'
+import { Popover, PopoverPanel, PopoverTrigger } from '../../components/ui/popover'
+import { Button } from '../../components/ui/button'
 import { assignmentOptions, ganttPlugin, taskResourceIds, type GanttTask, type Reservation, type ResourceDragConfig, type WorkingHours } from '@mp-crm/fullcalendar-gantt'
 import { IconChevronDown, IconFilter } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { CheckboxControl } from '../ValueControls'
 import { defaultAppearance } from '../control-appearance'
-import { ControlPortalContext, popupSurface } from '../control-portal'
+import { ControlPortalContext } from '../control-portal'
 import { ShellCalendar, type CalendarSetup } from '../shell/ShellCalendar'
 import { TimelineHandle, TimelineRows, useTimelineOrder } from './TimelineRows'
 import { timelineOptions, timelineGroups, timelineResources, type CalendarPreviewProps } from './calendar-layouts'
@@ -40,8 +41,8 @@ export function PlanningPane({ label, expanded, toggle, children, fitRows }: {
       if (expanded) scroll.current = scroller()?.scrollTop ?? 0
       toggle()
     }}
-      className="flex h-control-sm shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-sm font-semibold hover:bg-record-hover">
-      <IconChevronDown aria-hidden className={`size-icon-sm motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
+      variant="ghost" size="sm">
+      <IconChevronDown data-icon="inline-start" aria-hidden className={`size-icon-sm motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
       {label}
     </Button>
   )
@@ -93,26 +94,23 @@ function CategoryFilter({ view: { hidden, setHidden }, categories, context, text
   const entries = Array.from(categories)
   const filtered = entries.some(([id]) => hidden.includes(id))
   return (
-    <Popover.Root>
-      <Popover.Trigger render={<ButtonControl label={text('categories')} leading={<IconFilter />}
+    <Popover>
+      <PopoverTrigger render={<ButtonControl label={text('categories')} leading={<IconFilter />}
         appearance={filtered ? { ...appearance, tone: 'accent', variant: 'soft' } : appearance} />} />
-      <Popover.Portal container={portal}>
-        <Popover.Positioner align="start" sideOffset={4} className="z-20">
-          <Popover.Popup aria-label={text('categories')}
-            className={`grid min-w-44 max-h-(--available-height) max-w-(--available-width) gap-0.5 overflow-auto rounded-lg p-1 outline-none ${popupSurface}`}>
-            {entries.map(([id, title]) => (
-              <CheckboxControl key={id} appearance={{ ...appearance, tone: 'accent', variant: 'none' }} checked={!hidden.includes(id)} label={title}
-                onCheckedChange={checked => setHidden(checked ? hidden.filter(key => key !== id) : [...hidden, id])} />
-            ))}
-            <div className="flex gap-1 border-t border-record-divider pt-1">
-              <ButtonControl label={text('showCategories')} appearance={appearance} disabled={!filtered} onClick={() => setHidden([])} />
-              <ButtonControl label={text('hideCategories')} appearance={appearance} disabled={entries.every(([id]) => hidden.includes(id))}
-                onClick={() => setHidden(entries.map(([id]) => id))} />
-            </div>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      <PopoverPanel container={portal} align="start" aria-label={text('categories')}
+        className="grid w-fit min-w-44">
+        {entries.map(([id, title]) => (
+          <CheckboxControl key={id} appearance={{ ...appearance, tone: 'accent', variant: 'none' }} checked={!hidden.includes(id)} label={title}
+            onCheckedChange={checked => setHidden(checked ? hidden.filter(key => key !== id) : [...hidden, id])} />
+        ))}
+        <Separator />
+        <div className="flex gap-1">
+          <ButtonControl label={text('showCategories')} appearance={appearance} disabled={!filtered} onClick={() => setHidden([])} />
+          <ButtonControl label={text('hideCategories')} appearance={appearance} disabled={entries.every(([id]) => hidden.includes(id))}
+            onClick={() => setHidden(entries.map(([id]) => id))} />
+        </div>
+      </PopoverPanel>
+    </Popover>
   )
 }
 
@@ -174,7 +172,7 @@ function ResourceTable({ context, today, text, setup, view, categories, drag, ta
       <IconChevronDown aria-hidden className={`size-icon-sm motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
     ),
     resourceGroupHeaderContent: ({ fieldValue }) => (
-      <Button type="button" className="h-control-sm cursor-pointer truncate text-start focus-visible:outline-record-selection"
+      <Button type="button" className="h-control-sm [--button-height:var(--spacing-control-sm)] cursor-pointer truncate text-start focus-visible:outline-record-selection"
         onClick={event => event.currentTarget.closest('.calendar-category')?.querySelector<HTMLElement>('.calendar-category-expander')?.click()}>
         {categories.get(fieldValue)}
       </Button>

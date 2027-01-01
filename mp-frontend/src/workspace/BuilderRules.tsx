@@ -148,7 +148,6 @@ export function BuilderRules(props: Props) {
         <div key={key} className="grid gap-1">
           <Predicate {...context} editability={key === 'editable'} label={b('rules.' + outcome(key))}
             value={rules[key] ?? setting(field, 'rules/' + key)?.value} change={value => rule(key, value)} />
-          {key === 'visible' && base('hidden') === true && <p>{b('rules.hiddenHint')}</p>}
           {key === 'editable' && editing === 'api_only' && <p>{b('rules.lockedHint')}</p>}
         </div>)}
       {validationKeys.some(canValidate) && <>

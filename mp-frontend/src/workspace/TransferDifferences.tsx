@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
@@ -71,11 +72,10 @@ function LossDetails({ dark, title, items }: { dark: boolean; title: string; ite
   const [limit, show] = useState(50)
   const { t, action } = useBuilderLabels(dark)
   if (!items.length) return null
-  return <details className="wrap-anywhere">
-    <summary className="cursor-pointer font-semibold">{title} · {items.length}</summary>
+  return <Disclosure className="wrap-anywhere" title={title + ' · ' + items.length}>
     <ul className="pl-5 text-sm">{items.slice(0, limit).map(item => <li key={item}>{item}</li>)}</ul>
     {items.length > limit && <ButtonControl label={t('more')} appearance={action} onClick={() => show(limit + 50)} />}
-  </details>
+  </Disclosure>
 }
 
 export function TransferLosses({ dark, losses }: { dark: boolean; losses: NonNullable<Review['losses']> }) {

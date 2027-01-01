@@ -6,6 +6,7 @@ import { CollectionControl } from './CollectionControl'
 import { RecordFields, useFieldDraft } from './field-edit'
 import { FieldLayoutGroup, FieldSet } from './field-presentation'
 import { CrmField, CrmValue } from './CrmField'
+import { defaultAppearance } from './control-appearance'
 import { FieldSample } from './field-samples'
 import { checkInput } from './feedback/validation'
 
@@ -31,7 +32,8 @@ it('keeps administrative edits local even inside a record and reads one width fr
   const group = input.closest<HTMLElement>('[data-field-group]')!
   expect(group.style.getPropertyValue('--spacing-field-label')).toBe('148px')
   expect(group.querySelectorAll('[data-field-layout=linear]')).toHaveLength(2)
-  expect(input.parentElement).toHaveAttribute('data-variant', 'outline')
+  expect(input.parentElement).toHaveAttribute('data-variant', 'none')
+  expect(input.closest('[data-field-entry]')).not.toBeNull()
   await user.type(input, 'b{Enter}c')
   expect(input).toHaveFocus()
   await user.click(screen.getByText('Next'))
@@ -65,7 +67,7 @@ it.each(['tile', 'linear'] as const)('prioritizes an error over a warning and a 
   expect(screen.getByRole('button').tabIndex).toBe(-1)
 })
 
-it('links the caption to its input and switches from ghost to none without a visible stroke', async () => {
+it('links the caption and keeps the tile stroke on the field throughout editing', async () => {
   const user = userEvent.setup()
   render(<>
     <CrmField fieldType="short_text" label="Title" required dark={false}>
@@ -77,7 +79,8 @@ it('links the caption to its input and switches from ghost to none without a vis
   const input = screen.getByRole('textbox', { name: 'Title' })
   const frame = input.parentElement!
   const expectFrame = (focused: boolean) => {
-    expect(input).toHaveAttribute('data-variant', focused ? 'none' : 'ghost')
+    expect(input).toHaveAttribute('data-variant', 'none')
+    expect(input.closest('[data-field-mode]')).toHaveAttribute('data-field-mode', focused ? 'edit' : 'view')
     expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
     expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
   }
@@ -135,7 +138,8 @@ it.each([
     expect(input).toHaveValue('')
     expect(stack).not.toHaveClass('control-frame')
     for (const row of rows()) {
-      expect(row.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+      expect(row.parentElement).not.toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+      expect(row.closest('[data-field-entry]')).toBe(input.closest('[data-field-entry]'))
     }
 
     await user.click(add)
@@ -299,7 +303,7 @@ it.each(['currency', 'contact'] as const)('keeps %s value prefixes together and 
   function checkDividers(focused: boolean) {
     if (fieldType === 'currency') {
       expect(group).toHaveAttribute('data-control-group')
-      expect(group).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!')
+      expect(group).toHaveClass(defaultAppearance.radius, 'overflow-clip', '[&_.control-frame]:rounded-none!')
       expect(group.children[1]).toHaveClass('not-first:border-s', 'border-transparent')
     } else {
       expect(group).toHaveAttribute('data-field-parts', 'horizontal')
@@ -308,9 +312,8 @@ it.each(['currency', 'contact'] as const)('keeps %s value prefixes together and 
       expect(group.querySelector('[data-control-group]')).toBeNull()
     }
     for (const input of screen.getAllByRole('textbox')) {
-      const hover = /not-focus-within:hover:bg-action-hover-fill/
-      if (focused) expect(input.parentElement).not.toHaveClass(hover)
-      else expect(input.parentElement).toHaveClass(hover)
+      expect(input.parentElement).not.toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+      expect(input.closest('[data-field-mode]')).toHaveAttribute('data-field-mode', focused ? 'edit' : 'view')
     }
   }
   checkDividers(false)

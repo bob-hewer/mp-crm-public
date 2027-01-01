@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
+import { FieldHelp } from '../ui/FieldActions'
 import { RecordList } from '../ui/records/RecordList'
 import { textClasses } from '../ui/typography'
 import type { RelationRecord } from '../ui/RelationControl'
@@ -24,8 +25,10 @@ export function BuilderMatches({ dark, csrfToken, disabled, report, pack, record
 
   return <>
     {matches.length > 0 && <>
-      <h3 className="font-semibold">{b('matches')} · {matches.length}</h3>
-      <p className="text-sm text-muted">{b('matchHint')}</p>
+      <div className="flex items-center gap-1">
+        <h3 className="font-semibold">{b('matches')} · {matches.length}</h3>
+        <FieldHelp description={b('matchHint')} focusable />
+      </div>
       {matches.slice(0, shown).map(([source, hits]) => {
         const ids = [...new Set(hits.map(hit => hit.id))]
         const choices = ids.filter(id => canReuse(hits, decisions, id))
@@ -55,8 +58,10 @@ export function BuilderMatches({ dark, csrfToken, disabled, report, pack, record
       {matches.length > shown && <ButtonControl label={t('more')} appearance={action} onClick={() => show(shown + 20)} />}
     </>}
     {external.length > 0 && <>
-      <h3 className="font-semibold">{b('external')} · {external.length}</h3>
-      <p className="text-sm text-muted">{b('externalHint')}</p>
+      <div className="flex items-center gap-1">
+        <h3 className="font-semibold">{b('external')} · {external.length}</h3>
+        <FieldHelp description={b('externalHint')} focusable />
+      </div>
       {external.slice(0, targets).map(([id, object]) => <RecordPicker key={object + id}
         dark={dark} csrfToken={csrfToken} object={object} excluded={excluded} showId disabled={disabled}
         label={[b('replacement'), object, id].join(' · ')} value={replacements[id] ?? null}

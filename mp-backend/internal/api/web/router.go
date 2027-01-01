@@ -134,6 +134,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var action http.HandlerFunc
 	var relationMember bool
 	switch r.URL.Path {
+	case "/live/snapshot":
+		method, action = "POST", rt.sessionAction(rt.liveSnapshot)
 	case "/live":
 		method, action = "GET", rt.liveSocket
 	case "/profile":

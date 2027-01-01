@@ -71,7 +71,7 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
   const calendarBar = view !== 'list' && rows.length > 0
   return <Tabs.Root value={view} onValueChange={value => change(categoryView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <ViewTabList data-shell="views" calendarRef={calendarBar ? setToolbar : undefined} label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
+    <ViewTabList data-shell="views" dark={dark} calendarRef={calendarBar ? setToolbar : undefined} label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
       <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
       {scheduling && <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />}
       {scheduling && <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />}

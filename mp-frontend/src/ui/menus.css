@@ -1,0 +1,150 @@
+.menu-dots {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root { --menu-fold-time: 420ms; }
+
+  .menu-surface[data-open]:not([data-expanding-menu]) {
+    animation: menu-drop 180ms cubic-bezier(.18,.8,.23,1.15);
+    /* Nested pickers anchor their own child popup to a row here. */
+    &:is([data-side=left], [data-side=right]) { animation: menu-fade 120ms; }
+    &[data-side=bottom] { --menu-y: -.4rem; }
+    &[data-side=top] { --menu-y: .4rem; }
+  }
+
+  /* Keep the anchor clickable, but don't paint a second, stationary button
+     underneath the spring while the portal is returning to its origin. */
+  [data-ellipsis-trigger] {
+    transition: filter 0s var(--menu-fold-time);
+    :where(.scheme-dark) & { transition: filter 0s var(--menu-fold-time), background-color 120ms ease-out; }
+    &[aria-expanded=true] { filter: opacity(0); transition: none; }
+  }
+
+  /* Base UI places a 36px circle over the trigger. The real button never
+     leaves its slot. Animate only the portalled surface and its contents. */
+  [data-expanding-menu] {
+    --button: calc(2 * var(--radius-2xl));
+    --inset: calc((var(--button) - var(--anchor-height)) / 2);
+    --turn: 270deg;
+    --start-angle: var(--turn);
+    --left: calc(100% - var(--button));
+    --right: 0px;
+    --above: 0px;
+    --below: calc(100% - var(--button));
+    --first-above: 0px;
+    --first-below: max(0px, 100% - 3rem);
+    --circle: inset(var(--above) var(--right) var(--below) var(--left) round var(--radius-2xl));
+    --rest: inset(calc(var(--above) + var(--inset)) calc(var(--right) + var(--inset))
+      calc(var(--below) + var(--inset)) calc(var(--left) + var(--inset)) round var(--radius-2xl));
+    --strip: inset(var(--above) 0 var(--below) 0 round var(--radius-2xl));
+
+    &[data-expanding-menu=horizontal] { --turn: 180deg; }
+    &[data-align=start] {
+      --start-angle: calc(-1 * var(--turn));
+      --left: 0px;
+      --right: calc(100% - var(--button));
+      & > .menu-dots { left: calc((var(--button) - 12px) / 2); right: auto; }
+    }
+    &[data-side=top] {
+      --above: calc(100% - var(--button));
+      --below: 0px;
+      --first-above: max(0px, 100% - 3rem);
+      --first-below: 0px;
+      & [role^=menuitem] { --reveal: var(--reverse-progress); }
+    }
+
+    &[data-open] {
+      animation: menu-unfold 310ms;
+      & > .menu-dots { animation: menu-dots 310ms forwards; }
+      /* Commands enter between the first full line and the final bounds. */
+      & [role^=menuitem] {
+        animation: menu-entry 110ms cubic-bezier(.2,.8,.28,1.42) backwards;
+        animation-delay: calc(211ms + 70ms * var(--reveal, var(--item-progress, 0)));
+      }
+      & [role=separator] { animation: menu-entry 90ms 215ms backwards; }
+    }
+    &[data-closed] {
+      display: block;
+      pointer-events: none;
+      transform-origin: calc(var(--left) + var(--radius-2xl)) calc(var(--above) + var(--radius-2xl));
+      animation: menu-fold var(--menu-fold-time) both;
+      & > .menu-dots { animation: menu-dots-return var(--menu-fold-time) both; }
+      & > :not(.menu-dots) { animation: menu-entry 60ms reverse both; }
+    }
+  }
+
+  /* Keep one outline through clipping and rest. Switching to the default
+     ring at the last frame makes the edge flash on dark surfaces. */
+  [data-slot=dropdown-menu-positioner]:has(> [data-expanding-menu]) {
+    filter: drop-shadow(0 0 1px var(--border)) drop-shadow(0 2px 4px rgb(0 0 0 / 12%));
+    & > [data-expanding-menu] { box-shadow: none; }
+  }
+
+  .menu-dots {
+    position: absolute;
+    pointer-events: none;
+    top: var(--above);
+    right: calc((var(--button) - 12px) / 2);
+    height: var(--button);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    &::before, &::after, & > span {
+      content: '';
+      width: 2.5px;
+      height: 2.5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+  }
+}
+
+@keyframes menu-fade { from { opacity: 0; } }
+
+@keyframes menu-drop {
+  from { opacity: 0; translate: 0 var(--menu-y, 0); scale: .96 .88; }
+}
+
+/* Explicit rotate() angles keep the long 270-degree arc. */
+@keyframes menu-dots {
+  0%, 10% { transform: rotate(var(--start-angle)); }
+  52% { transform: rotate(0deg); }
+  0%, 53% { opacity: 1; animation-timing-function: ease-in; }
+  0%, 52% { width: 12px; animation-timing-function: cubic-bezier(.2,.65,.25,1); }
+  64%, 100% { width: calc(100% - var(--button) + 12px); }
+  69%, 100% { opacity: 0; }
+}
+
+@keyframes menu-dots-return {
+  0%, 14% { width: calc(100% - var(--button) + 12px); opacity: 0; }
+  23% { transform: rotate(0deg); }
+  23%, 100% { width: 12px; opacity: 1; }
+  47%, 100% { transform: rotate(var(--start-angle)); }
+}
+
+@keyframes menu-unfold {
+  0% { clip-path: var(--rest); animation-timing-function: cubic-bezier(.3333,.6667,.6667,1); }
+  10%, 52% { clip-path: var(--circle); animation-timing-function: cubic-bezier(.2,.65,.25,1); }
+  64% { clip-path: var(--strip); }
+  68% {
+    clip-path: inset(var(--first-above) 0 var(--first-below) 0 round var(--radius-2xl));
+    animation-timing-function: cubic-bezier(.2,.7,.3,1);
+  }
+  90%, 100% { clip-path: inset(0 round var(--radius-2xl)); }
+}
+
+/* Quadratic fall and its time reverse. Reverse immediately on compression
+   and slow to a stop at the peak of the rebound. */
+@keyframes menu-fold {
+  0% { clip-path: inset(0 round var(--radius-2xl)); }
+  14% { clip-path: var(--strip); }
+  23%, 47% { clip-path: var(--circle); scale: 1; animation-timing-function: cubic-bezier(.3333,0,.6667,.3333); }
+  66% { clip-path: var(--rest); scale: .87; animation-timing-function: cubic-bezier(.3333,.6667,.6667,1); }
+  85% { clip-path: var(--rest); scale: 1.08; animation-timing-function: cubic-bezier(.3333,0,.6667,.3333); }
+  100% { clip-path: var(--rest); scale: 1; }
+}
+
+@keyframes menu-entry {
+  from { opacity: 0; translate: 0 2px; scale: .87; pointer-events: none; }
+}

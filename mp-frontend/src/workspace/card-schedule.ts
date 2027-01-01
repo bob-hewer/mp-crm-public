@@ -1,10 +1,11 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordProjection, RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
-import { emptySchedule, localInstant, zoneIssue, type ScheduleValue } from '../ui/card/schedule'
+import { emptySchedule, initialReminderMinutes, localInstant, minutesBefore, reminderKey, taskReminder, zoneIssue, type ScheduleValue, type TaskReminder } from '../ui/card/schedule'
 import { fieldVisible, options, type ScheduleParts, type Schema } from './schema'
 
 type Role = keyof ScheduleParts
+type TimerSource = Omit<ScheduleSource, 'row'> & { row: Pick<RecordProjection, 'values' | 'ruleStates'> }
 export type ScheduleSource = { schema: Schema; row: RecordProjection; draft: boolean; grants: string[] }
 
 const types: Record<Role, readonly string[]> = {
@@ -12,11 +13,11 @@ const types: Record<Role, readonly string[]> = {
   deadline: ['date', 'datetime'], allDay: ['boolean'],
 }
 
-function access(source: ScheduleSource, key: string, allowed: readonly string[]) {
+function access(source: TimerSource, key: string, allowed: readonly string[]) {
   const { row, schema, draft, grants } = source
   const field = schema.fields[key]
   const state = row.ruleStates?.[key]
-  if (!field || field.multiple && field.type !== 'multi_enum' || !allowed.includes(field.type) ||
+  if (!field || field.multiple && field.type !== 'multi_enum' && field.type !== 'string_array' || !allowed.includes(field.type) ||
     !field.attributes.some(attribute => attribute.role === 'value' && attribute.key === key) ||
     (!draft && !Object.hasOwn(row.values, key)) || state?.visible === false ||
     !fieldVisible(field, draft ? 'create' : 'compact')) return
@@ -25,9 +26,22 @@ function access(source: ScheduleSource, key: string, allowed: readonly string[])
   return { key, writable, date: field.type === 'date', value: row.values[key] }
 }
 
-export const taskTimerFields = ['repeat', 'repeatZone', 'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatUntil', 'afterCompletion', 'reminderMinutes']
+export const taskTimerFields = ['repeat', 'repeatZone', 'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatUntil', 'afterCompletion', 'reminderMinutes', 'reminderOffsets']
 
-function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) {
+// A date supplied by the list or column bypasses the schedule picker. An
+// explicit null is a removal and must win even if the user changes dates.
+export function withPresetReminder(schema: Schema, row: TimerSource['row'], edits: RecordValues) {
+  const { values } = row
+  if ('reminderMinutes' in edits || 'reminderOffsets' in edits || values.reminderMinutes != null ||
+    Array.isArray(values.reminderOffsets) && values.reminderOffsets.length) return edits
+  const dates = ['start', 'end', 'deadline'] as const
+  const source = { schema, row, draft: true, grants: [] }
+  if (dates.some(key => values[key]) || !dates.some(key => edits[key] && access(source, key, types[key])?.writable) ||
+    !access(source, 'reminderMinutes', ['integer'])?.writable) return edits
+  return { ...edits, reminderMinutes: initialReminderMinutes }
+}
+
+export function taskTimers(source: TimerSource, value: ScheduleValue, zone: string) {
   const visible = new Set<string>()
   const editable = (name: string, type: string) => {
     if (source.schema.object !== 'Task') return false
@@ -41,7 +55,19 @@ function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) 
   }
   const raw = source.row.values
   const reminder = editable('reminderMinutes', 'integer')
-  if (reminder) value.reminderMinutes = String(raw.reminderMinutes ?? '')
+  const multipleReminders = reminder && editable('reminderOffsets', 'string_array')
+  if (reminder) {
+    const extra = multipleReminders && Array.isArray(raw.reminderOffsets) ? raw.reminderOffsets : []
+    const entries = raw.reminderMinutes == null ? extra : [raw.reminderMinutes, ...extra]
+    value.taskReminders = entries.map((entry, id): TaskReminder => {
+      if (typeof entry === 'string' && entry.startsWith('day:')) return { id, kind: 'onDay', date: entry.slice(4) }
+      if (typeof entry === 'string' && entry.startsWith('at:')) {
+        const local = Temporal.Instant.from(entry.slice(3)).toZonedDateTimeISO(zone).toPlainDateTime()
+        return { id, kind: 'at', instant: entry.slice(3), date: local.toString({ smallestUnit: 'minute' }).replace('T', ' ') }
+      }
+      return taskReminder(Number(entry), id)
+    })
+  }
   const units = editable('repeat', 'enum') && editable('repeatZone', 'short_text') ? choices('repeat') : []
   const recurrence = units.length ? {
     units,
@@ -66,16 +92,28 @@ function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) 
     visible.delete('repeat')
     visible.delete('repeatZone')
   }
+  function reminders(rows: TaskReminder[]) {
+    let first: number | undefined
+    const rest: string[] = []
+    for (const row of rows) {
+      if (first === undefined && !('kind' in row)) first = minutesBefore(row)
+      else rest.push(reminderKey(row, zone))
+    }
+    return { first, rest }
+  }
   function changes(next: ScheduleValue) {
     const patch: RecordValues = {}
-    if (reminder && next.reminderMinutes !== value.reminderMinutes) {
-      patch.reminderMinutes = next.reminderMinutes ? Number(next.reminderMinutes) : null
+    if (reminder && next.taskReminders && value.taskReminders) {
+      const { first, rest } = reminders(next.taskReminders)
+      const { first: previous, rest: others } = reminders(value.taskReminders)
+      if (first !== previous) patch.reminderMinutes = first ?? null
+      if (multipleReminders && rest.join() !== others.join()) patch.reminderOffsets = rest.length ? rest : null
     }
     const rule = next.recurrence
     const old = value.recurrence
     if (!rule || !old || !recurrence) return patch
     if (!rule.unit) {
-      if (old.unit) for (const key of visible) if (key !== 'reminderMinutes' && raw[key] != null) patch[key] = null
+      if (old.unit) for (const key of visible) if (key !== 'reminderMinutes' && key !== 'reminderOffsets' && raw[key] != null) patch[key] = null
       return patch
     }
     if (rule.unit !== old.unit) patch.repeat = rule.unit
@@ -93,7 +131,7 @@ function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) 
     }
     return patch
   }
-  return { reminder, recurrence, changes, visible }
+  return { reminder, multipleReminders, recurrence, changes, visible }
 }
 
 // A CRM root keeps independent unbound task dates. For each mapped role,
@@ -146,7 +184,7 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   const canEnd = !!end?.writable && !milestone && !fixedDuration
   const timers = taskTimers(source, value, zone)
   const available = {
-    reminder: timers.reminder, recurrence: timers.recurrence,
+    reminder: timers.reminder, multipleReminders: timers.multipleReminders, recurrence: timers.recurrence,
     start: canStart, end: canEnd,
     milestone: !!marker?.writable && !!start?.writable && !!end?.writable && !fixedDuration && !dateOnly,
     // A task duration must match two real instants. Independent estimates

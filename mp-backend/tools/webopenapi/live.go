@@ -7,6 +7,7 @@ const historyEndpoint = "/records/{object}/{id}/history"
 func liveEndpoints() []endpoint {
 	return []endpoint{
 		{"GET", "/live", "Follow a card, table window or change notifications over WebSocket", "101", ""},
+		{"POST", "/live/snapshot", "Read an authorized card or table window without WebSocket", "200", "LiveSnapshot"},
 		{"GET", historyEndpoint, "Read authorized record history, newest first", "200", ""},
 		{"GET", "/admin/audit", "List authorized record history across objects with audit read access", "200", ""},
 	}
@@ -47,7 +48,7 @@ func liveSchemas(recordQuery obj) map[string]obj {
 		window[key] = queryFields[key]
 	}
 	cursor := maps.Clone(queryFields["cursor"].(obj))
-	cursor["description"] = "Page continuation. The same socket can keep its current position or advance to its latest nextCursor while changing columns."
+	cursor["description"] = "Page continuation. The same subscription can keep its current position or advance to its latest nextCursor while changing columns."
 	window["cursor"] = cursor
 	continuation := maps.Clone(window)
 	continuation["cursor"] = queryFields["cursor"]
@@ -64,14 +65,17 @@ func liveSchemas(recordQuery obj) map[string]obj {
 		}},
 		obj{"not": obj{"required": []string{"filter", "filterText"}}},
 	}
+	stream := obj{"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Increasing ID per subscription. Omit for the legacy single subscription connection."}
+	snapshot := object([]string{"object", "query"}, obj{"object": str, "id": identity, "query": ref("LiveQuery")})
 	subscribe := object([]string{"csrfToken"}, obj{
-		"csrfToken": str, "object": str, "id": identity, "after": number, "query": ref("LiveQuery"),
+		"stream": stream, "csrfToken": str, "object": str, "id": identity, "after": number, "query": ref("LiveQuery"),
 	})
 	subscribe["dependentRequired"] = obj{"id": []string{"object"}, "after": []string{"object"}, "query": []string{"object"}}
 	subscribe["not"] = obj{"required": []string{"query", "after"}}
 	subscribe["if"] = obj{"required": []string{"id"}}
 	subscribe["then"] = obj{"properties": obj{"query": ref("LiveCardQuery")}}
 
+	snapshot["if"], snapshot["then"] = subscribe["if"], subscribe["then"]
 	page := object([]string{"items", "nextCursor"}, obj{
 		"items":      array(ref("Record")),
 		"extend":     array(ref("LiveExtension")),
@@ -81,8 +85,9 @@ func liveSchemas(recordQuery obj) map[string]obj {
 	})
 	page["description"] = "Replace items by ID. Extend only adds new keys at the same version. The first page always supplies order. Later pages omit unchanged order. An absent total clears the previous count."
 	frame := object([]string{"type", "cursor", "presence"}, obj{
+		"stream":    stream,
 		"type":      obj{"type": "string", "enum": []string{"ready", "update", "revoked", "resync", "unavailable"}},
-		"selection": obj{"type": "integer", "minimum": 1, "description": "Sequence of queries on this socket, starting at 1."},
+		"selection": obj{"type": "integer", "minimum": 1, "description": "Sequence of queries on this subscription, starting at 1."},
 		"page":      ref("LivePage"),
 		"cursor":    number,
 		"changes":   array(ref("LiveChange")),
@@ -101,11 +106,13 @@ func liveSchemas(recordQuery obj) map[string]obj {
 	frame["then"] = obj{"required": []string{"page"}, "properties": obj{"page": obj{"required": []string{"order"}}}}
 	return map[string]obj{
 		"LiveSubscribe":    subscribe,
+		"LiveSnapshot":     snapshot,
+		"LiveUnsubscribe":  object([]string{"stream", "unsubscribe"}, obj{"stream": stream, "unsubscribe": obj{"const": true}}),
 		"ListContinuation": listPage,
 		"LiveQuery":        query,
 		"LiveCardQuery":    object([]string{"fields"}, projection),
-		"LiveReselect":     object([]string{"query"}, obj{"query": ref("LiveQuery")}),
-		"LiveFocus":        object([]string{"field"}, obj{"field": str}),
+		"LiveReselect":     object([]string{"query"}, obj{"stream": stream, "query": ref("LiveQuery")}),
+		"LiveFocus":        object([]string{"field"}, obj{"stream": stream, "field": str}),
 		"LiveChange":       object(required, fields),
 		"LivePage":         page,
 		"LiveExtension": object([]string{"id", "version", "values"}, obj{
@@ -119,12 +126,14 @@ func liveSchemas(recordQuery obj) map[string]obj {
 
 func liveParameters(r endpoint, params []any, success, op obj) []any {
 	switch r.path {
+	case "/live/snapshot":
+		success["content"] = jsonContent(ref("LiveFrame"))
 	case "/live":
 		success["description"] = "WebSocket upgrade. Send LiveSubscribe first. The server sends LiveFrame messages."
-		op["description"] = "Use the configured Origin and session cookie. Send csrfToken within five seconds. With query, ready supplies the initial page. Replace the query on the same socket, using LiveCardQuery for a fixed card. Reconnect after a projected resync. Without query, refresh on ready and resync. Only card subscriptions accept focus."
+		op["description"] = "Use the configured Origin and session cookie. Send the first subscription within five seconds. Supply csrfToken on every subscription. Use the same stream ID on all frames of that subscription. Up to 32 active subscriptions share one connection. With query, ready supplies the initial page. Replace the query on the same socket, using LiveCardQuery for a fixed card. Reconnect after a projected resync. Without query, refresh on ready and resync. Only card subscriptions accept focus."
 		op["x-websocket"] = obj{
 			"subscribe": ref("LiveSubscribe"),
-			"input":     obj{"oneOf": []any{ref("LiveFocus"), ref("LiveReselect")}},
+			"input":     obj{"oneOf": []any{ref("LiveSubscribe"), ref("LiveFocus"), ref("LiveReselect"), ref("LiveUnsubscribe")}},
 			"output":    ref("LiveFrame"),
 		}
 	case historyEndpoint, "/admin/audit":

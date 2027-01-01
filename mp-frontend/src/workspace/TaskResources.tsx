@@ -38,7 +38,7 @@ export function TaskReservation({ dark, csrfToken, dialog, day, proposed, resour
   const { bookingId, task } = dialog
   const board = useBoardResources(bookingBoard(task), csrfToken)
   const ids = bookingId ? [] : board.automatic ? [...board.ids] : (resourceIds ?? requested(task)).filter(id => board.ids.has(id))
-  const { resources, additional, selected, byId, loading, inaccessible, sections, skippedWip } =
+  const { resources, additional, selected, byId, loading, inaccessible, sections } =
     usePlanningResources(csrfToken, ids.length <= 100 ? ids : [])
   const error = board.error ?? resources.error ?? additional.error
   if (error) return <div className="flex items-center gap-2">
@@ -47,7 +47,7 @@ export function TaskReservation({ dark, csrfToken, dialog, day, proposed, resour
   </div>
   if (loading || board.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   return <BookingDialog dark={dark} csrfToken={csrfToken} resources={selected} choices={[...byId.values()]}
-    sections={sections} skippedWip={skippedWip} missingResources={inaccessible || ids.length > 100}
+    sections={sections} missingResources={inaccessible || ids.length > 100}
     task={task} day={day ?? new Date()} proposed={proposed} bookingId={bookingId}
     moreResources={resources.hasNextPage ? { busy: resources.isFetching, load: () => void resources.fetchNextPage() } : undefined}
     refresh={refresh} close={close} done={done} />

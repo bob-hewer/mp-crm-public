@@ -43,7 +43,7 @@ export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
 }
 
 function Directory({ dark, outgoing, change }: Props) {
-  const { action, text, t, i18n, problem } = useIntegrationLabels(dark)
+  const { action, text, t, problem } = useIntegrationLabels(dark)
   const { items, remember } = useContext(IntegrationNames)
   const [key, choose] = useState<string>()
   const [term, type] = useState('')
@@ -57,7 +57,6 @@ function Directory({ dark, outgoing, change }: Props) {
     keys.map(item => ({ id: item.id, label: item.name }))
   const waiting = current.isPending || term.trim() !== search
   return <>
-    <p className="text-sm text-muted">{i18n._(outgoing ? 'workflows.destinationHelp' : 'workflows.webhookHelp')}</p>
     {key ? <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={() => choose(undefined)} /> :
       <TextEntry dark={dark} required={false} label={text('search')} value={term} change={type}
         issue={invalid ? text('invalidName') : undefined} />}

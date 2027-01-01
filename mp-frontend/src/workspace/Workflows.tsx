@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { withdrawPublication } from './withdraw-publication'
 import { PublicationTabs } from './PublicationTabs'
 import { Tabs } from '@base-ui/react/tabs'
@@ -11,8 +12,7 @@ import { SettingsTabs } from './SettingsTabs'
 import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
+import { RowActionMenu } from '../ui/ActionMenu'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { Hint } from '../ui/Hint'
@@ -161,8 +161,8 @@ function WorkflowTabs({ dark, navigation, current, controls, children }: Pick<Pr
   const navigate = useNavigate()
   return <SettingsTabs current={current} section={navigation} dark={dark} go={path => void navigate('/crm' + path)}
     endActions={controls}>
-    <div className="min-h-0 flex-1 overflow-auto shell-inset shell-inset-top">
-      <div className="grid min-w-0 gap-3">{children}</div>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-auto shell-inset shell-inset-top">
+      {children}
     </div>
   </SettingsTabs>
 }
@@ -235,10 +235,9 @@ function PendingSteps({ dark, navigation }: Pick<Props, 'dark' | 'navigation'>) 
   return <WorkflowTabs dark={dark} navigation={navigation} current="pending" controls={controls}>
     {list.isError ? <Alert dark={dark} tone="error" title={problem(list.error)} /> :
       list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-        <div className="overflow-auto rounded-lg border border-divider">
-          <RecordTable label={w('pending')} emptyLabel={empty} data={rows}
-            rowId={row => row.id} columns={columns} lineCount={2} />
-        </div>}
+        <RecordTable label={w('pending')} emptyLabel={empty} data={rows}
+          pagination={{ dark, locale, criteria: term, incomplete: list.hasNextPage }}
+          rowId={row => row.id} columns={columns} lineCount={2} />}
     {list.hasNextPage && !term && !list.isError && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
       onClick={() => void list.fetchNextPage()} />}
   </WorkflowTabs>
@@ -345,20 +344,14 @@ function List(props: Props & { tab: string }) {
           ? confirm({ row, operation }) : change.mutate({ row, operation })} />
     } },
   )
-  if (!actionsOnly) columns.push({ id: 'history', header: w('history'), cell: ({ row }) =>
-    <div className="flex items-center justify-between gap-1">
-      <ButtonControl label={w('history')} appearance={action} leading={<IconHistory />} onClick={() => show(row.original.key)} />
-      {admin && <ButtonControl iconOnly label={w('deleteWorkflow') + ' · ' + (row.original.label || w('noLabel'))}
-        appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} disabled={busy}
-        onClick={() => confirm({ row: row.original, operation: 'delete' })} />}
-    </div> })
-  function templateMenu(row: Row) {
-    if (!canCopyWorkflow(props, row)) return null
-    const label = w('actions') + ' · ' + title(row)
-    return <ActionMenu label={label} appearance={action} placement={{ side: 'right', align: 'start' }}
-      trigger={<MoreButton aria-label={label} disabled={busy} />}
-      items={[{ id: 'template', label: w('fromTemplate'), icon: <IconCopy />,
-        onClick: () => void navigate('?new=1&template=' + row.key) }]} />
+  function workflowMenu(row: Row) {
+    return <RowActionMenu label={w('actions') + ' · ' + title(row)} disabled={busy} items={[
+      { id: 'history', label: w('history'), icon: <IconHistory />, onClick: () => show(row.key) },
+      ...canCopyWorkflow(props, row) ? [{ id: 'template', label: w('fromTemplate'), icon: <IconCopy />,
+        onClick: () => void navigate('?new=1&template=' + row.key) }] : [],
+      ...admin ? [{ id: 'delete', label: w('deleteWorkflow'), icon: <IconTrash />, tone: 'danger' as const,
+        onClick: () => confirm({ row, operation: 'delete' }) }] : [],
+    ]} />
   }
   const controls = <>
     {readable && <LocalSearch dark={dark} locale={locale} value={query} onSearch={search} />}
@@ -371,13 +364,13 @@ function List(props: Props & { tab: string }) {
     {list.isError && <Alert dark={dark} tone="error" title={problem(list.error)} />}
     {change.error && <Alert dark={dark} tone="error" title={inUse ? w('workflowInUse') : issue ? w('invalid') : problem(change.error)}
       description={issue ? change.variables?.row.label : undefined} />}
-    {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
-      <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
-        rowActions={!actionsOnly && (admin || canCreate) ? { label: w('actions'), render: templateMenu } : undefined}
+    {readable && (list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : (rows.length > 0 || list.isSuccess) &&
+      <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} data={rows}
+        emptyLabel={term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') : w(actionsOnly ? 'noActions' : 'empty')}
+        pagination={{ dark, locale, criteria: term, incomplete: hasNextPage }}
+        rowActions={!actionsOnly ? { label: w('actions'), floating: true, render: workflowMenu } : undefined}
         rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))}
-        renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />
-    </div> : list.isSuccess && <p className="py-8 text-center text-muted">{term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') :
-      w(actionsOnly ? 'noActions' : 'empty')}</p>}
+        renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />)}
     {readable && !denied && hasNextPage && (!term || isError) && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
       onClick={() => void fetchNextPage()} />}
     {history && <WorkflowHistory process={history} processLabel={rows.find(item => item.key === history)?.label} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
@@ -657,11 +650,10 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     </div>}
     {execute.data && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
-  const processKey = <details className="p-[5px]">
-    <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
+  const processKey = <Disclosure className="p-[5px]" title={w('technical')}>
     <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
-  </details>
+  </Disclosure>
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>
@@ -728,7 +720,6 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
           display={key => w(key === 'body' ? 'loopBody' : 'loopExit')} change={key => choose(key === 'body' ? 'body' : 'next')} />}
         {current?.owner && <ButtonControl label={w(locations.get(current.owner)?.step.branches ? 'exitBranch' : 'exitLoop')} appearance={action}
           className="w-full" onClick={() => focusStep(current.owner!)} />}
-        {nodeKeys.length >= 64 && <p role="status">{w('stepLimit')}</p>}
         {Object.entries(stepGroups).map(([group, types]) => <section key={group}>
           <h3 className="mt-3 mb-1 text-sm font-semibold text-muted">{w('group.' + group)}</h3>
           <ul className="grid gap-1">{types.map(kind => <li key={kind}>
@@ -737,7 +728,6 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
               data-workflow-kind={kind} disabled={!canInsert || busy || (kind === 'end' && !canFinish)} onClick={() => insert(kind)} />
           </li>)}</ul>
         </section>)}
-        <p className="mt-3 text-xs text-muted">{w('canvas')}</p>
       </section>
       <div className="min-w-0 overflow-hidden rounded-lg border border-divider @max-[1100px]:h-[65dvh]">
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>

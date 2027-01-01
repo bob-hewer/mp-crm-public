@@ -108,6 +108,8 @@ For Expression, Lookup and Rollup, omitting `settings.materialized` selects virt
 
 An enabled ordinary formula always runs synchronously. Its target must be optional, without a default, and accept a scalar result. The compiler rejects incompatible kinds, credentials, collections and cycles through ordinary columns. Numeric kinds can cross the integer and decimal boundary when the value fits exactly. A currency target needs a configured code compatible with any statically known denomination. A null result clears both columns. This lets a text field remain the object title and preserves the physical contract for downstream expressions. See the [field value codec](FIELD_VALUES_GO.md) for normalization and constraints.
 
+When an administrator enables a formula, the [field editor](../../mp-frontend/src/workspace/BuilderCalculation.tsx) turns off an editable required flag and clears an existing default in the same draft. It keeps a fixed currency. If the code is missing, it tries the currency of the previous default amount, the field default and the installation default in that order, then the sole available currency. If several choices remain, the administrator must select a currency before saving. A protected setting that prevents these changes blocks activation.
+
 During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the server validates and preserves historical values of ordinary fields. It rebuilds inferred result caches against those columns. A subsequent change to an input triggers normal recalculation. A record editor must omit these read-only columns when submitting changes.
 
 | Lookup mode | Allowed storage | Select A with address X | Edit A to Y | Switch to B with address Z | Clear the link |

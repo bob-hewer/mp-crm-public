@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 17,
+  "RevisionVersion": 18,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -145,6 +145,10 @@
       "open": false
     },
     "reminderMinutes": {
+      "visible": true,
+      "open": false
+    },
+    "reminderOffsets": {
       "visible": true,
       "open": false
     },

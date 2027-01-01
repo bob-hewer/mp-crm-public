@@ -35,9 +35,73 @@ export type TaskRecurrence = {
   afterCompletion: boolean
 }
 
+const offsetMinutes = { ...reminderUnits, weeks: 10080 }
+export const offsetUnits = ['weeks', 'days', 'hours', 'minutes'] as const
+type Offset = { id: number; amount: string; unit: keyof typeof offsetMinutes }
+export type TaskReminder = Offset | { id: number; kind: 'at' | 'onDay'; date: string; instant?: string }
+
+export function taskReminder(minutes: number, id: number): Offset {
+  const unit = minutes && offsetUnits.find(key => minutes % offsetMinutes[key] === 0) || 'minutes'
+  return { id, unit, amount: String(minutes / offsetMinutes[unit]) }
+}
+
+export function minutesBefore(row: Offset) {
+  return Number(row.amount) * offsetMinutes[row.unit]
+}
+
+export function reminderKey(row: TaskReminder, zone?: string) {
+  if (!('kind' in row)) return String(minutesBefore(row))
+  if (row.kind === 'onDay') return 'day:' + row.date
+  // The stored UTC instant disambiguates a repeated wall-clock hour.
+  // Editing the local date drops it and requires a unique time again.
+  return 'at:' + (row.instant ?? localInstant(row.date.slice(0, 10), row.date.slice(11), zone).toInstant().toString())
+}
+
+function invalidReminder(rows: TaskReminder[], zone?: string) {
+  for (const row of rows) {
+    if ('kind' in row) {
+      if (row.kind === 'at' && row.instant) continue
+      const issue = !row.date ? 'needDate' as const : row.kind === 'at'
+        ? dateTimeIssue(row.date, zone) : temporalIssue('date', row.date)
+      if (issue) return { id: row.id, issue } as const
+    } else if (!/^\d+$/.test(row.amount) || minutesBefore(row) > 525600) {
+      return { id: row.id, issue: 'invalidOffset' as const }
+    }
+  }
+}
+
+function distinctReminders(rows: TaskReminder[], zone?: string) {
+  const seen = new Set<string>()
+  return rows.filter(row => {
+    const key = reminderKey(row, zone)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+function hasScheduleDate(value: Pick<ScheduleValue, 'range' | 'endpoints' | 'deadline'>) {
+  return !!(value.range || value.endpoints?.start || value.deadline || value.endpoints?.end)
+}
+
+export const initialReminderMinutes = 0
+const initialReminder = taskReminder(initialReminderMinutes, 0)
+
+export function withInitialReminder<T extends ScheduleDraft | ScheduleValue>(original: ScheduleValue, next: T): T {
+  if (hasScheduleDate(original) || original.taskReminders?.length !== 0) return next
+  // Editing reminder rows replaces the array. Only the untouched empty
+  // list opts in, so a user who deletes a reminder can still change dates.
+  if (hasScheduleDate(next)) {
+    return next.taskReminders === original.taskReminders ? { ...next, taskReminders: [initialReminder] } : next
+  }
+  if (!next.taskReminders?.includes(initialReminder)) return next
+  const remaining = next.taskReminders.filter(row => row !== initialReminder)
+  return { ...next, taskReminders: remaining.length ? remaining : original.taskReminders }
+}
+
 export type ScheduleValue = {
   recurrence?: TaskRecurrence
-  reminderMinutes?: string
+  taskReminders?: TaskReminder[]
   timeZone?: string
   // Independent controls keep a missing or protected endpoint distinct from
   // a complete range. A date-only deadline is a calendar day in its own right.
@@ -89,7 +153,7 @@ function dateTimeIssue(value: string, zone?: string) {
   try {
     localInstant(value.slice(0, 10), value.slice(11), zone)
   } catch {
-    return 'calendarTimeFormat'
+    return 'calendarTimeFormat' as const
   }
 }
 
@@ -188,15 +252,15 @@ export function zoneIssue(zone: string) {
 }
 
 function timerIssues(value: ScheduleDraft) {
-  const { recurrence: rule, reminderMinutes } = value
+  const { recurrence: rule, taskReminders = [] } = value
   const enabled = rule?.unit
-  const anchor = value.range || value.endpoints?.start || value.deadline || value.endpoints?.end
-  const hasReminder = reminderMinutes !== undefined && reminderMinutes !== ''
+  const anchor = hasScheduleDate(value)
+  const hasReminder = taskReminders.some(row => !('kind' in row))
   const invalidNumber = (text: string, min: number, max: number) =>
     checkInput({ type: 'integer', settings: { required: true, min, max } }, text).status !== 'ok'
   return {
     timerDate: (enabled || hasReminder) && !anchor ? 'needTimerDate' : undefined,
-    reminder: hasReminder && invalidNumber(reminderMinutes, 0, 525600) ? 'invalidMinutes' : undefined,
+    reminder: invalidReminder(taskReminders, value.deadlineZone ?? value.timeZone),
     zone: enabled ? zoneIssue(rule.zone) : undefined,
     every: enabled && invalidNumber(rule.every, 1, 365) ? 'invalidRepeat' : undefined,
     nth: rule?.unit === 'month' && (rule.weekdays.length || rule.nth) &&
@@ -235,5 +299,6 @@ export function scheduleIssues(value: ScheduleDraft) {
 
 export function readSchedule(draft: ScheduleDraft): ScheduleValue | undefined {
   if (Object.values(scheduleIssues(draft)).some(Boolean) || draft.reminders.some(row => reminderIssue(row, draft))) return
-  return { ...draft, duration: readDuration(draft).seconds }
+  return { ...draft, duration: readDuration(draft).seconds,
+    ...draft.taskReminders && { taskReminders: distinctReminders(draft.taskReminders, draft.deadlineZone ?? draft.timeZone) } }
 }

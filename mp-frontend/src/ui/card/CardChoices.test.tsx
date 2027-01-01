@@ -85,7 +85,7 @@ it('supports arrows, Enter and Escape without submitting the card', async () => 
   const change = vi.fn()
   render(<form onSubmit={event => { event.preventDefault(); submit() }}><Tags change={change} /></form>)
   const add = screen.getByRole('button', { name: 'Add tag' })
-  expect(add.style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-neutral-ink)')
+  expect(add).toHaveClass('border-border', 'bg-input/30', 'hover:text-foreground')
   add.focus()
   await user.keyboard('{Enter}xyz{Escape}')
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
@@ -181,6 +181,7 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
   </div>)
   const tag = () => screen.getByRole('button', { name: 'Delivery' })
   expect(tag()).toHaveClass('cursor-pointer')
+  expect(tag().closest('.tag-frame')).toHaveStyle({ '--opacity-action-normal-stroke': '25%' })
   await user.click(tag())
   expect(filter).toHaveBeenCalledExactlyOnceWith('b')
 
@@ -191,7 +192,8 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
     expect(input).toHaveFocus()
     expect(input).toHaveValue('Delivery')
     expect(input).toHaveClass('field-sizing-content', 'text-inherit')
-    expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-11px' : 'text-xs')
+    expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-[length:var(--text-11px)]' : 'text-xs',
+      'text-action-normal-ink/(--opacity-action-normal-ink)')
     return input
   }
   const editor = await rename()

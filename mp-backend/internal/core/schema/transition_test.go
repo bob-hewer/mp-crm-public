@@ -234,3 +234,41 @@ func TestTransitionRetiresOnlyCreationLockChoice(t *testing.T) {
 		t.Fatal("unrelated choice change accepted")
 	}
 }
+
+func TestTransitionMigratesCreationSwitches(t *testing.T) {
+	current := loadCatalog(t, `{"settings":{"allowCreateManual":false},"fields":{"party":{"type":"parent","settings":{"allowCreateRelation":true}}},"relations":{"party":{"targets":["User","Payment"]}}}`).Definitions()
+	next, err := json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"relation", "relation_many", "parent", "parent_many"} {
+		settings := current.FieldTypes[key].Settings
+		settings["allowCreate"] = settings["allowCreateRelation"]
+		delete(settings, "allowCreateRelation")
+		if key == "parent" || key == "parent_many" {
+			settings["disabledCreateTargets"] = metadata.SettingDefinition{Kind: "textList"}
+		}
+	}
+	obj := current.Objects["Payment"]
+	obj.Settings["allowManualCreate"] = obj.Settings["allowCreateManual"]
+	delete(obj.Settings, "allowCreateManual")
+	props := obj.Fields["party"].Settings
+	props["allowCreate"] = props["allowCreateRelation"]
+	delete(props, "allowCreateRelation")
+	props["disabledCreateTargets"] = json.RawMessage(`["User"]`)
+	check := func() error {
+		t.Helper()
+		before, err := json.Marshal(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return CheckTransition(before, next)
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	current.FieldTypes["parent"].Settings["disabledCreateTargets"] = metadata.SettingDefinition{Kind: "text"}
+	if check() == nil {
+		t.Fatal("accepted an unknown exclusion declaration")
+	}
+}

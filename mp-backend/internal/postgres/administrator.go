@@ -87,7 +87,6 @@ func (r *RecordRepository) SetAdministrator(ctx context.Context, actor iam.Princ
 				return err
 			}
 		}
-		_, err = t.Exec(ctx, "NOTIFY mpcrm_record_changes")
-		return err
+		return nil
 	})
 }

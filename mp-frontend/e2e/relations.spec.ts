@@ -10,8 +10,13 @@ test('an empty relation offers records on focus and locks a selection until clea
   const field = page.locator('[data-field-type="relation"]').filter({ hasText: 'Исполнитель' })
   const input = field.getByRole('combobox')
   const list = page.getByRole('listbox')
-  await field.locator('label').click()
+  // The floating caption lets the click reach the combobox beneath it.
+  const label = field.locator('label')
+  await expect(label).toBeVisible()
+  const caption = (await label.boundingBox())!
+  await page.mouse.click(caption.x + caption.width / 2, caption.y + caption.height / 2)
   await expect(input).toBeFocused()
+  await expect(label).toHaveCSS('translate', 'none')
   await expect(list.getByRole('option').first()).toHaveAccessibleName('Создать')
   const first = list.getByRole('option', { name: 'Алёна Журавлёва' })
   await expect(first.locator('img')).toBeVisible()
@@ -149,14 +154,15 @@ test('the picker aligns with the search button and stays usable after a viewport
   const anchor = (await search.boundingBox())!
   await search.click()
   await expect(dialog).toBeVisible()
+  await dialog.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)) })
   await expect.poll(async () => {
     const box = (await dialog.boundingBox())!
     return Math.abs(box.x + box.width - anchor.x - anchor.width)
   }).toBeLessThan(1)
   const box = (await dialog.boundingBox())!
   expect(box.y).toBeGreaterThanOrEqual(anchor.y + anchor.height)
-  expect(box).toMatchObject({ width: 510, height: 410 })
-  await expect(dialog).toHaveCSS('padding', '5px')
+  expect(box).toMatchObject({ width: 548, height: 448 })
+  await expect(dialog).toHaveCSS('padding', '24px')
   await expect(dialog.getByRole('button', { name: 'Применить' })).toHaveCSS('height', '32px')
   await page.setViewportSize({ width: 360, height: 320 })
   await expect.poll(() => dialog.evaluate(element => {

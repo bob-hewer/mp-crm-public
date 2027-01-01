@@ -1,8 +1,11 @@
-import { Button } from '@base-ui/react/button'
-import { Toggle } from '@base-ui/react/toggle'
-import { Input } from '@base-ui/react/input'
-import { IconLoader2, IconPlus, IconX } from '@tabler/icons-react'
-import { useContext, useRef, type ComponentProps, type ReactNode } from 'react'
+import { Button as ButtonPrimitive } from '@base-ui/react/button'
+import { Toggle as TogglePrimitive } from '@base-ui/react/toggle'
+import { Input } from '../components/ui/input'
+import { Spinner } from '../components/ui/spinner'
+import { Toggle } from '../components/ui/toggle'
+import { IconPlus, IconX } from '@tabler/icons-react'
+import { useContext, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { Button, buttonVariants } from '../components/ui/button'
 import { ControlDisabledContext, GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, defaultAppearance, iconClass, minimumHeight, readOnlyAppearance, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { colorTransition, type Variant } from './button-preview'
@@ -19,13 +22,18 @@ function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
   if (!children) return null
   return (
     <span aria-hidden="true"
-      className={`pointer-events-none inline-flex items-center justify-center [&_svg]:size-full ${iconClass(size)}`}>
+      className={`pointer-events-none inline-flex items-center justify-center [&_svg]:size-full! ${iconClass(size)}`}>
       {children}
     </span>
   )
 }
 
 const defaultButtonSize = 'sm'
+const collapseClass = {
+  '15rem': '@max-[15rem]:icon-action',
+  sm: '@max-sm:icon-action',
+  xl: '@max-xl:icon-action',
+} as const
 type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'variant'> & {
   variant?: Variant
   size?: TextSize
@@ -35,6 +43,8 @@ type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | '
 type ButtonOptions = Adornments & {
   appearance: ButtonAppearance
   iconOnly?: boolean
+  /** Collapse to the leading icon, or supply an icon used only while compact. */
+  collapse?: { below: keyof typeof collapseClass; icon?: ReactNode }
   iconSize?: TextSize
   loading?: 'left' | 'right' | 'both'
 }
@@ -50,65 +60,107 @@ export function segmentButtonAppearance({ dark, radius, border }: ControlAppeara
 
 function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
   const group = useContext(GroupSegment)
-  const { size = defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
+  const { size = group?.size ?? defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
   const variant = appearance.variant ?? (group?.hideDividers ? 'ghost' : 'subtle')
-  const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   const shape = iconOnly ? squareClass(size) : ''
+  // Keep the CRM renderer for compound field segments, catalog colors
+  // and explicitly configured borders. Ordinary actions use Maia directly.
+  const custom = (group && !group.detached) || typeof tone === 'object' ||
+    appearance.border.tone || appearance.border.width !== undefined ||
+    appearance.border.line !== 'solid' || appearance.radius !== defaultAppearance.radius && appearance.radius !== 'rounded-full'
+  if (!custom || tone === 'danger') {
+    const recipe = {
+      variant: tone === 'danger' ? 'destructive' : variant === 'solid' ? 'default'
+        : variant === 'soft' || variant === 'subtle' ? 'secondary' : variant,
+      size: iconOnly ? null : size === 'xs' ? 'xs' : size === 'sm' || size === 'md' ? 'sm' : size === 'lg' ? 'default' : 'lg',
+    } as const
+    return {
+      recipe, size,
+      className: `control-frame cursor-pointer ${buttonHeight[size]} ${textSize[fontSize]} ${shape}`,
+      style: recipe.variant === 'ghost' ? { '--opacity-action-normal-fill': '0%' } as CSSProperties : undefined,
+    }
+  }
+  const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   return {
-    className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
+    size, className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
     style: frame.style,
   }
 }
 
+// Preserve alignment with adjacent editors, including the compact 28px size.
+const buttonHeight = {
+  xs: 'h-control-xs', sm: 'h-control-sm', md: 'h-control-md', lg: 'h-control-lg', xl: 'h-control-xl',
+  '2xl': 'h-control-2xl', '3xl': 'h-control-3xl', '4xl': 'h-control-4xl', '5xl': 'h-control-5xl',
+} satisfies Record<TextSize, string>
+
 function useButtonPresentation({
-  appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size ?? defaultButtonSize,
-  loading, disabled,
+  appearance, label, leading, trailing, iconOnly = false, iconSize: requestedIconSize,
+  loading, disabled, collapse,
 }: ButtonOptions & { disabled?: boolean }) {
   const unavailable = useControlDisabled(disabled || Boolean(loading))
   const frame = useButtonFrame(appearance, iconOnly)
-  const spinner = <IconLoader2 className="motion-safe:animate-spin" />
+  const iconSize = requestedIconSize ?? frame.size
+  const spinner = <Spinner />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing
+  const pill = appearance.variant !== 'link' &&
+    (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')
+  const geometry = {
+    '--button-height': `var(--spacing-control-${frame.size})`,
+    '--button-icon': `var(--spacing-icon-${iconSize})`,
+    '--button-border': frame.recipe ? '1px' : appearance.border.line === 'solid' ? '0px' : 'var(--border-width-action)',
+  }
+  const shape = iconOnly ? 'icon-action' : [pill && 'pill-action', collapse && collapseClass[collapse.below]].filter(Boolean).join(' ')
+  const full = <>
+    <IconSlot size={iconSize}>{left}</IconSlot>
+    {label}
+    <IconSlot size={iconSize}>{right}</IconSlot>
+  </>
+  const icon = <IconSlot size={iconSize}>{loading ? spinner : collapse?.icon || leading || trailing || <IconPlus />}</IconSlot>
   return {
+    'data-leading': !!left || undefined,
+    'data-trailing': !!right || undefined,
     'aria-label': label,
     'aria-busy': loading ? true : undefined,
     disabled: unavailable,
-    ...frame,
-    children: iconOnly ? (
-      <IconSlot size={iconSize}>{loading ? spinner : leading || trailing || <IconPlus />}</IconSlot>
-    ) : (
-      <>
-        <IconSlot size={iconSize}>{left}</IconSlot>
-        {label}
-        <IconSlot size={iconSize}>{right}</IconSlot>
-      </>
-    ),
+    frame,
+    shape,
+    geometry,
+    children: iconOnly ? icon : collapse ? <>
+      <span data-expanded-action="" className="contents">{full}</span>
+      <span data-compact-action="" className="hidden">{icon}</span>
+    </> : full,
   }
 }
 
-export type ButtonControlProps = Omit<ComponentProps<typeof Button>, 'children'> & ButtonOptions
-export type ToggleControlProps = Omit<ComponentProps<typeof Toggle>, 'children'> & ButtonOptions & {
+export type ButtonControlProps = Omit<ComponentProps<typeof ButtonPrimitive>, 'children'> & ButtonOptions
+export type ToggleControlProps = Omit<ComponentProps<typeof TogglePrimitive>, 'children'> & ButtonOptions & {
   activeTone?: ControlAppearance['tone']
   activeVariant?: Variant
 }
 
 export function ButtonControl({
-  appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+  appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled, className, style, ...props
 }: ButtonControlProps) {
-  const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  const { frame, geometry, shape, ...view } = useButtonPresentation({
+    appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled,
+  })
   const group = useContext(GroupSegment)
-  return <Button type="button" {...view} {...props}
+  const Action = frame.recipe ? Button : ButtonPrimitive
+  return <Action type="button" {...frame.recipe} {...view} {...props}
     className={state => [
-      view.className, group ? 'field-idle:opacity-0!' : '',
+      frame.className, shape, group ? 'field-idle:opacity-0!' : '',
       typeof className === 'function' ? className(state) : className,
     ].join(' ')}
-    style={state => ({ ...view.style, ...(typeof style === 'function' ? style(state) : style) })} />
+    style={state => ({ ...frame.style, ...geometry, ...(typeof style === 'function' ? style(state) : style) })} />
 }
 
 export function ToggleControl({
-  appearance, activeTone, activeVariant, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+  appearance, activeTone, activeVariant, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled, className, style, ...props
 }: ToggleControlProps) {
-  const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  const { frame, geometry, shape, ...view } = useButtonPresentation({
+    appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled,
+  })
   // A segment using the group default keeps that variant when pressed.
   const alternate = appearance.variant === 'soft' || appearance.variant === 'subtle' ? 'solid' : 'soft'
   const active = useButtonFrame({
@@ -116,13 +168,25 @@ export function ToggleControl({
     tone: activeTone ?? appearance.tone,
     variant: activeVariant ?? (appearance.variant ? alternate : undefined),
   }, iconOnly)
-  return <Toggle {...view} {...props}
+  if (!activeTone && !activeVariant && (frame.recipe?.variant === 'ghost' || frame.recipe?.variant === 'outline')) {
+    return <Toggle {...view} {...props} variant={frame.recipe.variant === 'outline' ? 'outline' : 'default'}
+      size={iconOnly ? null : 'sm'}
+      className={state => [frame.className, shape, state.pressed ? '' : 'field-idle:opacity-0!',
+        typeof className === 'function' ? className(state) : className].join(' ')}
+      style={state => ({
+        ...frame.style, ...geometry, '--button-border': frame.recipe?.variant === 'ghost' ? '0px' : '1px',
+        ...(typeof style === 'function' ? style(state) : style),
+      })} />
+  }
+  const classes = (look: typeof frame) => [look.recipe && buttonVariants(look.recipe), look.className].join(' ')
+  return <TogglePrimitive {...view} {...props}
     className={state => [
-      state.pressed ? active.className : view.className + ' field-idle:opacity-0!',
+      shape, state.pressed ? classes(active) : classes(frame) + ' field-idle:opacity-0!',
       typeof className === 'function' ? className(state) : className,
     ].join(' ')}
     style={state => ({
-      ...(state.pressed ? active.style : view.style),
+      ...(state.pressed ? active.style : frame.style),
+      ...geometry,
       ...(typeof style === 'function' ? style(state) : style),
     })} />
 }
@@ -172,14 +236,14 @@ export function InputFrame({
 
   function actionButton(action: InputAction) {
     const button = (
-      <Button type="button" disabled={disabled || action.disabled} aria-label={action.label} onClick={() => {
+      <ButtonPrimitive type="button" disabled={disabled || action.disabled} aria-label={action.label} onClick={() => {
         if (action.focusInput && container.current) focusEntry(container.current)
         action.onClick()
       }}
         className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-neutral-ink field-idle:opacity-0
           ${action.disabled ? 'disabled:cursor-default disabled:opacity-40' : ''} ${colorTransition} enabled:hover:bg-current/10 enabled:active:bg-current/10 ${appearance.radius} ${squareClass(actionSize)}`}>
         <IconSlot size={actionSize}>{action.icon}</IconSlot>
-      </Button>
+      </ButtonPrimitive>
     )
     return placeAction ? placeAction('input', squareClass(actionSize), button) : button
   }
@@ -218,12 +282,13 @@ export function AddHintIcon({ appearance }: Pick<InputFrameProps, 'appearance'>)
 
 export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps & {
   addHint?: boolean
+  maskHint?: string
   frameClassName?: string
   clear?: ClearEntry
 }
 
 export function InputControl({
-  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, endContent, className, frameClassName, addHint, clear, ...props
+  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, endContent, className, frameClassName, addHint, maskHint, clear, ...props
 }: InputControlProps) {
   const { linear } = useFieldPresentation()
   const entry = useEntryClass()
@@ -231,15 +296,29 @@ export function InputControl({
   const linearWidth = props.value === ''
     ? 'field-sizing-content min-w-segment flex-auto'
     : 'field-sizing-content min-w-0 flex-auto'
+  const width = linear ? linearWidth : entry
+  const text = maskHint ? String(props.value ?? props.defaultValue ?? '') : ''
+  const input = <Input embedded aria-label={label} aria-description={maskHint} {...props} disabled={disabled}
+    className={state => [
+      maskHint ? 'min-w-0 w-full' : width, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
+      addHint && props.placeholder && !props.value ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : '',
+      typeof className === 'function' ? className(state) : className,
+    ].join(' ')} />
   return (
     <InputFrame appearance={appearance} frameClassName={frameClassName} disabled={disabled} readOnly={props.readOnly} leading={leading} trailing={trailing}
       leadingAction={leadingAction} trailingAction={trailingAction ?? (props.readOnly ? undefined : clearAction(clear, props.value))} startContent={startContent} endContent={endContent}>
-      <Input aria-label={label} {...props} disabled={disabled}
-        className={state => [
-          linear ? linearWidth : entry, 'h-full bg-transparent outline-none placeholder:text-neutral-ink/75',
-          addHint && props.placeholder && !props.value ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : '',
-          typeof className === 'function' ? className(state) : className,
-        ].join(' ')} />
+      {maskHint ? (
+        <span className={`relative h-full tabular-nums ${width}`}>
+          {input}
+          {/* Mirror only the width already typed. The guide never enters the
+              editable value, selection, clipboard or the form's filled state. */}
+          {text.length < maskHint.length && <span aria-hidden data-mask-hint=""
+            className="absolute inset-0 pointer-events-none select-none overflow-hidden whitespace-pre text-neutral-ink/75">
+            <span className="invisible">{text}</span>
+            <span className="text-[0.875em]">{maskHint.slice(text.length)}</span>
+          </span>}
+        </span>
+      ) : input}
       {addHint && props.placeholder && <AddHintIcon appearance={appearance} />}
     </InputFrame>
   )

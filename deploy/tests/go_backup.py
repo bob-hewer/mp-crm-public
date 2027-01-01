@@ -245,16 +245,16 @@ class BackupTest(unittest.TestCase):
                     with self.assertRaisesRegex(self.cli.Error, "missing backup component"):
                         self.cli.verify(self.directory)
 
-    def test_kanban_switches_reach_the_recovered_server(self):
+    def test_kanban_switches_and_expression_depth_reach_the_recovered_server(self):
         config = self.snapshot_parts()
-        switches = dict(MP_KANBAN_IN_COND="false", MP_KANBAN_OUT_COND="true", MP_KANBAN_TRANS="true",
-                        MP_KANBAN_IN_AUTO="false", MP_KANBAN_OUT_AUTO="true",
-                        MP_KANBAN_IN_REQUIRED="false", MP_KANBAN_OUT_REQUIRED="true")
-        config["settings"] = self.cli.settings_for({**config["settings"], **switches}, False)
+        inputs = dict(MP_KANBAN_IN_COND="false", MP_KANBAN_OUT_COND="true", MP_KANBAN_TRANS="true",
+                      MP_KANBAN_IN_AUTO="false", MP_KANBAN_OUT_AUTO="true",
+                      MP_KANBAN_IN_REQUIRED="false", MP_KANBAN_OUT_REQUIRED="true", MP_EXPRESSION_MAX_HOPS="0")
+        config["settings"] = self.cli.settings_for({**config["settings"], **inputs}, False)
         self.cli.seal(self.directory, config)
         spec = self.cli.compose_spec("mpcrm-recovery-abc", self.cli.verify(self.directory))
         recovered = spec["services"]["server"]["environment"]
-        self.assertEqual({name: recovered.get(name) for name in switches}, switches)
+        self.assertEqual({name: recovered.get(name) for name in inputs}, inputs)
 
     def test_process_secrets_need_a_separate_private_directory(self):
         config = self.snapshot_parts()
@@ -277,6 +277,7 @@ class BackupTest(unittest.TestCase):
 
     def test_snapshot_accepts_only_the_encrypted_file_and_a_matching_separate_key(self):
         config = self.snapshot_parts()
+        config["settings"] = self.cli.settings_for(dict(config["settings"], MP_EXPRESSION_MAX_HOPS="5"), False)
         settings = "mpcrm/settings/accepted"
         key = b"ac" * 32 + b"\n"
         with tempfile.TemporaryDirectory() as private:
@@ -296,7 +297,10 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual(archive.getnames(), ["mpcrm/metadata/installed", "mpcrm/metadata/maintenance", settings])
                 self.assertEqual(archive.extractfile(settings).read(), b"fixture")
             self.assertFalse(key.rstrip() in (self.directory / "manifest.json").read_bytes())
-            self.assertEqual(self.cli.verify(self.directory, private)["accepted"]["revision"], "active")
+            verified = self.cli.verify(self.directory, private)
+            self.assertEqual(verified["accepted"]["revision"], "active")
+            spec = self.cli.compose_spec("mpcrm-recovery-abc", verified)
+            self.assertEqual(spec["services"]["server"]["environment"]["MP_EXPRESSION_MAX_HOPS"], "5")
             path = private / "settings-key/key"
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             for content in (b"b" * 64 + b"\n", None):

@@ -1,16 +1,19 @@
-import { Menu } from '@base-ui/react/menu'
+import { Button } from '../components/ui/button'
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu'
 import { useQuery } from '@tanstack/react-query'
 import {
-  IconArrowDown, IconArrowUp, IconPalette, IconCheck, IconChevronRight, IconLayoutGridAdd, IconEyeOff, IconPencil, IconTrash,
+  IconArrowDown, IconArrowUp, IconPalette, IconLayoutGridAdd, IconEyeOff, IconPencil, IconTrash,
 } from '@tabler/icons-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { colorIconLabels } from '../ui/ColorIconField'
-import { catalogColors, colorAccent } from '../ui/catalog-colors'
+import { themePalettes, colorAccent } from '../ui/catalog-colors'
 import { ActionMenu } from '../ui/ActionMenu'
 import { ButtonControl } from '../ui/ActionControls'
-import { menuItemClasses, popup } from '../ui/ChoiceControls'
 import { ControlPortalContext } from '../ui/control-portal'
 import { Alert } from '../ui/feedback/Feedback'
 import { MoreButton } from '../ui/MoreButton'
@@ -43,48 +46,34 @@ export type LayoutToolsProps = Screen & {
   onApply: (layout: Layout, tab: number) => void
 }
 
-const row = menuItemClasses() +
-  ' gap-2 outline-none data-disabled:cursor-default data-disabled:opacity-50'
-const surface = popup + ' min-w-52 outline-none'
-const separator = <Menu.Separator className="my-1 h-px bg-divider" />
-const sectionColors = ['object', 'neutral', ...catalogColors.filter(key => key !== 'neutral')] as const
+const separator = <DropdownMenuSeparator />
+const sectionColors = ['object', ...themePalettes] as const
 
 function Submenu({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
   const portal = useContext(ControlPortalContext)
-  return <Menu.SubmenuRoot>
-    <Menu.SubmenuTrigger className={row + ' data-popup-open:bg-elevated'}>
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger>
       {icon}<span className="flex-1 truncate">{title}</span>
-      <IconChevronRight aria-hidden className="size-icon-sm shrink-0" />
-    </Menu.SubmenuTrigger>
-    <Menu.Portal container={portal}>
-      <Menu.Positioner side="right" align="start" sideOffset={4} collisionPadding={8} className="z-30">
-        <Menu.Popup className={surface}>{children}</Menu.Popup>
-      </Menu.Positioner>
-    </Menu.Portal>
-  </Menu.SubmenuRoot>
+    </DropdownMenuSubTrigger>
+    <DropdownMenuContent container={portal} side="right" aria-label={title}>{children}</DropdownMenuContent>
+  </DropdownMenuSub>
 }
 
 function Check({ title, checked, change }: { title: string; checked: boolean; change: (checked: boolean) => void }) {
-  return <Menu.CheckboxItem className={row} checked={checked} onCheckedChange={change} closeOnClick={false}>
-    <span className="size-icon-sm">
-      <Menu.CheckboxItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.CheckboxItemIndicator>
-    </span>
+  return <DropdownMenuCheckboxItem checked={checked} onCheckedChange={change} closeOnClick={false}>
     {title}
-  </Menu.CheckboxItem>
+  </DropdownMenuCheckboxItem>
 }
 
 function Options<T extends string>({ title, value, items, display, change }: {
   title: string; value: T; items: readonly T[]; display: (key: T) => string; change: (key: T) => void
 }) {
   return <Submenu title={title}>
-    <Menu.RadioGroup value={value}>
-      {items.map(key => <Menu.RadioItem key={key} className={row} value={key} closeOnClick={false} onClick={() => change(key)}>
-        <span className="size-icon-sm">
-          <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>
-        </span>
+    <DropdownMenuRadioGroup value={value}>
+      {items.map(key => <DropdownMenuRadioItem key={key} value={key} closeOnClick={false} onClick={() => change(key)}>
         {display(key)}
-      </Menu.RadioItem>)}
-    </Menu.RadioGroup>
+      </DropdownMenuRadioItem>)}
+    </DropdownMenuRadioGroup>
   </Submenu>
 }
 
@@ -97,7 +86,7 @@ type WidgetColumnProps = { dark: boolean; widget: CardAnalytics; change: (fields
 function AnalyticsColumns({ dark, widget, change }: WidgetColumnProps) {
   const { t, i18n } = useLabels(dark)
   const source = useQuery({ ...schemaQuery(useSubject(), widget.object, i18n.locale), refetchOnMount: false })
-  if (source.isError) return <Menu.Item className={row} onClick={() => void source.refetch()} closeOnClick={false}>{t('retry')}</Menu.Item>
+  if (source.isError) return <DropdownMenuItem onClick={() => void source.refetch()} closeOnClick={false}>{t('retry')}</DropdownMenuItem>
   if (!source.data) return <ShellLoading>{t('loading')}</ShellLoading>
   const title = titleKey(source.data)
   return <VisibleColumns dark={dark} schema={source.data} available={listFields(source.data)}
@@ -107,7 +96,7 @@ function AnalyticsColumns({ dark, widget, change }: WidgetColumnProps) {
 export function AnalyticsTableMenu(props: WidgetColumnProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('more') + ' · ' + props.widget.title
-  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label} />}
+  return <ActionMenu label={label} appearance={action} ellipsis trigger={<MoreButton aria-label={label} />}
     items={[{ id: 'fields', content: <AnalyticsColumns {...props} /> }]} />
 }
 
@@ -151,11 +140,11 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
       disabled={!columns.available.length} change={fields => change(setRelationColumns(settings, expanded, columns, fields))} />
     {columns.failed && <>
       <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} />
-      <Menu.Item className={row} closeOnClick={false} onClick={columns.retry}>{t('retry')}</Menu.Item>
+      <DropdownMenuItem closeOnClick={false} onClick={columns.retry}>{t('retry')}</DropdownMenuItem>
     </>}
     {!expanded && !personal && <>
-      <Menu.Item className={row} onClick={() => configure('filter')}>{t('filter')}</Menu.Item>
-      <Menu.Item className={row} onClick={() => configure('sort')}>{t('sortOrder')}</Menu.Item>
+      <DropdownMenuItem onClick={() => configure('filter')}>{t('filter')}</DropdownMenuItem>
+      <DropdownMenuItem onClick={() => configure('sort')}>{t('sortOrder')}</DropdownMenuItem>
     </>}
   </>
 }
@@ -163,8 +152,8 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
 export function RelationTableMenu(props: ColumnOptionsProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('relatedTableOptions')
-  return <TableDialogHost><ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label}
-    className={props.expanded ? undefined : 'h-control-sm rounded-md relation-heading-action'} />}
+  return <TableDialogHost><ActionMenu label={label} appearance={action} ellipsis trigger={<MoreButton aria-label={label}
+    compact={!props.expanded} className={props.expanded ? undefined : 'relation-heading-action'} />}
     items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} /></TableDialogHost>
 }
 
@@ -230,7 +219,7 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
       {separator}
       {!available ? <p>{t('noFields')}</p> : source.isError ? <>
         <Alert dark={dark} tone="error" title={problem(source.error)} />
-        <Menu.Item className={row} closeOnClick={false} onClick={() => void source.refetch()}>{t('retry')}</Menu.Item>
+        <DropdownMenuItem closeOnClick={false} onClick={() => void source.refetch()}>{t('retry')}</DropdownMenuItem>
       </> : !source.data ? <ShellLoading>{t('loading')}</ShellLoading> :
         <ColumnOptions key={target} schema={taskFieldSchema(source.data, {})} csrfToken={csrfToken} dark={dark}
           settings={options.tables?.[target]} expanded={false} change={applyTable} />}
@@ -241,12 +230,12 @@ function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear
 function order(t: ReturnType<typeof useLabels>['t'], position: number, length: number, change: (at: number) => void) {
   if (position < 0 || length <= 1) return
   return <>
-    <Menu.Item className={row} disabled={!position} onClick={() => change(position - 1)}>
+    <DropdownMenuItem disabled={!position} onClick={() => change(position - 1)}>
       <IconArrowUp aria-hidden className="size-icon-sm" />{t('up')}
-    </Menu.Item>
-    <Menu.Item className={row} disabled={position === length - 1} onClick={() => change(position + 1)}>
+    </DropdownMenuItem>
+    <DropdownMenuItem disabled={position === length - 1} onClick={() => change(position + 1)}>
       <IconArrowDown aria-hidden className="size-icon-sm" />{t('down')}
-    </Menu.Item>
+    </DropdownMenuItem>
   </>
 }
 
@@ -268,7 +257,6 @@ export function LayoutFieldActions(props: FieldActionsProps) {
   const { t } = useLabels(dark)
   const portal = useContext(ControlPortalContext)
   const anchor = useRef<HTMLDivElement>(null)
-  const editor = useRef<HTMLInputElement>(null)
   const [target, rename] = useState<HTMLElement>()
   const table = relationBlock(widget)
   const neighbors = sectionGroups(layout[tab], widget.section ?? 0).filter(i => !pinned || i !== 0)
@@ -315,36 +303,32 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       'group-hover/placement:pointer-events-auto group-hover/placement:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 ' +
       'has-[[data-popup-open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 ' +
       (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>
-      <TableDialogHost><Menu.Root modal={false}>
-        <Menu.Trigger render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
-          className="h-control-xs w-icon-md" />} />
-        <Menu.Portal container={portal}>
-          <Menu.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-30">
-            <Menu.Popup data-layout-tools="field" className={surface} finalFocus={() => editor.current ?? true}>
-              <Menu.Item className={row} onClick={start}>
-                <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
-              </Menu.Item>
-              {props.creation && schema.fields[name].relation &&
-                <CreationOption {...props} name={name} creation={props.creation} />}
-              {toMany(schema.fields[name].relation) && <RelationOptions {...props} name={name} widget={widget}
-                linear={linear} change={change} />}
-              {table && order(t, position, neighbors.length, to => edit(page => move(page.groups, index, neighbors[to])))}
-              {separator}
-              <Menu.Item className={row} onClick={() => edit((page, item) => {
-                if (table) {
-                  page.groups.splice(index, 1)
-                  if (!sectionGroups(page, item.section ?? 0).length) page.groups.push(tiles(item.section ?? 0))
-                } else removePlacement(item, name)
-              })}>
-                <IconEyeOff aria-hidden className="size-icon-sm" />{t('hideField')}
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root></TableDialogHost>
+      <TableDialogHost><DropdownMenu modal={false}>
+        <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
+          compact />} />
+        <DropdownMenuContent container={portal} align="end" expandFrom="vertical" data-layout-tools="field">
+          <DropdownMenuItem onClick={start}>
+            <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
+          </DropdownMenuItem>
+          {props.creation && schema.fields[name].relation &&
+            <CreationOption {...props} name={name} creation={props.creation} />}
+          {toMany(schema.fields[name].relation) && <RelationOptions {...props} name={name} widget={widget}
+            linear={linear} change={change} />}
+          {table && order(t, position, neighbors.length, to => edit(page => move(page.groups, index, neighbors[to])))}
+          {separator}
+          <DropdownMenuItem onClick={() => edit((page, item) => {
+            if (table) {
+              page.groups.splice(index, 1)
+              if (!sectionGroups(page, item.section ?? 0).length) page.groups.push(tiles(item.section ?? 0))
+            } else removePlacement(item, name)
+          })}>
+            <IconEyeOff aria-hidden className="size-icon-sm" />{t('hideField')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu></TableDialogHost>
     </div>
     {target && createPortal(
-      <input ref={editor} autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
+      <input autoFocus style={{ font: 'inherit' }} aria-label={t('placementTitle')} defaultValue={caption}
         className={target.hasAttribute('data-field-caption')
           ? 'absolute inset-0 z-20 size-full min-w-0 bg-surface px-inset-md py-0 text-inherit outline-none selection:bg-accent/40'
           : 'absolute start-1 top-0 z-20 max-w-full bg-surface text-sm'}
@@ -376,8 +360,8 @@ export function SectionDialog({ dark, csrfToken, schema, kind, layout, tab, clos
     <div className="flex max-h-80 w-72 max-w-full flex-col overflow-y-auto p-1">
       {availableRelations(schema, layout[tab]).map(name => {
         const title = label(name, schema.fields[name])
-        return <button key={name} type="button" className={row + ' shrink-0 hover:bg-elevated'}
-          onClick={() => add(addRelationSection(layout, tab, name, title))}>{title}</button>
+        return <Button key={name} type="button" variant="ghost" className="justify-start"
+          onClick={() => add(addRelationSection(layout, tab, name, title))}>{title}</Button>
       })}
     </div>
   </Modal>
@@ -442,122 +426,117 @@ export function LayoutTools(props: LayoutToolsProps) {
   }
 
   return <>
-    <TableDialogHost><Menu.Root modal={false} open={open} onOpenChange={show}>
-      <Menu.Trigger render={<MoreButton aria-label={caption} data-layout-menu={kind}
-        className={'h-control-sm me-1' + (table ? ' rounded-md relation-heading-action' : '')} />} />
-      <Menu.Portal container={portal}>
-        <Menu.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-30">
-          <Menu.Popup aria-label={caption} data-layout-tools={kind} className={surface}>
-            {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <RelatedVisibleFields dark={dark}
-              schema={schema} exclude={wide ? placed : undefined} localOnly={fieldSource.widget === 'relations'}
-              allowRelated={(source, key) => eligible(source, fieldSource, key)}
-              items={[...new Set([...shown, ...Object.keys(schema.fields)])].filter(key => eligible(schema, fieldSource, key) &&
-                (shown.has(key) || !placed.has(key) || !wide)).map(key => ({
-                key, label: label(key, schema.fields[key]), visible: shown.has(key),
-              }))}
-              change={(key, show) => edit((next, page) => {
-                if (show && !wide && placed.has(key)) {
-                  placeField(next, location, key, true)
-                  const item = page.groups[g]
-                  if (item.linearBlock || kind === 'main') setPlacement(item, key, { ...item.settings?.[key], units: undefined, style: undefined })
-                } else if (show) showField(page, g, wide, pinned, key, capacity)
-                else for (const i of containers) {
-                  const owner = page.groups[i]
-                  if (owner.rows.some(row => row.includes(key))) removePlacement(owner, key)
-                }
-                // New main fields join the default run above the description.
-                // Fields placed below it explicitly retain their relative order.
-                const description = show && kind === 'main' && descriptionKey(schema)
-                if (description) {
-                  const rows = page.groups[g].rows
-                  const boundary = rows.findIndex(row => row.includes(description))
-                  if (boundary >= 0) move(rows, rows.length - 1, boundary)
-                }
-                cleanRows(page, pinned)
-              })} />}
-            {wide && <Submenu title={t('addWidget')} icon={<IconLayoutGridAdd aria-hidden className="size-icon-sm" />}>
-              {types.map(type => <Menu.Item key={type} className={row} onClick={() => edit((_, page) => {
-                page.groups.push(blank(s, type))
-                cleanRows(page, pinned)
-              })}>{t(type)}</Menu.Item>)}
+    <TableDialogHost><DropdownMenu modal={false} open={open} onOpenChange={show}>
+      <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton aria-label={caption} data-layout-menu={kind}
+        compact className={'me-1' + (table ? ' relation-heading-action' : '')} />} />
+      <DropdownMenuContent container={portal} align="end" expandFrom="vertical" aria-label={caption} data-layout-tools={kind}>
+        {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <RelatedVisibleFields dark={dark}
+          schema={schema} exclude={wide ? placed : undefined} localOnly={fieldSource.widget === 'relations'}
+          allowRelated={(source, key) => eligible(source, fieldSource, key)}
+          items={[...new Set([...shown, ...Object.keys(schema.fields)])].filter(key => eligible(schema, fieldSource, key) &&
+            (shown.has(key) || !placed.has(key) || !wide)).map(key => ({
+            key, label: label(key, schema.fields[key]), visible: shown.has(key),
+          }))}
+          change={(key, show) => edit((next, page) => {
+            if (show && !wide && placed.has(key)) {
+              placeField(next, location, key, true)
+              const item = page.groups[g]
+              if (item.linearBlock || kind === 'main') setPlacement(item, key, { ...item.settings?.[key], units: undefined, style: undefined })
+            } else if (show) showField(page, g, wide, pinned, key, capacity)
+            else for (const i of containers) {
+              const owner = page.groups[i]
+              if (owner.rows.some(row => row.includes(key))) removePlacement(owner, key)
+            }
+            // New main fields join the default run above the description.
+            // Fields placed below it explicitly retain their relative order.
+            const description = show && kind === 'main' && descriptionKey(schema)
+            if (description) {
+              const rows = page.groups[g].rows
+              const boundary = rows.findIndex(row => row.includes(description))
+              if (boundary >= 0) move(rows, rows.length - 1, boundary)
+            }
+            cleanRows(page, pinned)
+          })} />}
+        {wide && <Submenu title={t('addWidget')} icon={<IconLayoutGridAdd aria-hidden className="size-icon-sm" />}>
+          {types.map(type => <DropdownMenuItem key={type} onClick={() => edit((_, page) => {
+            page.groups.push(blank(s, type))
+            cleanRows(page, pinned)
+          })}>{t(type)}</DropdownMenuItem>)}
+        </Submenu>}
+        {table && props.creation && <CreationOption {...props} name={table} creation={props.creation} />}
+        {table && <RelationOptions {...props} name={table} widget={widget} linear={false}
+          change={settings => edit((_, __, item) => setPlacement(item, table, settings))} />}
+        {(special === 'analytics' || kind === 'widget') && (widget.analytics?.kind === 'table' || widget.analytics?.kind === 'list') &&
+          <AnalyticsColumns dark={dark} widget={widget.analytics}
+            change={fields => edit((_, __, item) => { item.analytics!.fields = fields })} />}
+        {special === 'analytics' && <DropdownMenuItem onClick={() => configure('edit')}>{t('analyticsEdit')}</DropdownMenuItem>}
+        {kind === 'section' && !fixed && <>
+          {separator}
+          {special !== 'ordinary' && <Check title={t('hideWidgetTitle')} checked={!!section.hideTitle}
+            change={value => edit((_, page) => {
+              const part = (page.sections ??= sections(page))[s]
+              if (value) { part.hideTitle = true; delete part.collapsed }
+              else delete part.hideTitle
+            })} />}
+          {!section.hideTitle && <Check title={t('expandedOnOpen')} checked={!section.collapsed}
+            change={value => edit((_, page) => { (page.sections ??= sections(page))[s].collapsed = !value })} />}
+          {colors && !section.hideTitle &&
+            <Submenu title={t('sectionColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}>
+              <DropdownMenuRadioGroup value={section.color ?? (table ? 'object' : 'neutral')}>
+                {sectionColors.filter(key => table || key !== 'object').map(key =>
+                  <DropdownMenuRadioItem key={key} value={key} onClick={() => edit((_, page) => {
+                    const part = (page.sections ??= sections(page))[s]
+                    if (key === 'object' || key === 'neutral' && !table) delete part.color
+                    else part.color = key
+                  })}>
+                    {key === 'object' ? <IconPalette aria-hidden className="size-3" /> :
+                      <span className="size-3 rounded-sm border border-divider"
+                        style={{ backgroundColor: key === 'neutral' ? undefined : colorAccent(key) }} />}
+                    <span className="flex-1">{key === 'object' ? t('color.object') : key === 'neutral' ? t('color.none') : colors(key)}</span>
+                  </DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
             </Submenu>}
-            {table && props.creation && <CreationOption {...props} name={table} creation={props.creation} />}
-            {table && <RelationOptions {...props} name={table} widget={widget} linear={false}
-              change={settings => edit((_, __, item) => setPlacement(item, table, settings))} />}
-            {(special === 'analytics' || kind === 'widget') && (widget.analytics?.kind === 'table' || widget.analytics?.kind === 'list') &&
-              <AnalyticsColumns dark={dark} widget={widget.analytics}
-                change={fields => edit((_, __, item) => { item.analytics!.fields = fields })} />}
-            {special === 'analytics' && <Menu.Item className={row} onClick={() => configure('edit')}>{t('analyticsEdit')}</Menu.Item>}
-            {kind === 'section' && !fixed && <>
-              {separator}
-              {special !== 'ordinary' && <Check title={t('hideWidgetTitle')} checked={!!section.hideTitle}
-                change={value => edit((_, page) => {
-                  const part = (page.sections ??= sections(page))[s]
-                  if (value) { part.hideTitle = true; delete part.collapsed }
-                  else delete part.hideTitle
-                })} />}
-              {!section.hideTitle && <Check title={t('expandedOnOpen')} checked={!section.collapsed}
-                change={value => edit((_, page) => { (page.sections ??= sections(page))[s].collapsed = !value })} />}
-              {colors && !section.hideTitle &&
-                <Submenu title={t('sectionColor')} icon={<IconPalette aria-hidden className="size-icon-sm" />}>
-                  <Menu.RadioGroup value={section.color ?? (table ? 'object' : 'neutral')} className="max-h-80 overflow-y-auto">
-                    {sectionColors.filter(key => table || key !== 'object').map(key =>
-                      <Menu.RadioItem key={key} value={key} className={row} onClick={() => edit((_, page) => {
-                        const part = (page.sections ??= sections(page))[s]
-                        if (key === 'object' || key === 'neutral' && !table) delete part.color
-                        else part.color = key
-                      })}>
-                        {key === 'object' ? <IconPalette aria-hidden className="size-3" /> :
-                          <span className="size-3 rounded-sm border border-divider"
-                            style={{ backgroundColor: key === 'neutral' ? undefined : colorAccent(key) }} />}
-                        <span className="flex-1">{key === 'object' ? t('color.object') : key === 'neutral' ? t('color.none') : colors(key)}</span>
-                        <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>
-                      </Menu.RadioItem>)}
-                  </Menu.RadioGroup>
-                </Submenu>}
-              {props.order && order(t, props.order.position, props.order.length, props.order.move)}
-              {pages.length > 1 && <Submenu title={t('moveSection')}>
-                {pages.filter(page => page.index !== index).map(({ index: target, title }) =>
-                  <Menu.Item key={target} className={row} onClick={() => edit((next, page) => {
-                    const dest = next[target]
-                    const section = (dest.sections ??= sections(dest)).push(sections(page)[s]) - 1
-                    for (const i of neighbors) dest.groups.push({ ...page.groups[i], section })
-                    if (sections(page).length === 1) {
-                      delete page.sections
-                      page.groups = [tiles(0)]
-                    } else removeSection(page, s)
-                    return { tab: target, group: dest.groups.length - 1 }
-                  })}>{title}</Menu.Item>)}
-              </Submenu>}
-              {(special !== 'ordinary' || sections(tab).length > 1) && <Menu.Item className={row + ' text-danger'} onClick={() => {
-                if (table) onApply(removeRelationSection(layout, { tab: index, group: g, section: s }), index)
-                else edit((_, page) => {
-                  if (sections(page).length > 1) removeSection(page, s)
-                  else { delete page.sections; page.groups = [tiles(0)] }
-                })
-              }}>
-                <IconTrash aria-hidden className="size-icon-sm" />{t('removeSection')}
-              </Menu.Item>}
-            </>}
-            {kind === 'widget' && <>
-              {widget.analytics && <Menu.Item className={row} onClick={() => configure('edit')}>{t('analyticsEdit')}</Menu.Item>}
-              <Check title={t('hideWidgetTitle')} checked={!!widget.hideTitle}
-                change={value => edit((_, __, item) => { item.hideTitle = value; if (value) delete item.collapsed })} />
-              {!widget.hideTitle && <Check title={t('expandedOnOpen')} checked={!widget.collapsed}
-                change={value => edit((_, __, item) => { item.collapsed = !value })} />}
-              {order(t, movable.indexOf(g), movable.length, to => edit((_, page) => move(page.groups, g, movable[to])))}
-              {!!destinations.length && <Submenu title={t('moveWidget')}>
-                {destinations.map(to => <Menu.Item key={to.tab + '.' + to.section} className={row}
-                  onClick={() => edit(next => transferWidget(next, location, to.tab, to.section))}>{to.caption}</Menu.Item>)}
-              </Submenu>}
-              <Menu.Item className={row + ' text-danger'} onClick={() => edit((_, page) => removeGroup(page, g))}>
-                <IconTrash aria-hidden className="size-icon-sm" />{t('removeWidget')}
-              </Menu.Item>
-            </>}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root></TableDialogHost>
+          {props.order && order(t, props.order.position, props.order.length, props.order.move)}
+          {pages.length > 1 && <Submenu title={t('moveSection')}>
+            {pages.filter(page => page.index !== index).map(({ index: target, title }) =>
+              <DropdownMenuItem key={target} onClick={() => edit((next, page) => {
+                const dest = next[target]
+                const section = (dest.sections ??= sections(dest)).push(sections(page)[s]) - 1
+                for (const i of neighbors) dest.groups.push({ ...page.groups[i], section })
+                if (sections(page).length === 1) {
+                  delete page.sections
+                  page.groups = [tiles(0)]
+                } else removeSection(page, s)
+                return { tab: target, group: dest.groups.length - 1 }
+              })}>{title}</DropdownMenuItem>)}
+          </Submenu>}
+          {(special !== 'ordinary' || sections(tab).length > 1) && <DropdownMenuItem variant="destructive" onClick={() => {
+            if (table) onApply(removeRelationSection(layout, { tab: index, group: g, section: s }), index)
+            else edit((_, page) => {
+              if (sections(page).length > 1) removeSection(page, s)
+              else { delete page.sections; page.groups = [tiles(0)] }
+            })
+          }}>
+            <IconTrash aria-hidden className="size-icon-sm" />{t('removeSection')}
+          </DropdownMenuItem>}
+        </>}
+        {kind === 'widget' && <>
+          {widget.analytics && <DropdownMenuItem onClick={() => configure('edit')}>{t('analyticsEdit')}</DropdownMenuItem>}
+          <Check title={t('hideWidgetTitle')} checked={!!widget.hideTitle}
+            change={value => edit((_, __, item) => { item.hideTitle = value; if (value) delete item.collapsed })} />
+          {!widget.hideTitle && <Check title={t('expandedOnOpen')} checked={!widget.collapsed}
+            change={value => edit((_, __, item) => { item.collapsed = !value })} />}
+          {order(t, movable.indexOf(g), movable.length, to => edit((_, page) => move(page.groups, g, movable[to])))}
+          {!!destinations.length && <Submenu title={t('moveWidget')}>
+            {destinations.map(to => <DropdownMenuItem key={to.tab + '.' + to.section}
+              onClick={() => edit(next => transferWidget(next, location, to.tab, to.section))}>{to.caption}</DropdownMenuItem>)}
+          </Submenu>}
+          <DropdownMenuItem variant="destructive" onClick={() => edit((_, page) => removeGroup(page, g))}>
+            <IconTrash aria-hidden className="size-icon-sm" />{t('removeWidget')}
+          </DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu></TableDialogHost>
     {analytics && (catalog.isError ? <>
       <Alert dark={dark} tone="error" title={problem(catalog.error)} />
       <ButtonControl label={t('retry')} appearance={input} onClick={() => void catalog.refetch()} />

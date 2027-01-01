@@ -1,3 +1,4 @@
+import { Hint } from '../ui/Hint'
 import { IconArrowBackUp, IconLinkOff, IconRestore } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useLayoutEffect, useState } from 'react'
@@ -201,17 +202,15 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
     const value = draft === null ? original : draft ?? current
     const configured = secret && (draft === null ? item.original?.configured : item.configured)
     const placeholder = secret ? label(configured ? 'configured' : 'absent') : label(emptyValues[name] ?? 'none')
-    const hint = draft !== undefined && !secret ? current || placeholder :
-      item.oauthReady !== undefined ? label(item.oauthReady ? 'ready' : 'incomplete') : undefined
 
     function command(key: string, icon: React.ReactNode, next: string | null | undefined) {
-      return <ButtonControl iconOnly label={label(key)} title={label(key)} leading={icon}
-        appearance={{ ...action, size: 'xs', variant: 'ghost' }} disabled={busy} onClick={() => edit(name, next)} />
+      return <Hint content={label(key)} trigger={<ButtonControl iconOnly label={label(key)} leading={icon}
+        appearance={{ ...action, size: 'xs', variant: 'ghost' }} disabled={busy} onClick={() => edit(name, next)} />} />
     }
-    return <InputControl label={name} appearance={{ ...input, size: 'sm', fontSize: 'sm' }} readOnly={!editable}
+    const field = <InputControl label={name} appearance={{ ...input, size: 'sm', fontSize: 'sm' }} readOnly={!editable}
       frameClassName={editable ? undefined : 'bg-record-header/60'}
       type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
-      spellCheck={false} disabled={busy} value={value} placeholder={placeholder} title={hint}
+      spellCheck={false} disabled={busy} value={value} placeholder={placeholder}
       aria-invalid={invalid.some(issue => issue.field === name)} onValueChange={next => {
         if (editable) edit(name, next === current ? undefined : next)
       }}
@@ -221,19 +220,23 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
         {draft !== undefined ? command('undo', <IconArrowBackUp />, undefined) :
           item.source === 'override' && command('reset', <IconRestore />, null)}
       </>} />
+    return <Hint content={draft !== undefined && !secret ? current || placeholder : undefined} trigger={<div>{field}</div>} />
   }
 
   const term = search.trim().toLowerCase()
   const rows = active.filter(row => row.name.toLowerCase().includes(term) || label(row.name).toLowerCase().includes(term))
   return <div className="shell-page flex flex-col [&_table]:table-fixed *:max-w-[640px]">
     <RecordTable label={i18n._('settings.environment')} emptyLabel={label('empty')} data={rows} rowId={row => row.name}
+      pagination={{ dark, locale: i18n.locale, criteria: term }}
       renderCell={(item, column, content) => column === 'value' ? editor(item) : content}
       columns={[
         { id: 'name', header: label('name'), cell: ({ row }) =>
           <>
-            <code className="block whitespace-normal wrap-anywhere text-sm" title={label(row.original.name)}>
-              {row.original.name}
-            </code>
+            <Hint content={label(row.original.name)} trigger={
+              <code tabIndex={0} className="block whitespace-normal wrap-anywhere text-sm">{row.original.name}</code>
+            } />
+            {row.original.oauthReady !== undefined &&
+              <span className="block whitespace-normal text-xs text-muted">{label(row.original.oauthReady ? 'ready' : 'incomplete')}</span>}
             {'effective' in row.original && row.original.effective !== undefined &&
               <span className="block whitespace-normal text-xs text-muted">
                 {i18n._('environment.effectiveDepth', { depth: row.original.effective })}

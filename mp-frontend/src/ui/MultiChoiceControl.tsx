@@ -1,8 +1,9 @@
+import { ComboboxItem } from '../components/ui/combobox'
 import { Combobox } from '@base-ui/react/combobox'
-import { IconCheck, IconChevronDown, IconX } from '@tabler/icons-react'
+import { IconChevronDown, IconX } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import { ButtonControl } from './ActionControls'
-import { ChoiceActions, ComboboxPopup, itemClasses, useChoiceAction } from './ChoiceControls'
+import { ChoiceActions, ComboboxPopup, useChoiceAction } from './ChoiceControls'
 import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
@@ -101,7 +102,6 @@ export function MultiChoiceControl({
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   const disabled = useControlDisabled(root.disabled)
   const action = useChoiceAction(appearance, label, arrow)
-  const item = itemClasses(appearance)
   const display = (value: string) => itemLabels?.[value] ?? value
   const creation = useChoiceCreation(items, display, create && {
     ...create, unavailable: [...(create.unavailable ?? []), ...(root.value?.map(display) ?? [])],
@@ -137,13 +137,10 @@ export function MultiChoiceControl({
         <ComboboxPopup emptyLabel={emptyLabel}>
           <Combobox.List>
             {(value: string) => (
-              <Combobox.Item key={value} value={value} className={item}>
+              <ComboboxItem key={value} value={value}>
                 {itemIcon(value)}
                 <span className="truncate">{creation?.caption(value) ?? display(value)}</span>
-                <Combobox.ItemIndicator className="ms-auto">
-                  <IconCheck aria-hidden className={iconClass(appearance.size)} />
-                </Combobox.ItemIndicator>
-              </Combobox.Item>
+              </ComboboxItem>
             )}
           </Combobox.List>
         </ComboboxPopup>

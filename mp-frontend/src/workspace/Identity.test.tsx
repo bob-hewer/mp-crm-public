@@ -273,7 +273,7 @@ it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving',
   else expect(save).toBeEnabled()
   expect(screen.getByRole('combobox', { name: 'Download · Logs' })).toHaveTextContent('Yes')
   await click('Back')
-  await screen.findByRole('dialog', { name: status === 409 ? 'Discard changes?' : 'Save changes?' })
+  await screen.findByRole('alertdialog', { name: status === 409 ? 'Discard changes?' : 'Save changes?' })
   await userEvent.keyboard('{Escape}')
   expect(screen.getByRole('combobox', { name: 'Download · Logs' })).toHaveTextContent('Yes')
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)

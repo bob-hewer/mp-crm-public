@@ -20,6 +20,7 @@ import (
 
 const liveTimeout = 5 * time.Second
 const presenceLifetime = 45 * time.Second
+const liveInterval = 15 * time.Second
 
 // One LISTEN connection per active router. A full wake channel already
 // promises a fresh database read, so slow readers cannot accumulate messages.
@@ -27,6 +28,7 @@ type liveHub struct {
 	repo    LiveRepository
 	mu      sync.Mutex
 	clients map[*liveClient]records.Presence
+	sockets map[*liveTransport]struct{}
 	stop    context.CancelFunc
 	wg      sync.WaitGroup
 	closed  bool
@@ -45,7 +47,7 @@ func newLiveHub(repo LiveRepository) *liveHub {
 	if repo == nil {
 		return nil
 	}
-	return &liveHub{repo: repo, clients: make(map[*liveClient]records.Presence)}
+	return &liveHub{repo: repo, clients: make(map[*liveClient]records.Presence), sockets: make(map[*liveTransport]struct{})}
 }
 func (c *liveClient) signal() {
 	select {
@@ -73,16 +75,7 @@ func (h *liveHub) wake(source string) {
 func (h *liveHub) join(c *liveClient) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || len(h.clients) >= 256 {
-		return false
-	}
-	n := 0
-	for client := range h.clients {
-		if client.user == c.user {
-			n++
-		}
-	}
-	if n >= 8 {
+	if h.closed {
 		return false
 	}
 	if len(h.clients) == 0 {
@@ -99,7 +92,6 @@ func (h *liveHub) join(c *liveClient) bool {
 			}
 		})
 	}
-	h.wg.Add(1)
 	h.clients[c] = records.Presence{}
 	return true
 }
@@ -112,7 +104,6 @@ func (h *liveHub) leave(c *liveClient) {
 	} else {
 		h.broadcastPresence(c)
 	}
-	h.wg.Done()
 }
 func (h *liveHub) broadcastPresence(c *liveClient) {
 	if c.sub.ID == "" {
@@ -154,8 +145,11 @@ func (h *liveHub) peers(c *liveClient, sub records.Subscription) []records.Prese
 	defer h.mu.Unlock()
 	var peers []records.Presence
 	for other, item := range h.clients {
-		if other.user != c.user && other.sub.ID == sub.ID && other.sub.Object == sub.Object {
+		if item.UserID != "" && other.user != c.user && other.sub.ID == sub.ID && other.sub.Object == sub.Object {
 			peers = append(peers, item)
+			if len(peers) == 256 {
+				break
+			}
 		}
 	}
 	return peers
@@ -170,8 +164,8 @@ func (rt *Router) ShutdownSockets(ctx context.Context) error {
 	}
 	h.mu.Lock()
 	h.closed = true
-	for c := range h.clients {
-		c.stop()
+	for socket := range h.sockets {
+		socket.cancel()
 	}
 	h.mu.Unlock()
 	done := make(chan struct{})
@@ -214,6 +208,7 @@ func (c *liveClient) take() liveEdit {
 }
 
 type liveFrame struct {
+	Stream    int64                  `json:"stream,omitempty"`
 	Settings  []string               `json:"settings,omitempty"`
 	Type      string                 `json:"type"`
 	Cursor    int64                  `json:"cursor"`
@@ -242,15 +237,19 @@ func liveRead(ctx context.Context, conn *websocket.Conn) (map[string]any, error)
 }
 
 func liveSubscription(frame map[string]any, csrf string) (records.Subscription, bool) {
-	var sub records.Subscription
 	token, ok := frame["csrfToken"].(string)
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(csrf)) != 1 {
-		return sub, false
+		return records.Subscription{}, false
 	}
+	delete(frame, "csrfToken")
+	return liveSelection(frame)
+}
+
+func liveSelection(frame map[string]any) (records.Subscription, bool) {
+	var sub records.Subscription
 	for k, value := range frame {
+		var ok bool
 		switch k {
-		case "csrfToken":
-			continue
 		case "object":
 			sub.Object, ok = value.(string)
 		case "id":
@@ -343,42 +342,19 @@ func (rt *Router) liveSocket(w http.ResponseWriter, r *http.Request) {
 	// is now bounded by router shutdown, session checks and peer disconnect.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
-	client := &liveClient{user: session.Principal.SubjectID, stop: cancel, wake: make(chan struct{}, 1)}
-	if !rt.live.join(client) {
-		reject(w, 429, "live_limit")
+	socket := &liveTransport{cancel: cancel, streams: make(map[int64]liveStream)}
+	if !rt.live.attach(socket) {
+		reject(w, 503, "records_unavailable")
 		return
 	}
-	defer rt.live.leave(client)
+	defer rt.live.detach(socket)
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{rt.origin}})
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
-	// A query may contain the ordinary 64 KiB continuation plus its fields.
-	conn.SetReadLimit(128 << 10)
-	first, end := context.WithTimeout(ctx, liveTimeout)
-	frame, err := liveRead(first, conn)
-	end()
-	sub, valid := liveSubscription(frame, session.CSRFToken)
-	if err != nil || !valid {
-		_ = conn.Close(websocket.StatusPolicyViolation, "invalid subscription")
-		return
-	}
-	readerDone := make(chan struct{})
-	defer func() { cancel(); <-readerDone }()
-	go func() {
-		defer close(readerDone)
-		defer cancel()
-		for {
-			frame, err := liveRead(ctx, conn)
-			change, ok := decodeLiveEdit(frame, sub)
-			if err != nil || !ok {
-				return
-			}
-			client.queue(change)
-		}
-	}()
-	rt.follow(ctx, conn, client, token, sub)
+	socket.conn = conn
+	socket.serve(ctx, rt, token, session)
 }
 
 type passiveSession interface {
@@ -413,13 +389,11 @@ func (rt *Router) checkedState(ctx context.Context, c *liveClient, token string,
 		}
 	}
 }
-func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClient, token string, sub records.Subscription) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
+func (rt *Router) follow(ctx context.Context, c *liveClient, token string, sub records.Subscription, send func(liveFrame) error) {
 	var prev *records.LiveState
 	var editing string
 	var page livePageState
-	var usesClock bool
+	var refresh <-chan time.Time
 	var reselect bool
 	var selection int64
 	if sub.Query != nil {
@@ -432,11 +406,11 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		state, err := rt.checkedState(ctx, c, token, sub, editing)
 		if err != nil {
 			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, iam.ErrInvalidCredential) {
-				_ = liveSend(ctx, conn, liveFrame{Type: "revoked"})
+				_ = send(liveFrame{Type: "revoked"})
 			} else if sub.Query != nil && (errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrQueryTooLarge)) {
-				_ = liveSend(ctx, conn, liveFrame{Type: "resync", Selection: selection})
+				_ = send(liveFrame{Type: "resync", Selection: selection})
 			} else {
-				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})
+				_ = send(liveFrame{Type: "unavailable"})
 			}
 			return
 		}
@@ -475,7 +449,10 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			frame.Comments = sub.ID != ""
 			frame.Changes = nil
 		} else if state.Page != nil {
-			usesClock = state.UsesClock
+			refresh = nil
+			if state.UsesClock {
+				refresh = time.After(liveInterval)
+			}
 			if reselect {
 				frame.Page, err = page.reselect(*state.Page)
 			} else {
@@ -487,7 +464,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				}
 			}
 			if err != nil {
-				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})
+				_ = send(liveFrame{Type: "unavailable"})
 				return
 			}
 		}
@@ -505,7 +482,7 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			}
 		}
 		if frame.Type != "update" || frame.Page != nil || len(frame.Relations) > 0 || len(frame.Changes) > 0 || len(frame.Settings) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
-			if err = liveSend(ctx, conn, frame); err != nil {
+			if err = send(frame); err != nil {
 				return
 			}
 			if frame.Type == "resync" && sub.Query != nil {
@@ -519,17 +496,16 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 			sub.Window = state.Window
 			sub.Refresh = false
 		}
+		var expiry <-chan time.Time
+		if editing != "" {
+			expiry = time.After(time.Until(c.expires))
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			sub.Refresh = usesClock
-			ping, cancel := context.WithTimeout(ctx, liveTimeout)
-			err = conn.Ping(ping)
-			cancel()
-			if err != nil {
-				return
-			}
+		case <-refresh:
+			sub.Refresh = true
+		case <-expiry:
 		case <-c.wake:
 		}
 		// Coalesce bursts and bound the read rate per connected tab.

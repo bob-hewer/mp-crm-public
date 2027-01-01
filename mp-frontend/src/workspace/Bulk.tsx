@@ -40,6 +40,7 @@ export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, sele
   })
   if (!item.actions.includes('update') || !editable.length || schema.object === 'User') return
   function change(values: RecordValues) {
+    if (apply.isPending) return
     idempotency.current = undefined
     edit(values)
     apply.reset()
@@ -57,8 +58,10 @@ export function useBulk({ schema, dark, item, csrfToken, criteria, refresh, sele
           {select.data.count > 200 ? <Alert tone="warning" dark={dark} title={t('tooMany')} /> :
             <><Choice dark={dark} label={t('field')} items={editable} display={key => label(key, schema.fields[key])}
               value={field ?? ''} disabled={apply.isPending} change={key => { pick(key); change({}); setInvalid(false) }} />
-            {field && editable.includes(field) && <RecordInput key={field} name={field} field={schema.fields[field]} mode="admin" dark={dark}
-              csrfToken={csrfToken} row={{ object: schema.object, id: '', values }} onChange={change} onInvalid={(_, v) => setInvalid(!!v)} />}
+            {field && editable.includes(field) && <fieldset disabled={apply.isPending} inert={apply.isPending} className="min-w-0">
+              <RecordInput key={field} name={field} field={schema.fields[field]} mode="admin" dark={dark}
+                csrfToken={csrfToken} row={{ object: schema.object, id: '', values }} onChange={change} onInvalid={(_, v) => setInvalid(!!v)} />
+            </fieldset>}
             <ButtonControl label={t('confirm')} appearance={{ ...primary, size: 'md' }}
               disabled={!field || !editable.includes(field) || !select.data.count || invalid || !Object.keys(values).length || apply.isPending} onClick={() => apply.mutate()} /></>}
         </>}

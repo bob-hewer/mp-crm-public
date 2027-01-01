@@ -18,7 +18,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CalendarTimingFields } from './CalendarTimingFields'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
-import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import { LocaleAvailability, LocaleChoice } from './LocaleChoices'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
@@ -225,13 +225,10 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         workspace={recovered ? undefined : { ...workspace, discard: clear }} />
       {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
         description={<ButtonControl label={t('retry')} appearance={action} disabled={read.isFetching} onClick={() => void read.refetch()} />} />}
-      {page === 'preferences' && <>
-        <p className="text-sm text-muted">{label('personalOnly')}</p>
-        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
-      </>}
+      {page === 'preferences' && <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>}
       {page !== 'notifications' && <Appearance general={general} appearance={appearance}
         accent={general ? defaults.accentColor : preferences.values.accentColor} />}
-      <div className="grid gap-4" inert={!!appearance.preview}>
+      <div className="grid min-w-0 grid-cols-1 gap-4" inert={!!appearance.preview}>
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
@@ -242,10 +239,6 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
               availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
               timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
-          <div ref={target('enhancedFocus')}>
-            <Toggle dark={dark} label={label('enhancedFocus')} checked={appearance.enhancedFocus}
-              change={enabled => appearance.autosave.edit({ enhancedFocus: enabled || undefined })} />
-          </div>
           <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
           <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
           <div ref={target('locale')} className="flex flex-wrap items-center gap-3">
@@ -278,7 +271,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
               setTime(undefined)
               edit(Object.fromEntries(interfaceKeys.map(key => [key, undefined])))
               appearance.autosave.edit({
-                ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined, enhancedFocus: undefined,
+                ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined,
               })
             } }} />
         </>}

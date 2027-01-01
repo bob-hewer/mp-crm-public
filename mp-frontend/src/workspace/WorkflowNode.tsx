@@ -293,7 +293,6 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
     {branching(kind) && <OptionalChoice dark={dark} label={w('no')}
       value={node.else ?? ''} change={key => edit({ else: key || undefined })} items={keys} display={display} />}
     {node.branches && <div className="col-span-full! grid gap-1">
-      <p className="text-sm text-muted">{w(node.next ? 'joinAll' : 'independent')}</p>
       {node.branches.map((graph, index) => <div key={index} className="flex items-center gap-1">
         <ButtonControl appearance={action} leading={<IconPlus />} className="min-w-0 flex-1 justify-start!"
           label={w('parallelBranch') + ' ' + (index + 1)} onClick={() => chooseBranch?.(index)} />

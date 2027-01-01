@@ -6,6 +6,8 @@ import {
 } from './pipeline-editor'
 
 const labels = { stage: 'Stage', start: 'New', normal: 'Working', success: 'Won', failure: 'Lost' }
+const roles = { start: 'queue', success: 'won', failure: 'lost' }
+const sharedRoles = { start: 'open', success: 'done', failure: 'cancelled' }
 const existing: Definition = {
   settings: { label: 'Order', indexes: { fields: [{ field: 'name', unique: true }] } },
   fields: {
@@ -16,6 +18,20 @@ const existing: Definition = {
     ] } },
   },
 }
+
+it('publishes only a start and a success in authored order and makes no cancellation edges', () => {
+  const source = { fields: { phase: { type: 'enum', settings: { defaultValue: 'end', options: ['end', 'begin'] } } } }
+  const draft = activatePipeline(source, 'phase', labels, { roles: { start: 'begin', success: 'end' } })
+  const graph = readGraph(draft)!
+  expect(graph.stages).toEqual([{ key: 'end', kind: 'success' }, { key: 'begin', kind: 'start' }])
+  expect(graph.transitions).toEqual([{ from: 'begin', to: 'end' }])
+  expect(draft.fields?.phase.settings?.defaultValue).toBe('begin')
+  expect(graphIssue(graph)).toBeUndefined()
+  expect(graphIssue(removeStage(graph, 'end'))).toBe('missingKind')
+  expect(graphIssue(removeStage(graph, 'begin'))).toBe('missingKind')
+  const second = addPipeline(draft, 'support', 'Support', 'Pipeline')
+  expect(readGraph(second, 'support')?.transitions).toEqual(graph.transitions)
+})
 
 it('activates a stage graph without taking over an unrelated field', () => {
   const draft = activatePipeline(existing, undefined, labels)
@@ -28,11 +44,11 @@ it('activates a stage graph without taking over an unrelated field', () => {
 })
 
 it('binds only active options and preserves the original default and authored option metadata', () => {
-  const draft = activatePipeline(existing, 'phase', labels)
+  const draft = activatePipeline(existing, 'phase', labels, { roles })
   const graph = readGraph(draft)!
-  expect(graph.stages.map(stage => stage.key)).toEqual(['queue', 'work', 'won', 'lost'])
+  expect(graph.stages.map(stage => stage.key)).toEqual(['work', 'queue', 'won', 'lost'])
   expect(draft.fields).toEqual(existing.fields)
-  const changed = saveStage(draft, graph, { ...graph.stages[0], required: ['name'] }, 'Waiting', '#654321', 0)
+  const changed = saveStage(draft, graph, { ...graph.stages[1], required: ['name'] }, 'Waiting', '#654321', 0)
   expect(changed.fields?.phase.settings?.options).toEqual(['work', {
     key: 'queue', label: 'Waiting', color: '#654321', description: 'Original',
   }, { key: 'unused', label: 'Unused', active: false }, 'won', 'lost'])
@@ -41,15 +57,15 @@ it('binds only active options and preserves the original default and authored op
 })
 
 it('moves the start role and its configured default together', () => {
-  const draft = activatePipeline(existing, 'phase', labels)
+  const draft = activatePipeline(existing, 'phase', labels, { roles })
   const graph = readGraph(draft)!
-  const next = saveStage(draft, graph, { ...graph.stages[1], kind: 'start' }, 'work', '', 0)
+  const next = saveStage(draft, graph, { ...graph.stages[0], kind: 'start' }, 'work', '', 0)
   expect(readGraph(next)?.stages.slice(0, 2)).toEqual([{ key: 'work', kind: 'start' }, { key: 'queue', kind: 'normal' }])
   expect(next.fields?.phase.settings?.defaultValue).toBe('work')
 })
 
 it('removes incident edges without deleting a record option and supports restoring that option', () => {
-  const draft = activatePipeline(existing, 'phase', labels)
+  const draft = activatePipeline(existing, 'phase', labels, { roles })
   const next = removeStage(readGraph(draft)!, 'work')
   expect(next.transitions.every(item => item.from !== 'work' && item.to !== 'work')).toBe(true)
   expect(stageOptions(writeGraph(draft, next), 'phase').some(option => option.key === 'work')).toBe(true)
@@ -59,7 +75,7 @@ it('removes incident edges without deleting a record option and supports restori
 })
 
 it('checks reachability without counting reopen edges and prevents illegal pairs', () => {
-  const graph = readGraph(activatePipeline(existing, 'phase', labels))!
+  const graph = readGraph(activatePipeline(existing, 'phase', labels, { roles }))!
   expect(canLink(graph, 'won', 'lost')).toBe(false)
   expect(canLink(graph, 'won', 'queue')).toBe(true)
   expect(canLink(graph, 'queue', 'queue')).toBe(false)
@@ -71,7 +87,7 @@ it('checks reachability without counting reopen edges and prevents illegal pairs
 })
 
 it('retains authored stage conditions and effect values through unrelated changes', () => {
-  const draft = activatePipeline(existing, 'phase', labels)
+  const draft = activatePipeline(existing, 'phase', labels, { roles })
   const graph = readGraph(draft)!
   graph.stages[0].exit = [{ op: 'not', args: [{ field: 'amount', op: 'lt', value: '5.10' }] }]
   graph.transitions[0].effects = [{ kind: 'set', field: 'price', value: { value: '45.00', currency: 'EUR' } }]
@@ -81,10 +97,10 @@ it('retains authored stage conditions and effect values through unrelated change
 })
 
 it('prepares a standalone enum before activation on populated objects, with no business transition', () => {
-  const draft = activatePipeline(existing, undefined, labels, true)
+  const draft = activatePipeline(existing, undefined, labels, { fieldOnly: true })
   expect(draft.settings).toEqual(existing.settings)
   expect(draft.fields?.stage2).toMatchObject({ type: 'enum' })
-  const next = activatePipeline(draft, 'stage2', labels)
+  const next = activatePipeline(draft, 'stage2', labels, { roles: { start: 'new', success: 'won', failure: 'lost' } })
   expect(readGraph(next)?.field).toBe('stage2')
   expect(next.fields).toEqual(draft.fields)
 })
@@ -96,7 +112,7 @@ it('preserves the shared catalog binding without writing labels back to the enum
     fields: { phase: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } },
   }
   expect(stageOptions(source, 'phase', catalogs)).toHaveLength(3)
-  const draft = activatePipeline(source, 'phase', labels, false, catalogs)
+  const draft = activatePipeline(source, 'phase', labels, { roles: sharedRoles, available: catalogs })
   const graph = readGraph(draft)!
   const next = saveStage(draft, graph, { ...graph.stages[0], wip: 3 }, 'unchanged', '', 0, catalogs)
   expect(next.fields).toEqual(source.fields)
@@ -107,7 +123,7 @@ it('appends new stages to the published catalog without modifying existing entri
   const optionSource = { kind: 'catalog', catalogId: '44efaf33-b883-48ca-8007-f7a791c6a9c5' }
   const original = ['open', { key: 'done', label: 'Done', id: 'terminal', color: 'green', labels: { ru: 'Готово' } }, 'cancelled']
   const catalogs = { [optionSource.catalogId]: { name: 'Statuses', options: original } }
-  const draft = activatePipeline({ fields: { stage: { type: 'enum', settings: { optionSource } } } }, 'stage', labels, false, catalogs)
+  const draft = activatePipeline({ fields: { stage: { type: 'enum', settings: { optionSource } } } }, 'stage', labels, { roles: sharedRoles, available: catalogs })
   const add = (source: Definition, key: string, label: string, flags = {}) =>
     saveStage(source, readGraph(source)!, { key, kind: 'normal' }, label, '', 1,
       { [optionSource.catalogId]: { ...catalogs[optionSource.catalogId], ...flags } })
@@ -120,7 +136,7 @@ it('appends new stages to the published catalog without modifying existing entri
 })
 
 it('keeps an unnamed imported pipeline localizable until renamed or promoted to a selector', () => {
-  const first = activatePipeline(existing, 'phase', labels)
+  const first = activatePipeline(existing, 'phase', labels, { roles })
   const root = readGraph(first)!
   expect(pipelineRows(root, [], 'ru')).toMatchObject([{ key: 'main', label: 'Основной пайплайн' }])
   expect(pipelineRows(root, [], 'en')).toMatchObject([{ key: 'main', label: 'Main pipeline' }])
@@ -184,7 +200,7 @@ it('picks the real assignee relation without guessing unrelated links or accepti
 it('keeps the original and English stage names when editing the Russian translation', () => {
   const queue = { key: 'queue', label: 'Queue', labels: { en: 'Queue', ru: 'Очередь' } }
   const source: Definition = { fields: { phase: { type: 'enum', settings: { options: [queue, 'won', 'lost'] } } } }
-  const first = activatePipeline(source, 'phase', labels)
+  const first = activatePipeline(source, 'phase', labels, { roles })
   expect(stageOptions(first, 'phase', undefined, 'ru')[0].label).toBe('Очередь')
   const graph = readGraph(first)!
   const next = saveStage(first, graph, graph.stages[0], 'В очереди', '', 0, undefined, 'ru')

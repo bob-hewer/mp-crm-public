@@ -2,7 +2,7 @@ import { IconCopy, IconShield, IconUserCog, IconUsersGroup } from '@tabler/icons
 import { lazy, Suspense, useState } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { ControlGroup } from '../ui/ControlGroup'
+import { ButtonGroup } from '../components/ui/button-group'
 import { Hint } from '../ui/Hint'
 import type { Command } from '../ui/ActionMenu'
 import type { CardCommandSlot } from '../ui/card/CardCommandRow'
@@ -76,12 +76,12 @@ export function useIdentitySlots(props: Screen & IdentityAccess & { row?: Record
       appearance={{ ...action, fontSize: 'sm' }} label={label} leading={permissions.icon} onClick={permissions.onClick} /> })
   }
   const items = available.filter(item => item !== permissions)
-  const controls = items.map(({ id, label, icon, onClick, disabled }) =>
+  const controls = items.map(({ id, label, icon, onClick, disabled, tone }) =>
     <Hint key={id} content={label} trigger={
-      <ButtonControl iconOnly disabled={disabled} appearance={action} label={label} leading={icon} onClick={onClick} />
+      <ButtonControl iconOnly disabled={disabled} appearance={tone ? { ...action, tone } : action} label={label} leading={icon} onClick={onClick} />
     } />)
   const control = items.length > 1
-    ? <ControlGroup appearance={action} label={items.map(item => item.label).join(' · ')}>{controls}</ControlGroup>
+    ? <ButtonGroup aria-label={items.map(item => item.label).join(' · ')}>{controls}</ButtonGroup>
     : controls
   if (items.length) slots.push({ commands: items, control })
   return { dialog, slots }

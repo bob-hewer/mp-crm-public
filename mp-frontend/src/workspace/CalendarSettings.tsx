@@ -132,7 +132,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
   }
   return <Modal title={t('calendarSettings')} open onClose={() => { if (!saving) close() }}>
     <FieldSet usage="admin" locale={context.locale}>
-      <div className="flex max-h-[90dvh] w-[min(34rem,94vw)] max-w-full flex-col gap-3 p-3">
+      <div className="flex max-h-[90dvh] w-[min(34rem,94vw)] max-w-full flex-col gap-3">
         <h2 className="font-semibold">{t('calendarSettings')}</h2>
         <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1" inert={saving}>
           {current && <CalendarTimingFields dark={dark} value={edit?.value ?? current}

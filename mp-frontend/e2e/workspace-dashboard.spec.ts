@@ -1,3 +1,4 @@
+import { routeLive } from './live-route'
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
@@ -6,7 +7,7 @@ const object = 'Deal'
 const scope = { revision, cursor: 9, acl: 1, objects: [object] }
 
 async function dashboardDeals(page: Page, withParent = false) {
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -51,11 +52,21 @@ test('dashboard saves a resized metric, uses its server drilldown and keeps desk
   await page.goto('/crm/dashboard')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const select = async (option: string) => {
-    await page.getByRole('tab', { selected: true }).hover()
     await button('View options').click()
     await page.getByRole('menuitem', { name: option }).click()
   }
   await select('Customize for me')
+  const capsule = page.getByRole('tablist').locator('..')
+  const indicator = capsule.locator('[data-tab-pill]')
+  await expect(indicator).toBeVisible()
+  const right = await capsule.evaluate(element => element.getBoundingClientRect().right)
+  for (const part of [capsule, indicator, button('View options'), button('Add tab')]) {
+    const { x, width, height } = (await part.boundingBox())!
+    expect(await part.evaluate(element => parseFloat(getComputedStyle(element).borderRadius))).toBeGreaterThanOrEqual(height / 2)
+    if (part === capsule || part === indicator) continue
+    expect(x).toBeGreaterThan(right)
+    expect(width).toBe(height)
+  }
   await button('Add tab').click()
   await page.getByRole('textbox', { name: /Tab title/ }).fill('Sales')
   await button('Apply').click()
@@ -161,6 +172,9 @@ test('table columns in the widget and expanded view edit the same personal dashb
   await expect(city).toHaveAttribute('aria-pressed', 'true')
   await parent.hover()
   await expect(parentName).toHaveAttribute('aria-pressed', 'false')
+  await expect(related).toHaveCSS('background-color', await menu.evaluate(node => getComputedStyle(node).backgroundColor))
+  await expect(parent).toHaveCSS('height', '32px')
+  await expect(parentName).toHaveCSS('height', '32px')
   await parentName.click()
   await expect(parentName).toHaveAttribute('aria-pressed', 'true')
   await page.keyboard.press('Escape')
@@ -223,7 +237,7 @@ test('a compact table pages by cursor and starts at the first row after changing
   const table = page.getByRole('table', { name: 'Recent deals' })
   const pager = page.getByRole('navigation', { name: 'Record pages' })
   await expect(pager).toContainText('Total records 31')
-  await expect(page.locator('[data-table-frame]').filter({ has: table })).toHaveCSS('border-radius', '0px 0px 8px 8px')
+  await expect(page.locator('[data-table-frame]').filter({ has: table })).toHaveCSS('border-radius', '0px 0px 10px 10px')
   await expect(table.getByRole('cell')).toHaveCount(10)
   await pager.getByRole('button', { name: 'Page 2' }).click()
   await expect(table.getByRole('cell').first()).toHaveText('Deal 11')
@@ -244,7 +258,7 @@ test('a compact table pages by cursor and starts at the first row after changing
 
 test('dashboard preserves imported date metrics and filters when adding another group and measure', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -392,7 +406,7 @@ test('dashboard keeps the draft on conflict and only reapplies it over fresh set
 
 test('dashboard selects a pipeline and stage for a historic duration and restores the selection', async ({ iam, page }) => {
   iam.state = 'authenticated'
-  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+  await routeLive(page, socket => socket.onMessage(() => {
     socket.send(JSON.stringify({ type: 'ready', cursor: 9 }))
   }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {

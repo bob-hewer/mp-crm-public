@@ -136,6 +136,7 @@ export function composeTransitions(version, catalog) {
     '0.1.0-alpha.5',
     '0.1.0-alpha.6',
     '0.1.0-alpha.7',
+    '0.1.0-beta.1',
   ];
   const [edge, ...upgrades] = catalog.transitions;
   if (
@@ -155,12 +156,15 @@ export function composeTransitions(version, catalog) {
       [],
       'A tag-only change cannot run migrations',
     );
+  const migrations = new Map([
+    ['0.1.0-alpha.5', ['alpha5-access-and-records']],
+    ['0.1.0-beta.1', ['beta1-postgres-catalog-and-task-reminders']],
+  ]);
   for (const upgrade of upgrades)
     assert.deepEqual(
       upgrade.forward,
       {
-        migrations:
-          upgrade.to === '0.1.0-alpha.5' ? ['alpha5-access-and-records'] : [],
+        migrations: migrations.get(upgrade.to) ?? [],
         backupRequired: true,
         recovery: 'restore-backup-and-file-stores',
       },

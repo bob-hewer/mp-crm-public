@@ -77,7 +77,7 @@ const rowText = `whitespace-nowrap text-record-ink ${textClasses('body', 'sm')}`
 const panel = 'rounded-lg border-card border-record-divider'
 
 export function rowContent(dragSurface = false, workspace = false) {
-  if (workspace) return 'flex w-full min-w-0 items-center gap-[13px] px-[14px] py-[11px]'
+  if (workspace) return 'flex w-full min-w-0 items-center gap-[13px] px-1.5 py-1'
   return `flex items-center gap-1 py-1.5 ${dragSurface ? 'ps-4 pe-1' : 'px-3'}`
 }
 
@@ -130,7 +130,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
       {...rowClick(slot ? undefined : onOpen)}
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
       className={`${group ? 'border-t border-record-divider' : panel}
-        ${workspace ? 'flex min-h-[69px] items-center' : ''}
+        ${workspace ? 'flex min-h-[55px] items-center' : ''}
         ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
         ${branch ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
         ${dragSurface && label !== undefined ? 'cursor-grab [&_.tag-frame]:cursor-grab' : ''}

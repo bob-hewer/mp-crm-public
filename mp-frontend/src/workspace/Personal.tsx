@@ -23,7 +23,7 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { PreferencesContext } from './preferences'
 import { useLocalSearch } from './local-search'
-import { useLinkedCard } from './card-navigation'
+import { useWorkspaceCard } from './card-navigation'
 import { categories, useFavorites, useInbox, useInboxHead, useStar, type Reference } from './personal-data'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import { recordSchema } from './schema'
@@ -70,10 +70,10 @@ export function useFavoriteCommand({ dark, csrfToken, schema, id }: Screen & { i
   }
 }
 
-export function NotificationBell({ labels, ready, ...props }: Props & { labels: ShellLabels; ready: boolean }) {
+export function NotificationBell({ labels, ready, live, ...props }: Props & { labels: ShellLabels; ready: boolean; live: boolean }) {
   const { t, input } = usePersonalLabels(props.dark)
   useDiagnosticHistory(props.csrfToken)
-  const unread = useNotificationCount(props.csrfToken)
+  const unread = useNotificationCount(props.csrfToken, live)
   const [mounted, setMounted] = useState(false)
   // The shell's portal target is attached on its first commit. A later mount
   // lets the toast stack inherit the live theme without remounting the trigger.
@@ -93,8 +93,8 @@ export function NotificationBell({ labels, ready, ...props }: Props & { labels: 
   </>
 }
 
-export function useNotificationCount(csrfToken: string) {
-  const head = useInboxHead(Boolean(csrfToken))
+export function useNotificationCount(csrfToken: string, live = false) {
+  const head = useInboxHead(Boolean(csrfToken), live)
   return head.isError ? 0 : head.data?.unread ?? 0
 }
 
@@ -104,8 +104,7 @@ export function NotificationListener({ dark, csrfToken }: Props) {
   const subject = useSubject()
   const client = useQueryClient()
   const notify = useNotification()
-  // The rail counter already polls this query. Subscribe to its cache
-  // updates without starting another timer for the same mailbox.
+  // The rail counter owns this query, including the fallback timer.
   const head = useInboxHead(false)
   const first = csrfToken && !head.isError ? head.data : undefined
   const seen = useRef<{ time: number; ids: Set<string> } | undefined>(undefined)
@@ -205,7 +204,7 @@ function ReferenceLink({ item, close, dark, notification }: Pick<Panel, 'close' 
     },
   })
   const target = path(object, recordId) + (item.commentId ? '?comment=' + item.commentId : '')
-  return <Link ref={link} to={target} state={useLinkedCard(notification ? 'notification' : 'other')} className={entry} onClick={close}>
+  return <Link ref={link} to={target} {...useWorkspaceCard(notification ? 'notification' : 'other')} className={entry} onClick={close}>
     <RecordLabel dark={dark} size="xs" object={{ key: object, label: object, palette: 'slate' }}
       record={{ id: recordId, object, label: !name.isError && !schema.isError && name.data || recordId, canOpen: true }} />
   </Link>
@@ -263,7 +262,9 @@ function Inbox({ dark, csrfToken, close }: Panel) {
           {item => <>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap gap-2 text-xs">
-                <strong>{t(item.category)}</strong>
+                <strong>{item.category === 'task_digest'
+                  ? <Link to="/crm/tasks/digest" className="underline" onClick={close}>{t(item.category)}</Link>
+                  : t(item.category)}</strong>
                 <span className={item.readAt ? 'text-muted' : 'font-semibold text-content'}>{t(item.readAt ? 'readStatus' : 'newStatus')}</span>
                 <time className="text-muted" dateTime={item.createdAt}>{stamp.format(new Date(item.createdAt))}</time>
               </div>

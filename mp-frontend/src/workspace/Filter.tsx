@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { createPortal } from 'react-dom'
 import { componentI18n } from '../i18n'
 import { useContext, useEffect, useState, type ReactNode } from 'react'
@@ -289,8 +290,9 @@ function FilterEditor({ dark, csrfToken, taskColumn, value, active = [], onApply
         {removeAction}
       </div>}
       {draft.kind === 'saved' && <div className="flex justify-between gap-2">
-        {taskColumn ? <span>{f('saved')}</span> : <details className="min-w-0"><summary>{f('saved')}</summary>
-          <code className="break-all">{JSON.stringify(draft.original)}</code></details>}{removeAction}</div>}
+        {taskColumn ? <span>{f('saved')}</span> : <Disclosure className="min-w-0" title={f('saved')}>
+          <code className="break-all">{JSON.stringify(draft.original)}</code>
+        </Disclosure>}{removeAction}</div>}
       {draft.kind === 'group' && draft.args.map((child, i) => render(child,
         next => update({ ...draft, args: draft.args.map((arg, j) => i === j ? next : arg) }), depth + 1,
         draft.args.length > 1 ? () => update({ ...draft, args: draft.args.filter((_, j) => i !== j) }) :

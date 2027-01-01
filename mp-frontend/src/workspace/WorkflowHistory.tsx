@@ -1,3 +1,4 @@
+import { Disclosure } from './Disclosure'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
@@ -151,13 +152,12 @@ export function WorkflowHistory({ process: fixed, processLabel, close, canReadCa
               <DiagnosticReport dark={dark} event={item.diagnostic} />
               {item.child && <ButtonControl label={w('child')} appearance={action} disabled={busy} onClick={() => selectRun(item.child)} />}
             </div>)}
-            <details key={run.id} className="text-xs text-muted">
-              <summary className="cursor-pointer">{w('historyTechnical')}</summary>
+            <Disclosure key={run.id} className="text-xs text-muted" title={w('historyTechnical')}>
               <p className="break-all">{w('historyRunId')} · {run.id}</p>
               {run.history.slice(-depth).map((item, index) => item.delivery && <p key={index} className="break-all">
                 {date(item.at)} · {workflowNodeTitle(item, w)} · {w('delivery')} · {item.delivery}
               </p>)}
-            </details>
+            </Disclosure>
           </>}
         </> : <>
           {list.isSuccess && !rows.length && <p>{w('noRuns')}</p>}

@@ -117,9 +117,8 @@ it('reopens a single clause, rejects integer overflow and sends a typed scalar w
   expect(button('Apply')).toHaveClass('h-control-md')
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
   expect(button('Close')).toBeVisible()
-  expect(button('Clear')).toHaveClass('h-control-md')
-  expect(button('Clear').style.getPropertyValue('--color-action-normal-ink')).toBe('var(--color-neutral-ink)')
-  expect(button('Clear').style.getPropertyValue('--opacity-action-hover-fill')).toBe('75%')
+  expect(button('Clear')).toHaveClass('h-control-md', 'bg-secondary', 'text-secondary-foreground',
+    'hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)]')
   edit('9007199254740992')
   expect(button('Apply')).toBeDisabled()
   edit('-5')

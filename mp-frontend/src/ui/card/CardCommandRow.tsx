@@ -1,6 +1,5 @@
-import { IconChevronDown } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ButtonControl } from '../ActionControls'
+import { MoreButton } from '../MoreButton'
 import { ActionMenu, commandGroups, type Command } from '../ActionMenu'
 import { defaultAppearance } from '../control-appearance'
 import type { CardLayout } from './card-layout'
@@ -43,8 +42,8 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
       let visible = 0
       for (const control of controls) {
         used += (visible ? actionGap : 0) + control.getBoundingClientRect().width
-        const arrow = required || visible + 1 < controls.length
-        if (used + (arrow ? buttonSize + actionGap : 0) > available) break
+        const overflow = required || visible + 1 < controls.length
+        if (used + (overflow ? buttonSize + actionGap : 0) > available) break
         visible++
       }
       if (visible === count) return
@@ -63,7 +62,8 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
   }, [order, count, required, buttonSize, actionGap])
   const items = commandGroups(slots.slice(count).flatMap(slot => slot.commands), more)
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
-  return <div ref={row} className="relative flex min-w-0 flex-1 items-center justify-end overflow-clip"
+  // Workflow buttons use md elsewhere. Match the header's sm controls within this row.
+  return <div ref={row} className="relative flex min-w-0 flex-1 items-center justify-end overflow-clip [--spacing-control-md:var(--spacing-control-sm)]"
     style={{ gap: actionGap }} inert={disabled}>
     {/* Keep the original controls measurable even while their commands are in the menu. */}
     {slots.map(({ commands, control }, index) => <div key={commands[0].id} inert={index >= count}
@@ -72,6 +72,6 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
     </div>)}
     {!!items.length && <ActionMenu label={label} appearance={appearance}
       items={disabled ? items.map(item => ({ ...item, disabled: true })) : items}
-      trigger={<ButtonControl ref={trigger} label={label} iconOnly leading={<IconChevronDown />} appearance={appearance} disabled={disabled} />} />}
+      ellipsis trigger={<MoreButton ref={trigger} aria-label={label} className="size-control-sm" disabled={disabled} />} />}
   </div>
 }

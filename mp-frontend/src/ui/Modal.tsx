@@ -1,4 +1,5 @@
-import { Dialog } from '@base-ui/react/dialog'
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
+import { Dialog, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from '../components/ui/dialog'
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ControlDisabledContext, GroupSegment } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
@@ -13,7 +14,7 @@ type ModalProps = {
   open: boolean
   keepMounted?: boolean
   onClose: () => void
-  // Pass null when the content renders its own visible Dialog.Title.
+  // Pass null when the content renders its own visible DialogPrimitive.Title.
   title: string | null
   anchor?: RefObject<HTMLElement | null>
   variant?: 'default' | 'card' | 'fullscreen'
@@ -36,7 +37,8 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
     const place = () => {
       const bounds = area.getBoundingClientRect()
       const target = trigger.getBoundingClientRect()
-      const { width, height } = panel.getBoundingClientRect()
+      // The opening animation scales the painted box. Anchor the final layout size.
+      const { offsetWidth: width, offsetHeight: height } = panel
       // Use the viewport inset as the gap. Prefer opening below the anchor.
       const gap = bounds.top
       const below = target.bottom + gap
@@ -60,20 +62,20 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   }, [anchor])
 
   return (
-    <Dialog.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' || variant === 'fullscreen' ? 'inset-0' : 'inset-1'}`}>
-      <Dialog.Popup ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
+    <DialogPrimitive.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' || variant === 'fullscreen' ? 'inset-0' : 'inset-1'}`}>
+      <DialogContent ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
         style={variant === 'card' ? { paddingInline: workspaceSideInset } : undefined}
-        className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full max-w-full flex-col
-          overflow-auto p-1.25 text-content outline-none ${variant === 'fullscreen' ? 'h-full w-full bg-page' :
-            'w-max rounded-lg shadow-lg ring ring-popup-border ' + (variant === 'card' ? 'bg-page' : 'bg-surface')}`}>
-        {title !== null && <Dialog.Title className="sr-only">{title}</Dialog.Title>}
+        className={`absolute top-(--modal-top) left-(--modal-left) max-h-full max-w-full
+          flex flex-col gap-0 overflow-auto ${variant === 'fullscreen' ? 'h-full w-full rounded-none bg-page p-1.25 ring-0' :
+            variant === 'card' ? 'w-max bg-page p-1.25' : 'w-max'}`}>
+        {title !== null && <DialogTitle className="sr-only">{title}</DialogTitle>}
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>
             <ControlDisabledContext.Provider value={false}><FeedbackLayer>{children}</FeedbackLayer></ControlDisabledContext.Provider>
           </GroupSegment.Provider>
         </ControlPortalContext.Provider>
-      </Dialog.Popup>
-    </Dialog.Viewport>
+      </DialogContent>
+    </DialogPrimitive.Viewport>
   )
 }
 
@@ -82,15 +84,15 @@ export function Modal({ open, keepMounted, onClose, title, anchor, initialFocus,
   const register = useContext(ModalActivity)
   useLayoutEffect(() => open ? register?.() : undefined, [open, register])
   return (
-    <Dialog.Root open={open} disablePointerDismissal={dismissal !== 'outside'} onOpenChange={(next, details) => {
+    <Dialog open={open} disablePointerDismissal={dismissal !== 'outside'} onOpenChange={(next, details) => {
       // A child editor or keyboard drag can consume Escape before the dialog handles it.
       if (details.reason === 'escape-key' && (details.event.defaultPrevented || dismissal === 'explicit')) return details.cancel()
       if (!next) onClose()
     }}>
-      <Dialog.Portal container={portal} keepMounted={keepMounted}>
-        <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
+      <DialogPortal container={portal} keepMounted={keepMounted}>
+        <DialogOverlay />
         <ModalViewport variant={variant} title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </DialogPortal>
+    </Dialog>
   )
 }

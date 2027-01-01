@@ -1,3 +1,6 @@
+import { SelectItem, SelectPopup, SelectTrigger } from '../components/ui/select'
+import { ComboboxContent, ComboboxItem } from '../components/ui/combobox'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../components/ui/input-group'
 import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconX } from '@tabler/icons-react'
@@ -5,7 +8,7 @@ import { useContext, useRef, useState, type FocusEventHandler, type KeyboardEven
 import { AddHintIcon, ButtonControl, segmentButtonAppearance } from './ActionControls'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
-import { controlProps, iconClass, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
+import { controlProps, defaultAppearance, iconClass, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { FieldGroup, GroupSegment, useControlDisabled } from './ControlGroup'
 import { ControlPortalContext, popupSurface } from './control-portal'
@@ -31,17 +34,22 @@ type ChoiceProps = {
 }
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
-export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md p-1 ${popupSurface}`
+
+// A plain selector uses the Maia trigger. A CRM entry or compound prefix
+// owns its own focus surface, width and optional external arrow.
+function useStandardChoice(appearance: ControlAppearance, arrow: TextSize | 'none') {
+  const group = useContext(GroupSegment)
+  return !group && appearance.variant === 'outline' && appearance.radius === defaultAppearance.radius &&
+    appearance.border.width === undefined && !appearance.border.tone && appearance.border.line === 'solid' &&
+    !appearance.tone && arrow === appearance.size && appearance.size === 'md' && appearance.fontSize === 'md'
+}
+
+export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-2xl p-1 ${popupSurface}`
 function rowClasses(size: TextSize, fontSize: TextSize | '15px') {
-  return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-elevated/50 data-selected:font-bold`
+  return `flex cursor-pointer items-center rounded-xl ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-maia-accent data-selected:font-semibold`
 }
 export function itemClasses({ size, fontSize }: ControlAppearance) {
   return rowClasses(size, fontSize)
-}
-
-// Keep menu text consistent across triggers without changing row or icon sizes.
-export function menuItemClasses(size: TextSize = 'sm') {
-  return rowClasses(size, '15px')
 }
 
 // A selector forming part of a value (country, currency, scheme) keeps
@@ -91,10 +99,10 @@ export function SelectControl({
   renderValue?: (value: string) => ReactNode
   finalFocus?: Select.Popup.Props['finalFocus']
 }) {
-  const { className, style } = controlProps(appearance)
+  const group = useContext(GroupSegment)
+  const standard = useStandardChoice(appearance, arrow)
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
-  const item = itemClasses(appearance)
   const sizing = useChoiceWidth(width)
   const display = renderItem ?? (itemLabels && ((value: string) => itemLabels[value] ?? value))
   const action = useChoiceAction(appearance, label, arrow)
@@ -103,21 +111,31 @@ export function SelectControl({
   const valueLabel = root.value == null ? undefined : itemLabels?.[root.value]
   // A compact trigger (e.g. FR) needs the full option label even when it fits.
   const description = valueHint ?? (renderValue !== renderItem ? valueLabel : undefined)
+  const { className, style } = standard && !action ? { className: 'control-frame', style: undefined } : controlProps(appearance)
+  const Trigger = standard && !action ? SelectTrigger : Select.Trigger
+  const rounded = !group && !action && appearance.variant !== 'none' &&
+    (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')
+  const radius = `var(--spacing-control-${appearance.size}) / 2`
+  const inset = rounded ? {
+    paddingInlineStart: `calc(${radius})`,
+    paddingInlineEnd: arrow === 'none' ? `calc(${radius})` : `calc(${radius} - var(--spacing-icon-${arrow}) / 2)`,
+  } : undefined
   const frame = action ? 'flex h-full flex-1 items-center bg-transparent text-start focus-visible:outline-1 focus-visible:-outline-offset-1' : `${className} ${sizing.className}`
   const trigger = <Hint content={showValueHint ? description ?? valueLabel : undefined} onlyOverflow={!description} trigger={
-    <Select.Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : style}
+    <Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : { ...style, ...inset }}
+      {...(standard && !action ? { size: 'sm' as const } : {})}
       className={`${frame} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
       <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>
         <Select.Value className={renderValue ? decorated : 'truncate'} placeholder={placeholder}>
           {renderValue && ((value: string | null) => value == null ? placeholder : renderValue(value))}
         </Select.Value>
       </ChoiceContent>
-      {!action && arrow !== 'none' && (
+      {!standard && !action && arrow !== 'none' && (
         <Select.Icon className="shrink-0 text-neutral-ink field-idle:opacity-0">
           <IconChevronDown aria-hidden className={iconClass(arrow)} />
         </Select.Icon>
       )}
-    </Select.Trigger>
+    </Trigger>
   } />
   return (
     <Select.Root<string> {...root} items={itemLabels} disabled={disabled} modal={!action}
@@ -136,14 +154,14 @@ export function SelectControl({
         </div> : trigger}
         <Select.Portal container={portal}>
           <SelectPositioner>
-            <Select.Popup className={popup} finalFocus={finalFocus} data-field-enter={finalFocus ? '' : undefined}>
+            <SelectPopup className={popupWidth} finalFocus={finalFocus} data-field-enter={finalFocus ? '' : undefined}>
               {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
               {items.map(value => (
-                <Select.Item key={value} value={value} label={itemLabels?.[value] ?? value} className={item}>
-                  <Select.ItemText className={renderItem ? decorated : 'truncate'}>{display ? display(value) : value}</Select.ItemText>
-                </Select.Item>
+                <SelectItem key={value} value={value} label={itemLabels?.[value] ?? value}>
+                  <span className={renderItem ? decorated : 'truncate'}>{display ? display(value) : value}</span>
+                </SelectItem>
               ))}
-            </Select.Popup>
+            </SelectPopup>
           </SelectPositioner>
         </Select.Portal>
       </ChoiceActions>
@@ -163,8 +181,22 @@ export function ComboboxEntry({
   onFocus?: FocusEventHandler<HTMLInputElement>
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>
 }) {
-  const { className, style } = controlProps(appearance, 'input')
+  const standard = useStandardChoice(appearance, arrow) && !renderItem && !inputHint && !addHint && !endContent && !clearLabel
   const sizing = useChoiceWidth(width)
+  if (standard) return (
+    <Combobox.InputGroup render={<InputGroup className={`control-frame h-8 ${sizing.className}`} />}>
+      <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel}>
+        <Combobox.Input id={inputId} ref={ref} aria-label={label} placeholder={placeholder} onFocus={onFocus} onKeyDown={onKeyDown}
+          render={<InputGroupInput className="h-full" />} />
+      </ChoiceContent>
+      <InputGroupAddon align="inline-end">
+        <Combobox.Trigger aria-label={label} render={<InputGroupButton size="icon-xs" />}>
+          <IconChevronDown aria-hidden className="size-4 text-muted-foreground" />
+        </Combobox.Trigger>
+      </InputGroupAddon>
+    </Combobox.InputGroup>
+  )
+  const { className, style } = controlProps(appearance, 'input')
   const hint = addHint && placeholder
   const hintClass = hint ? `peer ${textSize[smallerSize(appearance.fontSize)]}` : ''
   function input(decorated: boolean) {
@@ -216,10 +248,10 @@ export function ComboboxPopup({ emptyLabel, children }: { emptyLabel: string; ch
   return (
     <Combobox.Portal container={portal}>
       <Combobox.Positioner ref={nested} anchor={anchor} sideOffset={4} className="z-20">
-        <Combobox.Popup className={popup}>
+        <ComboboxContent className={popupWidth}>
           <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
           <ControlPortalContext.Provider value={nested}>{children}</ControlPortalContext.Provider>
-        </Combobox.Popup>
+        </ComboboxContent>
       </Combobox.Positioner>
     </Combobox.Portal>
   )
@@ -237,7 +269,6 @@ export function ComboboxControl({
   filter?: (value: string, query: string) => boolean
 }) {
   const disabled = useControlDisabled(root.disabled)
-  const item = itemClasses(appearance)
   const display = root.itemToStringLabel ?? ((key: string) => key)
   const action = useChoiceAction(appearance, label, arrow)
   const creation = useChoiceCreation(items, display, create)
@@ -262,13 +293,13 @@ export function ComboboxControl({
               const name = root.itemToStringLabel?.(value) ?? value
               const description = itemDescription?.(value)
               const content = creation?.caption(value) ?? (renderItem ? renderItem(value) : name)
-              return <Combobox.Item key={value} value={value} className={description ? item + ' h-auto! py-2!' : item}
+              return <ComboboxItem key={value} value={value}
                 aria-label={description ? name : undefined} aria-description={description}>
                 {description ? <span className="grid gap-1 whitespace-normal wrap-anywhere">
                   <span>{content}</span>
                   <span className="text-xs font-normal text-muted">{description}</span>
                 </span> : <span className={renderItem ? decorated : 'truncate'}>{content}</span>}
-              </Combobox.Item>
+              </ComboboxItem>
             }}
           </Combobox.List>
         </ComboboxPopup>

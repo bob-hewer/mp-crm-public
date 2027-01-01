@@ -55,12 +55,11 @@ export function usePlanningResources(csrfToken: string, selection?: string[], sc
   const ids = picked.filter(id => byId.has(id))
   const selected = ids.map(id => byId.get(id)!)
   const pendingReview = !loading && ids.length !== picked.length
-  const skippedWip = rows.some(row => !row.bookingRestricted && !byId.has(row.id) && picked.includes(row.id))
   function reload() {
     if (scope) return scope.refresh?.()
     void resources.refetch()
     if (linked) void request.refetch()
     if (missing.length) void additional.refetch()
   }
-  return { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload, skippedWip, inaccessible }
+  return { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload, inaccessible }
 }

@@ -26,7 +26,7 @@ const policy = z.strictObject({ origins: z.string().array() })
 
 const requestHeaders = ['Accept-Language', 'Content-Language', 'X-Correlation-ID', 'X-Request-ID']
 
-function RequestDelivery({ dark, node, edit, definition }: Props) {
+function RequestDelivery({ dark, node, edit }: Props) {
   const { w } = useWorkflowLabels(dark)
   const batch = node.http?.batchSize
   const automatic = automaticBody(node.http?.bodyMode)
@@ -37,31 +37,22 @@ function RequestDelivery({ dark, node, edit, definition }: Props) {
     <h3 className="font-semibold">{w('httpDelivery')}</h3>
     <Toggle dark={dark} label={w('httpBatch')} value={!!batch} disabled={!automatic}
       change={active => resize(active ? 10 : undefined)} />
-    {!automatic && <p className="text-sm text-muted">{w('httpBatchRequiresRecord')}</p>}
-    {batch && <>
-      <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpBatchSize')}>
-        {control => <NumberControl {...control} min={1} max={maxHTTPBatchSize} step={1} value={batch}
-          decrease={w('decrease')} increase={w('increase')}
-          onValueChange={value => resize(value ?? 1)} />}
-      </CrmField>
-      <p className="text-sm text-muted">{w('httpBatchHelp')}</p>
-    </>}
-    {automatic && definition.scope === 'selection' && node.http?.method &&
-      <p className="text-sm text-muted">{w('httpSelectionResult')}</p>}
+    {batch && <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpBatchSize')}>
+      {control => <NumberControl {...control} min={1} max={maxHTTPBatchSize} step={1} value={batch}
+        decrease={w('decrease')} increase={w('increase')}
+        onValueChange={value => resize(value ?? 1)} />}
+    </CrmField>}
     <Toggle dark={dark} label={w('httpRateLimit')} value={!!rate}
       change={active => update(active ? { requests: 1, period: 'second' } : undefined)} />
-    {rate && <>
-      <div className="grid min-w-0 gap-2 @min-[360px]/inspector:grid-cols-2">
-        <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpRequests')}>
-          {control => <NumberControl {...control} min={1} max={maxHTTPRequests} step={1} value={rate.requests}
-            decrease={w('decrease')} increase={w('increase')}
-            onValueChange={requests => update({ ...rate, requests: requests ?? 1 })} />}
-        </CrmField>
-        <Choice dark={dark} label={w('httpPeriod')} items={httpPeriods.options} value={rate.period}
-          display={key => w('httpPeriod.' + key)} change={key => update({ ...rate, period: httpPeriods.parse(key) })} />
-      </div>
-      <p className="text-sm text-muted">{w('httpRateHelp')}</p>
-    </>}
+    {rate && <div className="grid min-w-0 gap-2 @min-[360px]/inspector:grid-cols-2">
+      <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpRequests')}>
+        {control => <NumberControl {...control} min={1} max={maxHTTPRequests} step={1} value={rate.requests}
+          decrease={w('decrease')} increase={w('increase')}
+          onValueChange={requests => update({ ...rate, requests: requests ?? 1 })} />}
+      </CrmField>
+      <Choice dark={dark} label={w('httpPeriod')} items={httpPeriods.options} value={rate.period}
+        display={key => w('httpPeriod.' + key)} change={key => update({ ...rate, period: httpPeriods.parse(key) })} />
+    </div>}
   </section>
 }
 

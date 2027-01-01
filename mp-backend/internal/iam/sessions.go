@@ -58,6 +58,7 @@ type SessionManager struct {
 	locks           [64]sync.Mutex
 	indexMu         sync.Mutex
 	index           map[string]verification
+	watchers        map[string]map[chan struct{}]struct{}
 	nextSweep       time.Time
 }
 
@@ -370,6 +371,9 @@ func (m *SessionManager) logout(ctx context.Context, token string) error {
 	db, cancel := context.WithTimeout(ctx, repoTimeout)
 	err := m.repo.Revoke(db, d)
 	cancel()
+	m.indexMu.Lock()
+	m.signalWatchersLocked(d, false)
+	m.indexMu.Unlock()
 	if err != nil {
 		return err
 	}

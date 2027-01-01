@@ -12,7 +12,8 @@ const taggedAnchor = '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}';
 const services = ['server', 'install', 'proxy'];
 const pinned = '0.1.0-alpha.3';
 const dataLayout = '0.1.0-alpha.5';
-const migrationSources = new Set([pinned, '0.1.0-alpha.4']);
+const preAccessMigration = new Set([pinned, '0.1.0-alpha.4']);
+const postgresCatalog = '0.1.0-beta.1';
 const usesDirectoryLayout = (version) =>
   compareVersions(version, dataLayout) >= 0;
 
@@ -138,7 +139,7 @@ async function withRegistry(run, releases, exercise) {
 // Check each column in its own pg_dump table definition. A legacy command
 // can still use its published workflow until first saved as a separate action,
 // so a newly registered action store may legitimately contain no rows.
-function checkMigratedSchema(schema) {
+function checkMigratedSchema(schema, databaseCatalog) {
   const tables = new Map();
   for (const [, table, definition] of schema.matchAll(
     /^CREATE TABLE (mpcrm_\w+\.\w+) \(\n([\s\S]*?)^\);/gm,
@@ -179,9 +180,56 @@ function checkMigratedSchema(schema) {
         new RegExp(`^ +${column}\\b`, 'm'),
         `Expected ${table}.${column} after migration`,
       );
+  if (databaseCatalog)
+    assert.match(
+      tables.get('mpcrm_data.obj_task') ?? '',
+      /^ +a_reminder_offsets jsonb,?$/m,
+      'Expected nullable mpcrm_data.obj_task.a_reminder_offsets after migration',
+    );
 }
 
-function snapshot({ compose, cli }, migrated = false) {
+// This object was created by the source release through the metadata CLI.
+// Its custom definition must survive in the accepted PostgreSQL catalog,
+// with neither a pending cleanup receipt nor a working JSON file left over.
+const legacyObject =
+  '/var/lib/mpcrm/mpcrm/custom/metadata/definition/objects/ContainerSave.json';
+function checkDatabaseCatalog(compose, revision) {
+  const accepted = compose(
+    'exec',
+    '-T',
+    'db',
+    'sh',
+    '-ec',
+    'PGPASSWORD="$DB_PASSWORD" psql -XwAtq -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "$1"',
+    'catalog',
+    `SELECT c.digest FROM mpcrm_metadata.catalog_revision c
+     JOIN mpcrm_data.publication_state p USING (singleton, digest)
+     WHERE c.singleton AND to_regclass('mpcrm_metadata.accepted_sources') IS NULL
+       AND NOT EXISTS (SELECT FROM mpcrm_metadata.legacy_sources)
+       AND EXISTS (SELECT FROM mpcrm_metadata.definitions d
+         JOIN mpcrm_metadata.entities e ON e.id=d.entity_id
+         WHERE NOT d.factory AND d.section='definition/objects'
+           AND e.kind='object' AND e.key='ContainerSave')`,
+  );
+  assert.equal(
+    accepted,
+    revision,
+    'PostgreSQL catalog does not match the accepted custom metadata',
+  );
+  compose(
+    'exec',
+    '-T',
+    'server',
+    'sh',
+    '-ec',
+    'test ! -e "$1"',
+    'catalog',
+    legacyObject,
+  );
+}
+
+function snapshot({ compose, cli }, version) {
+  const databaseCatalog = version === postgresCatalog;
   // pg_dump writes a random psql restriction key around every plain dump.
   const schema = compose(
     'exec',
@@ -192,7 +240,8 @@ function snapshot({ compose, cli }, migrated = false) {
     'PGPASSWORD="$DB_PASSWORD" pg_dump -w -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" --schema-only',
   ).replace(/^\\(?:un)?restrict [A-Za-z0-9]+$/gm, '');
   assert.match(schema, /CREATE TABLE /);
-  if (migrated) checkMigratedSchema(schema);
+  if (!preAccessMigration.has(version))
+    checkMigratedSchema(schema, databaseCatalog);
   const identity = compose(
     'exec',
     '-T',
@@ -201,10 +250,12 @@ function snapshot({ compose, cli }, migrated = false) {
     '-ec',
     'cd /var/lib/mpcrm/mpcrm && sha256sum filestore/key webhooks/key sessions/identity metadata/installed storage-data/.mpcrm-volume',
   );
+  const metadata = cli('metadata', 'status');
+  if (databaseCatalog) checkDatabaseCatalog(compose, metadata);
   return {
     schema: sha256(schema),
     identity: sha256(identity),
-    metadata: cli('metadata', 'status'),
+    metadata,
   };
 }
 
@@ -292,7 +343,10 @@ export async function exerciseTransition(
 ) {
   const directories = usesDirectoryLayout(source.version);
   const forwardOnly = route.rollback === null;
-  const migrating = forwardOnly && migrationSources.has(source.version);
+  const databaseCatalog = candidate.version === postgresCatalog;
+  // A direct upgrade across both changes still runs the standard installer once.
+  const migrating =
+    forwardOnly && (preAccessMigration.has(source.version) || databaseCatalog);
   const { compose, cli, verifyData, start } = instance;
   const file = join(directory, 'compose.yaml');
   const environment = join(directory, '.env');
@@ -311,8 +365,21 @@ export async function exerciseTransition(
   );
   verifyData('setup');
   verifyData('write');
+  if (databaseCatalog) {
+    compose(
+      'exec',
+      '-T',
+      'server',
+      'sh',
+      '-ec',
+      'test -s "$1"',
+      'catalog',
+      legacyObject,
+    );
+    verifyData('legacy-reminder');
+  }
   if (forwardOnly) instance.backup();
-  const initial = snapshot(instance, directories);
+  const initial = snapshot(instance, source.version);
   const files = upgradeFiles(
     readFileSync(file, 'utf8'),
     readFileSync(environment, 'utf8'),
@@ -344,7 +411,7 @@ export async function exerciseTransition(
     compose('pull');
     compose('up', '-d');
     await checkReady(instance, release, migrating ? 1 : 0, directories);
-    const current = snapshot(instance, forwardOnly);
+    const current = snapshot(instance, release.version);
     if (migrating) {
       assert.equal(
         current.identity,
@@ -354,8 +421,14 @@ export async function exerciseTransition(
       assert.notEqual(
         current.schema,
         initial.schema,
-        'Expected the access and records migration',
+        'Expected a schema migration',
       );
+      if (databaseCatalog)
+        assert.notEqual(
+          current.metadata,
+          initial.metadata,
+          'Expected the new catalog revision',
+        );
     } else
       assert.deepEqual(
         current,
@@ -363,6 +436,7 @@ export async function exerciseTransition(
         'Schema, metadata or persistent installation identity changed',
       );
     verifyData('restart');
+    if (databaseCatalog) verifyData('extend-reminder');
     verifyData('write');
     return current;
   }
@@ -377,8 +451,9 @@ export async function exerciseTransition(
     compose('rm', '--stop', '--force', 'proxy', 'install', 'server');
     compose('up', '-d');
     await checkReady(instance, candidate, 0, directories);
-    assert.deepEqual(snapshot(instance, true), final);
+    assert.deepEqual(snapshot(instance, candidate.version), final);
     verifyData('restart');
+    if (databaseCatalog) verifyData('check-reminder');
     verifyData('write');
   }
   return {

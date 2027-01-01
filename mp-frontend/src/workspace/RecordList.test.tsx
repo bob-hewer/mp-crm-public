@@ -457,7 +457,7 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
     await userEvent.keyboard('{Escape}{Escape}')
     expect(input).toBeVisible()
     await userEvent.click(form.getByRole('button', { name: /^Close$/ }))
-    expect(await screen.findByRole('dialog', { name: 'Save changes?' })).toBeVisible()
+    expect(await screen.findByRole('alertdialog', { name: 'Save changes?' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
     expect(input).toHaveValue(filter.value)
   }
@@ -660,7 +660,7 @@ it('retains the manual draft while editing and deleting an active smart filter a
   await userEvent.click(editor.getByRole('button', { name: 'Delete filter · Team two' }))
   calls.mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json({ ...data, items: [personal], preferences: { ...data.preferences, version: 3, favorites: [] } }))
-  const confirmation = within(await screen.findByRole('dialog', { name: 'Delete filter' }))
+  const confirmation = within(await screen.findByRole('alertdialog', { name: 'Delete filter' }))
   await userEvent.click(confirmation.getByRole('button', { name: 'Delete filter' }))
   await waitFor(() => expect(panel.queryByRole('button', { name: 'Team two' })).toBeNull())
   expect(calls.mock.calls[3][0]).toBe('/api/web/records/Order/views/' + second + '?version=3')
@@ -1391,10 +1391,9 @@ it('keeps record actions outside the view menu and hides forbidden operations', 
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
   await userEvent.keyboard('{Escape}')
-  const [full, compact] = screen.getAllByRole('button', { name: 'Export' })
-  expect(full).toHaveTextContent('Export')
-  expect(compact).not.toHaveTextContent('Export')
-  await userEvent.click(full)
+  const download = screen.getByRole('button', { name: 'Export' })
+  expect(download).toHaveTextContent('Export')
+  await userEvent.click(download)
   await screen.findByRole('button', { name: 'Start export' })
   expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
 })
@@ -1463,12 +1462,14 @@ function live() {
   class Socket {
     onopen?: () => void
     onmessage?: (message: { data: string }) => void
-    sent: unknown[] = []
+    frames: { stream: number; csrfToken?: string }[] = []
+    get stream() { return this.frames.filter(frame => frame.csrfToken).at(-1)!.stream }
+    get sent() { return this.frames.filter(frame => frame.stream === this.stream) }
     close = vi.fn()
     constructor() { connected.push(this) }
-    send(text: string) { this.sent.push(JSON.parse(text)) }
+    send(text: string) { this.frames.push(JSON.parse(text)) }
     private publish(selection: number, version: number, page: object) {
-      const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
+      const frame = { stream: this.stream, type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
       act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
     }
     page(selection: number, title: string, nextCursor = '', version = 1, data?: Partial<Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates' | 'values'>>) {
@@ -1486,7 +1487,7 @@ function live() {
   vi.stubGlobal('WebSocket', Socket)
   return () => {
     const socket = connected.at(-1)!
-    socket.onopen?.()
+    if (!socket.frames.length) socket.onopen?.()
     return socket
   }
 }
@@ -2064,7 +2065,7 @@ it('rebuilds later list pages from a changed live boundary and drops them on rev
   Object.defineProperty(viewport, 'clientHeight', { value: 320 })
   fireEvent.scroll(viewport)
   await screen.findByText('Third')
-  const frame = (data: object) => act(() => socket.onmessage?.({ data: JSON.stringify(data) }))
+  const frame = (data: object) => act(() => socket.onmessage?.({ data: JSON.stringify({ ...data, stream: socket.stream }) }))
   calls.mockResolvedValueOnce(Response.json({ items: [last] }))
   frame({ type: 'update', cursor: 3, selection: 1,
     page: { items: [next], order: [first, second], nextCursor: 'after-second' } })

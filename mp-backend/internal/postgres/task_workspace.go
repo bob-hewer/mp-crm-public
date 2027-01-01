@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
@@ -55,8 +57,9 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
 			}
 			if q.Scope == "digest" {
-				required = append(required, "deadline")
-				plan.from += " AND o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
+				if err := t.scopeTaskDigest(&plan); err != nil {
+					return err
+				}
 			}
 		case "overdue":
 			required = []string{"status", "deadline", "end"}
@@ -225,6 +228,37 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		return tasks.Page{}, err
 	}
 	return page, nil
+}
+
+// Either visible field can include a task. Keep each row's access check
+// inside its own condition so a hidden value never affects membership.
+func (t *recordTx) scopeTaskDigest(plan *selection) error {
+	var matches []string
+	for _, a := range t.cat.Attributes("Task") {
+		if a.Key != "deadline" && a.Key != "reminderOffsets" {
+			continue
+		}
+		guard, err := t.visibleAt("Task", a, plan.mask, &plan.args)
+		if errors.Is(err, records.ErrInvalid) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		match := "o." + attr(a.Key)
+		if a.Key == "deadline" {
+			match += "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
+		} else {
+			day := "day:" + t.evaluationTime.UTC().Format(time.DateOnly)
+			match += " ? " + addArg(&plan.args, day)
+		}
+		matches = append(matches, "("+guard+" AND "+match+")")
+	}
+	if len(matches) == 0 {
+		return records.ErrInvalid
+	}
+	plan.from += " AND (" + strings.Join(matches, " OR ") + ")"
+	return nil
 }
 
 // Preview rolls back before the journal checks task constraints. Validate

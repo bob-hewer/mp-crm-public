@@ -1,10 +1,31 @@
 import { expect, it } from 'vitest'
-import { cardRoutes, linkedCard, recoveryRoute } from './card-navigation'
+import { cardRoutes, linkedCard, recoveryRoute, workspaceCard } from './card-navigation'
 
 const key = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const service = (object: string) => object === 'Task'
 const task = { object: 'Task', section: 'record', key }
 const person = { object: 'Person', section: 'record', key }
+
+it('replaces the selected record while keeping the original workspace address and search identity', () => {
+  const first = workspaceCard('search', { pathname: '/crm/search', state: { searchEntry: key } })
+  expect(first.replace).toBe(false)
+  const second = workspaceCard('notification', { pathname: '/crm/Task/record/' + key, state: first.state })
+  expect(second.replace).toBe(true)
+  expect(cardRoutes(person, second.state, service, true)).toMatchObject({
+    page: { object: 'search', searchEntry: key }, cards: [person],
+  })
+})
+
+it('keeps the parent draft mounted when selecting a different saved record', () => {
+  const draft = linkedCard('taskList', { pathname: '/crm/tasks/crm-Order', state: null })
+  const child = workspaceCard('search', { pathname: '/crm/Task/draft/' + key, state: draft })
+  expect(child.replace).toBe(false)
+  const next = workspaceCard('search', { pathname: '/crm/Order/record/' + key, state: child.state })
+  expect(next.replace).toBe(true)
+  expect(cardRoutes(person, next.state, service, true)).toMatchObject({
+    page: { object: 'tasks', section: 'crm-Order' }, cards: [{ ...task, section: 'draft' }, person],
+  })
+})
 
 it('keeps task lists and creation drafts behind nested records without copying unrelated history state', () => {
   const draft = linkedCard('taskList', { pathname: '/crm/tasks/inbox', state: { unsaved: 'local' } })

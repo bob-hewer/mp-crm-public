@@ -120,7 +120,7 @@ export function AddBoardDialog({ allowed, groups, initialName, pending, error, a
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full gap-3 p-3">
         <h2 className="font-semibold">{title}</h2>
-        {unavailable ? <p>{b('boardFieldAccess')}</p> : <>
+        {unavailable ? <p>{b('noBoardField')}</p> : <>
           <TextEntry dark={dark} label={t('viewName')} value={name} change={rename} disabled={busy} />
           <CrmField dark={dark} standalone widthUnits="full" fieldType="enum" required disabled={busy || loading}
             label={i18n._('board.group')}>

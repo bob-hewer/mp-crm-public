@@ -46,7 +46,7 @@ function matchesReview(result: z.infer<typeof review>, selected: string[], compl
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   onRestored?: () => void
   file: File
-  picker: (disabled: boolean) => ReactNode
+  picker: (disabled: boolean, description: string) => ReactNode
   onReset: () => void
 }
 
@@ -233,8 +233,7 @@ export function Backup({ dark, csrfToken, file, picker, onReset, onRestored }: P
   </>
   return <section className="grid min-w-0 grid-cols-1 gap-4" aria-label={b('title')}>
     {!receipt && <>
-      <p>{b('scope')}</p>
-      {picker(busy)}
+      {picker(busy, b('scope'))}
       {invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
     </>}
     {!receipt && inspect.data?.restoreAvailable && <CheckboxControl appearance={secondary} label={b('restore')}
@@ -251,6 +250,7 @@ export function Backup({ dark, csrfToken, file, picker, onReset, onRestored }: P
         expanded={!receipt && (complete || sectionKeys.length <= 3)} title={sectionTitle + ' · ' + sectionKeys.length}>
         {sectionKeys.length > 10 && <TextEntry label={b('findSection')} dark={dark} required={false} value={search} change={setSearch} />}
         <RecordTable data={sectionRows} rowId={row => row.key} label={sectionTitle} emptyLabel={b('noMatches')}
+          pagination={{ dark, criteria: search }}
           virtual={sectionRows.length > 10 ? { height: 320, criteria: search } : undefined}
           columns={[
             { id: 'name', header: b('section'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.name}</span> },
@@ -332,6 +332,7 @@ export function Backup({ dark, csrfToken, file, picker, onReset, onRestored }: P
     {diagnostic === 'restoreTaskTrash' && <Link className={textClasses('link')} to="/crm/trash/Task"
       target="_blank" rel="noopener noreferrer">{b('openTaskTrash')}</Link>}
     {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
+      pagination={{ dark }}
       label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
       columns={[
         { id: 'target', header: b('item'), cell: ({ row }) =>

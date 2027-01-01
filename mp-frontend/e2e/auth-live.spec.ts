@@ -50,7 +50,7 @@ async function checkGoogleSignIn(page: Page, configured: boolean) {
     await page.route(start, route => { attempts++; return route.abort() })
     await page.route('https://accounts.google.com/**', route => { attempts++; return route.abort() })
     await signIn.click()
-    const warning = page.getByRole('dialog', { name: /^(Full access to|Полный доступ к) Google Drive$/ })
+    const warning = page.getByRole('alertdialog', { name: /^(Full access to|Полный доступ к) Google Drive$/ })
     await expect(warning).toContainText(/outside the selected folder|за пределами выбранной папки/)
     await warning.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
     await expect(warning).toHaveCount(0)
@@ -912,6 +912,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const variables = page.getByRole('table', { name: /^(Environment variables|Переменные окружения)$/ })
         await expect(variables).toBeVisible()
         const variable = (name: string) => variables.getByLabel(name, { exact: true })
+        const variableRow = (name: string) => variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
         await expect(variables.getByRole('columnheader')).toHaveText([/^(Variable|Переменная)$/, /^(Value|Значение)$/])
         await expect(variables.getByText(/^(COMPOSE_|MP_CRM_IMAGE_|POSTGRES_PORT|REDIS_PUBLISH_PORT)/)).toHaveCount(0)
         expect(await variable('DB_USER').inputValue() === 'mpcrm').toBe(true)
@@ -945,7 +946,9 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await variable(yandexClient).fill('sample-' + marker)
         await enterCredential(variable(yandexSecret), sample)
         await saveSettings()
-        for (const name of [client, yandexClient]) await expect(variable(name)).toHaveAttribute('title', /OAuth configured|OAuth настроен/)
+        for (const name of [client, yandexClient]) {
+          await expect(variableRow(name).getByText(/^(OAuth configured|OAuth настроен)$/)).toBeVisible()
+        }
         for (const name of [secret, yandexSecret]) {
           await expect(variable(name)).toHaveAttribute('placeholder', /^(Configured|Задан)$/)
           expect((await variable(name).inputValue()).length).toBe(0)
@@ -953,11 +956,12 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await checkStorageSignIn(page, true)
         await page.goto('/crm/environment')
         for (const name of [client, secret, yandexClient, yandexSecret]) {
-          const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
-          await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
+          await variableRow(name).getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
         }
         await saveSettings()
-        for (const name of [client, yandexClient]) await expect(variable(name)).toHaveAttribute('title', /OAuth not configured|OAuth не настроен/)
+        for (const name of [client, yandexClient]) {
+          await expect(variableRow(name).getByText(/^(OAuth not configured|OAuth не настроен)$/)).toBeVisible()
+        }
         for (const name of [secret, yandexSecret]) await expect(variable(name)).toHaveAttribute('placeholder', /^(Not configured|Не задан)$/)
         await checkStorageSignIn(page, false)
         await page.goto('/crm/environment')
@@ -980,8 +984,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await test.step(reset ? 'Reset workflow origins and limits' : 'Apply workflow origins and limits', async () => {
             if (reset) {
               for (const name of [origins, uploadLimit, sessionTTL]) {
-                const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
-                await row.getByRole('button', { name: resetButton }).click()
+                await variableRow(name).getByRole('button', { name: resetButton }).click()
               }
             } else {
               await originField.fill(approved)

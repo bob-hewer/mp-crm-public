@@ -1,7 +1,7 @@
 import { displayAttributes, displayProjection, displayValues, projectionKeys } from './display-path'
 import { hashKey, useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { IconLayoutSidebarRight, IconTrash } from '@tabler/icons-react'
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { recordAvatar } from '../record-images'
@@ -10,8 +10,7 @@ import { createRecordPatcher, page as recordPage, RecordRequestError, request, t
 import { relationBinding } from '../relations'
 import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
+import { RowActionMenu, type Command } from '../ui/ActionMenu'
 import { ControlAvatar } from '../ui/ControlAvatar'
 import { Alert } from '../ui/feedback/Feedback'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -29,7 +28,7 @@ import { type Criteria, titleKey } from './board-model'
 import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
 import type { galleryImage, ViewSettings } from './record-view-settings'
-import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
+import { quiet, useCapabilityQueries, useLabels, type Screen } from './runtime'
 import { listAccessLost, ListViewport } from './ListViewport'
 import { usePageRights } from './page-rights'
 import { ListLine, RecordPriority, useListGrouping } from './ListLine'
@@ -106,11 +105,15 @@ function headline(props: Props, row: RecordRow) {
   return { key, title: key && value(props, row, key) || row.id }
 }
 
+function isSelected({ checked }: Props, row: RecordRow) {
+  return checked?.all ? !checked.excluded.has(row.id) : !!checked?.items.has(row.id)
+}
+
 function selection(props: Props, row: RecordRow, title: string) {
   const { checked, check, dark } = props
   if (!checked && props.mode !== 'table') return
   return {
-    dark, label: title, checked: checked?.all ? !checked.excluded.has(row.id) : !!checked?.items.has(row.id),
+    dark, label: title, checked: isSelected(props, row),
     disabled: checked?.all && checked.excluded.size >= 200 && !checked.excluded.has(row.id),
     onChange: (enabled: boolean) => {
       if (checked?.all) {
@@ -400,32 +403,33 @@ function Page(props: Props) {
 
 type MenuTarget = { id: string; version: number }
 
-// Keep closed menus stable across route changes, including docking a card.
-const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page, inspect }: {
-  dark: boolean; name: string; disabled: boolean; commands?: Command[]; id: string; page: RecordRow[]
-  inspect: React.Dispatch<React.SetStateAction<MenuTarget | undefined>>
-}) {
-  const { t, action } = useLabels(dark)
-  return <ActionMenu label={name} items={commands ?? []} appearance={action} pendingLabel={commands ? undefined : t('loading')}
-    placement={{ side: 'right', align: 'start' }}
-    trigger={<MoreButton aria-label={name} disabled={disabled} />}
-    onOpenChange={open => inspect(current => open ? { id, version: page.find(item => item.id === id)!.version } :
-      current?.id === id ? undefined : current)} />
-})
-
 function useRowActions(props: Props) {
   const { i18n, t, problem } = useLabels(props.dark)
-  const [menu, inspect] = useState<MenuTarget>()
+  const [visible, setVisible] = useState<MenuTarget[]>([])
   const [remove, confirm] = useState<RecordRow>()
-  // Subscribe only for the open menu, sharing the displayed row version.
-  const rights = useCapabilities(props, menu ? [menu.id] : [], false, menu?.version)
+  const { onVisibleOrder } = props
+  const enabled = !!(props.directory || props.canDelete || props.rowCommands)
+  const observe = useCallback((ids: string[], versions?: number[]) => {
+    onVisibleOrder?.(ids, versions)
+    if (!enabled) return
+    setVisible(previous => {
+      if (previous.length === ids.length && previous.every((row, i) => row.id === ids[i] && row.version === versions?.[i])) return previous
+      return versions ? ids.map((id, i) => ({ id, version: versions[i] })) : []
+    })
+  }, [enabled, onVisibleOrder])
+  // The server resolves actions for the visible page in batches. Never reuse
+  // an earlier row version while the next batch is loading.
+  const queries = useCapabilityQueries(enabled ? props.schema : undefined, visible, props.csrfToken)
+  const results = new Map(visible.map((row, i) => [row.id, { version: row.version, query: queries[i] }]))
   const label = t('recordActions')
-  const rowActions: RowActions<RecordRow> | undefined = props.directory || props.canDelete || props.rowCommands ? {
-    label,
-    render(row, page) {
+  const rowActions: RowActions<RecordRow> | undefined = enabled ? {
+    label, floating: true,
+    render(row) {
       const { id, version } = row
       const name = label + ' · ' + headline(props, row).title
-      const loading = menu?.id !== id || rights.isFetching
+      const result = results.get(id)
+      const rights = result?.version === version ? result.query : undefined
+      const loading = !rights || rights.isFetching || rights.isPending
       const grant = !loading && !rights.isError && rights.data?.find(entry => entry.id === id)
       const allowed = grant && grant.version === version && grant.actions.includes('read') ? grant.actions : []
       const commands = allowed.length ? props.rowCommands?.(id) ?? [] : []
@@ -441,11 +445,10 @@ function useRowActions(props: Props) {
           grant && grant.version !== version ? t('conflict') : t('noRowActions')
         commands.push({ id: 'empty', label: info, disabled: true, onClick: () => {} })
       }
-      return <RowMenu dark={props.dark} name={name} disabled={!!remove} commands={loading ? undefined : commands}
-        id={id} page={page} inspect={inspect} />
+      return <RowActionMenu label={name} disabled={!!remove} items={commands} pendingLabel={loading ? t('loading') : undefined} />
     },
   } : undefined
-  return { rowActions, dialog: remove ? <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
+  return { rowActions, observe, dialog: remove ? <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
     done={() => {
       confirm(undefined)
       if (props.checked?.all || !props.checked?.items.has(remove.id)) return
@@ -480,7 +483,7 @@ function Table(props: Props) {
   }
   const { t } = useLabels(props.dark)
   const { footer, error } = useTableTotals(props)
-  const { rowActions, dialog } = useRowActions(props)
+  const { rowActions, observe, dialog } = useRowActions(props)
   const cell = useTableCell(props)
   const [height, resize] = useState(0)
   const area = useRef<HTMLDivElement>(null)
@@ -535,7 +538,8 @@ function Table(props: Props) {
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
         viewport={{ height, scroll: props.scroll, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
-        onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
+        onStatusChange={status} onVisibleOrder={observe}
+        isSelected={row => isSelected(props, row)}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}
         onReset={reason => { if (reason !== 'invalid') refresh() }} />}

@@ -1,3 +1,4 @@
+import { RowActionMenu } from '../ui/ActionMenu'
 import { Button } from '@base-ui/react/button'
 import { skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -596,17 +597,18 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
         virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,
           columnWidth: 180, columnLayout, onWindowChange: show, criteria: object }}
         rowActions={remove ? {
-          label: t('relationActions'),
+          label: t('relationActions'), floating: true,
           render: ({ member }) => !edit.active && member.id && member.canOpen && member.removable !== false &&
-            <ButtonControl appearance={action} label={t('unlink') + ' ' + memberLabel(member)} iconOnly leading={<IconUnlink />}
-              onClick={() => remove(member)} />,
+            <RowActionMenu label={t('relationActions') + ' · ' + memberLabel(member)} items={[
+              { id: 'unlink', label: t('unlink'), icon: <IconUnlink />, onClick: () => remove(member) },
+            ]} />,
         } : undefined} />
     </div>}
   </>
   if (expanded) return <Modal open onClose={close} title={control.label}>
-    <div className={`w-[94vw] min-w-0 gap-1 ${mode === 'kanban' ? 'flex min-h-0 flex-col' : 'grid grid-cols-1'}`}>{content}</div>
+    <div className={`@container w-[94vw] max-w-full min-w-0 gap-1 ${mode === 'kanban' ? 'flex min-h-0 flex-col' : 'grid grid-cols-1'}`}>{content}</div>
   </Modal>
-  const panel = <div className="group/card-section grid min-w-0 grid-cols-1 gap-1">{content}</div>
+  const panel = <div className="@container group/card-section grid min-w-0 grid-cols-1 gap-1">{content}</div>
   return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}
     dark={dark} count={counter} actions={heading}>{panel}</CardSection> : panel
 }

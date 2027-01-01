@@ -1,5 +1,5 @@
-import { Menu } from '@base-ui/react/menu'
-import { IconArrowFork, IconCheck, IconSettings } from '@tabler/icons-react'
+import { DropdownMenuCheckboxItem } from '../components/ui/dropdown-menu'
+import { IconArrowFork, IconSettings } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RecordRequestError } from '../records'
@@ -7,7 +7,6 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionSubmenu, type ActionMenuEntry } from '../ui/ActionMenu'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { Alert } from '../ui/feedback/Feedback'
-import { menuItemClasses } from '../ui/ChoiceControls'
 import { catalogOf, options } from './schema'
 import { canConfigureColumns, canEditColumnRules, ColumnConditions, type ColumnRules } from './ColumnRules'
 import { catalogWrite } from './catalog-updates'
@@ -21,13 +20,10 @@ export function ColumnTransitions({ dark, destinations, change }: {
 }) {
   const { i18n } = useLabels(dark)
   const items = destinations.map(({ key, label, allowed }) => ({
-    id: key, content: <Menu.CheckboxItem className={menuItemClasses() + ' outline-none'} checked={allowed}
+    id: key, content: <DropdownMenuCheckboxItem checked={allowed}
       onCheckedChange={checked => change(key, checked)} closeOnClick>
-      <span className="grid size-4 shrink-0 place-items-center">
-        <Menu.CheckboxItemIndicator><IconCheck aria-hidden size={16} /></Menu.CheckboxItemIndicator>
-      </span>
       <span className="truncate">{label}</span>
-    </Menu.CheckboxItem>,
+    </DropdownMenuCheckboxItem>,
   }))
   return items.length ? <ActionSubmenu dark={dark} label={i18n._('builder.editMoves')}
     icon={<IconArrowFork size={16} />} items={items} /> : null
@@ -131,5 +127,9 @@ export function useFieldTransitions({ schema, csrfToken, dark }: Screen, field: 
       {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     </SettingsDialog>
   const required = (key: string) => kanban?.entryRequired && keys.has(key) ? configured(key).required : undefined
-  return { menu, dialog, required }
+  function allowed(from: unknown, to: string | null) {
+    return !kanban?.transitions || typeof from !== 'string' || !to || !keys.has(from) ||
+      !configured(from).disabledTargets?.includes(to)
+  }
+  return { menu, dialog, required, allowed }
 }

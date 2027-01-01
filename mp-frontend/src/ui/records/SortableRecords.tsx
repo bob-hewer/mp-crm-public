@@ -1,6 +1,7 @@
 import { DragDropProvider, DragOverlay, KeyboardSensor, PointerSensor, type DragDropEventHandlers, type useDraggable } from '@dnd-kit/react'
 import { isSortable } from '@dnd-kit/react/sortable'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { GrabbingPointer } from '../GrabbingPointer'
 import { insertAfter, type Direction } from './record-outline'
 
 // A title opens the record on click and moves it on drag. Keep dnd-kit's
@@ -18,11 +19,7 @@ export const recordPointer = PointerSensor.configure({
   },
 })
 
-// Show the closed hand as soon as the sensor accepts a press, including the
-// interval before activation. Once dragging, dnd-kit captures on document.body.
-export class SurfacePointer extends PointerSensor {
-  private root?: HTMLElement
-
+export class SurfacePointer extends GrabbingPointer {
   protected override handlePointerDown(
     event: PointerEvent, source: ReturnType<typeof useDraggable>['draggable'], options?: typeof PointerSensor.defaults,
   ) {
@@ -32,17 +29,6 @@ export class SurfacePointer extends PointerSensor {
       [contenteditable], [tabindex], [role="button"], .control-frame:not(.tag-frame)`)
     if (control && control !== source.element && source.element?.contains(control)) return
     super.handlePointerDown(event, source, options)
-    if (!this.controller || this.root) return
-    this.root = event.target.ownerDocument.documentElement
-    this.root.setAttribute('data-record-grabbing', '')
-    this.root.ownerDocument.defaultView?.addEventListener('blur', this.handleCancel)
-  }
-
-  protected override cleanup() {
-    this.root?.ownerDocument.defaultView?.removeEventListener('blur', this.handleCancel)
-    this.root?.removeAttribute('data-record-grabbing')
-    this.root = undefined
-    super.cleanup()
   }
 }
 
@@ -72,6 +58,9 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   columns: readonly Column[]
   rowId: (record: T) => string
   onMove: (record: T, column: Column, index: number) => void
+  onDropCheck?: (record?: T) => void
+  // A pending destination can be released for a deferred check but never previewed.
+  canDrop?: (record: T, column: Column) => boolean | 'pending'
   onMoveColumn?: (from: number, to: number) => void
   automaticIndex?: (record: T, column: Column) => number | undefined
   onPointerDrag?: RecordPointerDrag<T>
@@ -135,7 +124,7 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number, 
 // Each group is a column. Boards and lists share pointer tracking,
 // keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
-  columns, label, className, boardSlots, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
+  columns, label, className, boardSlots, onMove, onMoveColumn, onDropCheck, canDrop, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
   const pointer = useRef<{ x: number; y: number; slot?: Slot } | null>(null)
@@ -152,10 +141,17 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   const slot = drag?.slot
   function accepts(column: Column, row: T) {
     if (lockColumn) return column.records.includes(row)
-    return !column.records.includes(row) || automaticIndex?.(row, column) === undefined
+    if (column.records.includes(row) && automaticIndex?.(row, column) !== undefined) return false
+    return canDrop?.(row, column) ?? true
   }
-  const previewSlot = dragged !== undefined && slot && columns.some(column => column.id === slot.column && accepts(column, dragged))
-    ? slot : undefined
+  const destination = slot && columns.find(column => column.id === slot.column)
+  const permission = dragged !== undefined && destination && accepts(destination, dragged)
+  const previewSlot = permission === true ? slot : undefined
+  // Manual sorting in the source column never needs a transition lookup.
+  const check = useEffectEvent(() => onDropCheck?.(dragged))
+  useEffect(() => {
+    if (permission === 'pending') check()
+  }, [activeId, permission])
   const update = useCallback((slot?: Slot) => setDrag(previous => {
     if (!previous || previous.slot?.column === slot?.column && previous.slot?.index === slot?.index) return previous
     return { id: previous.id, slot }
@@ -183,6 +179,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
     const increment = direction === 'left' ? -1 : 1
     const from = columns.findIndex(column => column.id === slot?.column)
     for (let i = from + increment; columns[i]; i += increment) {
+      if (dragged !== undefined && canDrop?.(dragged, columns[i]) === false) continue
       const column = columns[i].id
       const locate = boardSlots.get(column)
       if (locate) {
@@ -201,7 +198,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
     row?.focus({ preventScroll: true })
     if (boardSlots) row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (!drag) keyboardId.current = undefined
-  }, [drag, boardSlots])
+  }, [drag, boardSlots, previewSlot])
 
   // A release may arrive before React renders the last move. Keep its coordinates
   // together with the insertion point computed for that preview.
@@ -256,6 +253,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         const lastPointer = pointer.current
         pointer.current = null
         setDrag(undefined)
+        if (source?.type !== 'lane') onDropCheck?.()
         if (canceled || !source) return
         if (isSortable(source) && source.type === 'lane') {
           onMoveColumn?.(source.initialIndex, source.index)

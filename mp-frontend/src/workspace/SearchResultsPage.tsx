@@ -15,7 +15,7 @@ import { tablePageSize, type Pagination } from '../ui/records/TablePagination'
 import { SearchSnippet } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
-import { useLinkedCard } from './card-navigation'
+import { useWorkspaceCard } from './card-navigation'
 import { PreferencesContext } from './preferences'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
@@ -89,7 +89,7 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, s
   const { timeZone } = useContext(PreferencesContext)
   const subject = useSubject()
   const navigate = useNavigate()
-  const entry = useLinkedCard('search')
+  const entry = useWorkspaceCard('search')
   const { tab, positions, object } = selection
   const position = positions[tab]
   const terms = useSearchTerms(selection)
@@ -124,7 +124,7 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, s
     // Losing access can remove the last row of the current page.
     if (offset && offset >= total) move(first(size))
   }, [total, position])
-  const open = (row: RecordProjection) => requestLeave(() => void navigate(searchRecordPath(row), { state: entry }))
+  const open = (row: RecordProjection) => requestLeave(() => void navigate(searchRecordPath(row), entry))
   const columns: RecordColumns<SearchHit>[number][] = [{
     id: 'title', header: labels('name'), cell: ({ row: { original } }) =>
       <>

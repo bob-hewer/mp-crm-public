@@ -1,5 +1,6 @@
+import { IntegrationCommands } from './IntegrationCommands'
 import { useMutation } from '@tanstack/react-query'
-import { IconCopy, IconPlus, IconRefresh } from '@tabler/icons-react'
+import { IconCopy } from '@tabler/icons-react'
 import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -48,7 +49,7 @@ export function Integrations(props: IntegrationProps) {
 
 function APIKeys(props: IntegrationProps) {
   const { dark, admin, canRead, canCreate, canManage, canReadHooks = admin, canEditHooks = admin } = props
-  const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
+  const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
   const [dialog, show] = useState<Dialog>()
   const { term, type, select, search, offset, invalid, result, viewport } = useDirectoryPage('integrations', keyPath, keys, canRead)
   const { timeZone } = useContext(PreferencesContext)
@@ -58,12 +59,8 @@ function APIKeys(props: IntegrationProps) {
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section ref={viewport} className="shell-page" aria-label={title}>
       <div className="grid max-w-5xl min-w-0 grid-cols-1 gap-3">
-        {canRead && <header className="flex flex-wrap items-center justify-end gap-2">
-          <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
-            onClick={() => void result.refetch()} disabled={result.isFetching || invalid} />
-          {canCreate && result.isSuccess && <ButtonControl label={text('create')} leading={<IconPlus />} appearance={primary}
-            onClick={() => show({ kind: 'create' })} />}
-        </header>}
+        {canRead && <IntegrationCommands dark={dark} reload={() => void result.refetch()} disabled={result.isFetching || invalid}
+          label={text('create')} create={canCreate && result.isSuccess ? () => show({ kind: 'create' }) : undefined} />}
         {canRead && (invalid ? <Alert tone="error" dark={dark} title={text('invalidName')} /> :
           result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
           result.isPending || term.trim() !== search ? <ShellLoading>{t('loading')}</ShellLoading> : <>

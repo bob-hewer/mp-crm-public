@@ -22,7 +22,7 @@ const previews = ['listText', 'badgeSoft', 'badgeSubtle', 'pillSoft', 'pillSubtl
 type Preview = typeof previews[number]
 const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral' }
 const blankPriority = { ...blank, icon: 'flag-filled' }
-const optionLayout = 'relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--spacing-control-md))_minmax(0,1fr)_auto] items-center gap-1'
+const optionLayout = 'color-icon-picker relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--segment-width))_minmax(0,1fr)_auto] items-center gap-1'
 const valueColumns = 'grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
 
 function ChoicePreview({ name, icon, color, mode, dark }: {
@@ -123,7 +123,8 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   useLayoutEffect(() => {
     if (!focusNew.current) return
     focusNew.current = false
-    addRow.current?.querySelector('input')?.focus()
+    const target = addRow.current?.querySelector('input') ?? addRow.current
+    target?.focus()
   }, [rows])
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
@@ -135,10 +136,8 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   function hiddenOptions(current: CatalogRow[]) {
     return priority ? original.filter(option => legacyPriority(option) && !current.some(row => row.option.key === option.key)) : []
   }
-  const retained = hiddenOptions(rows)
-  const full = rows.length + retained.length >= 1000
-  const canAdd = complete && !readOnly && !saving && (!full || retained.some(option => option.key === entry.key.trim())) &&
-    !errors.has(draft.rowId)
+  const full = rows.length + hiddenOptions(rows).length >= 1000
+  const canAdd = complete && !readOnly && !saving && !full && !errors.has(draft.rowId)
   const blocked = pending || errors.size > 0
   useLayoutEffect(() => { onBlocked(blocked) }, [blocked, onBlocked])
   function update(next: CatalogRow[]) {
@@ -196,17 +195,20 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
         color={option.color || 'neutral'} icon={option.icon} onChange={next => change({ ...option, ...next })} />
       <div className={columns}>
         {!tags && <div data-option-key="" className={!adding && !readOnly ? '[&>*]:pointer-events-none' : undefined}>
-          <InputControl label={b('valueKey')} appearance={input} value={option.key} readOnly={!adding}
-            tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
-            autoComplete="off"
-            aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
-            onValueChange={adding ? key => change({ ...option, key }) : undefined} />
+          <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={b('valueKey')}>
+            {control => <InputControl {...control} value={option.key} readOnly={!adding}
+              tabIndex={!adding && !readOnly ? -1 : undefined} onKeyDown={adding ? addOnEnter : undefined}
+              autoComplete="off" aria-invalid={issue === 'optionKeyHint' || issue === 'duplicateOption'}
+              onValueChange={adding ? key => change({ ...option, key }) : undefined} />}
+          </CrmField>
         </div>}
-        <InputControl label={b('valueInList')} appearance={input} value={display} readOnly={readOnly}
-          autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
-          aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
-          onValueChange={text => change(adding ? { ...option, label: text }
-            : { ...option, ...(tags && { label: text }), labels: { ...option.labels, [language]: text } })} />
+        <CrmField standalone hideLabel outline="underline" widthUnits="full" dark={dark} fieldType="text" label={b('valueInList')}>
+          {control => <InputControl {...control} value={display} readOnly={readOnly}
+            autoComplete="off" onKeyDown={adding ? addOnEnter : undefined}
+            aria-invalid={!!issue && issue !== 'optionKeyHint' && issue !== 'duplicateOption'}
+            onValueChange={text => change(adding ? { ...option, label: text }
+              : { ...option, ...(tags && { label: text }), labels: { ...option.labels, [language]: text } })} />}
+        </CrmField>
         <div className="pointer-events-none hidden min-w-0 items-center overflow-hidden ps-1 @min-[33rem]:flex">
           <ChoicePreview name={display.trim()} icon={option.icon} color={option.color} mode={preview} dark={dark} />
         </div>
@@ -255,12 +257,11 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
         <RecordList {...list} dragSurface canMove={() => !saving}
           moveLabel={row => b('moveValue') + ' · ' + rowName(row.option)}
           onReorder={(row, _, to) => move(row, to)}>{content}</RecordList>}
-      {!readOnly && rows.length < 1000 && <div ref={addRow}
+      {!readOnly && <div ref={addRow} tabIndex={full ? -1 : undefined}
         className={`sticky bottom-0 rounded-lg border-card border-record-divider bg-record-row ${rowContent(true)}`}>
-        {content(draft)}
+        {full ? <p role="status" className="text-sm text-danger">{b('optionLimit')}</p> : content(draft)}
       </div>}
     </div>
-    {full && <p className="text-sm text-muted">{b('optionLimit')}</p>}
     {removing && <MessageDialog open dark={dark} tone="error" title={i18n._('builder.removeChoiceTitle', {
       name: caption(removing.option, language) || removing.option.key,
     })} description={[b('removeChoiceInfo'), usages.join(', ')].filter(Boolean).join(' ')}
