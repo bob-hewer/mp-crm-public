@@ -1,0 +1,117 @@
+.menu-dots {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu-surface[data-open]:not([data-expanding-menu]) {
+    animation: menu-drop 180ms cubic-bezier(.18,.8,.23,1.15);
+    &[data-side=bottom] { --menu-y: -.4rem; }
+    &[data-side=top] { --menu-y: .4rem; }
+  }
+
+  /* A clipped popup cannot cast its own shadow until fully expanded. */
+  [data-slot=dropdown-menu-positioner]:has(> [data-expanding-menu][data-open] > .menu-dots) {
+    animation: menu-shadow 360ms;
+  }
+
+  /* Clip the final layout so neither measurement nor collision handling
+     moves the menu during the turn, horizontal expansion and reveal. */
+  [data-expanding-menu][data-open]:has(> .menu-dots) {
+    --button: var(--anchor-height);
+    --turn: 90deg;
+    --start-angle: var(--turn);
+    --left-inset: calc(100% - var(--button));
+    --right-inset: 0px;
+    --above: 0px;
+    --first-above: 0px;
+    --first-below: max(0px, 100% - 3rem);
+    --below: calc(100% - var(--button));
+    animation: menu-unfold 360ms;
+    &[data-expanding-menu=horizontal] { --turn: 180deg; }
+
+    /* The resolved alignment can flip at the viewport edge. */
+    &[data-align=start] {
+      --start-angle: calc(-1 * var(--turn));
+      --left-inset: 0px;
+      --right-inset: calc(100% - var(--button));
+      & > .menu-dots { left: calc((var(--button) - 12px) / 2); right: auto; }
+    }
+    &[data-side=top] {
+      --above: calc(100% - var(--button));
+      --below: 0px;
+      --first-above: max(0px, 100% - 3rem);
+      --first-below: 0px;
+      & > [role=menuitem]:not(:only-of-type) { --reveal: calc(1 - var(--item-progress)); }
+    }
+    /* 52% leaves room for the nearest item, 82% for the furthest.
+       Stagger within that interval in the actual opening direction. */
+    & > [role=menuitem] {
+      animation: menu-entry 170ms cubic-bezier(.2,.8,.28,1.42) backwards;
+      animation-delay: calc(190ms + 110ms * var(--reveal, var(--item-progress)));
+    }
+    & > [role=separator] {
+      animation: menu-entry 145ms 190ms backwards;
+    }
+  }
+
+  /* Move three circles apart rather than stretching the glyph itself. */
+  .menu-dots {
+    position: absolute;
+    pointer-events: none;
+    top: var(--above);
+    right: calc((var(--button) - 12px) / 2);
+    height: var(--button);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    animation: menu-dots 360ms forwards;
+    &::before, &::after, & > span {
+      content: '';
+      width: 2.5px;
+      height: 2.5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+  }
+}
+
+@keyframes menu-drop {
+  from { opacity: 0; translate: 0 var(--menu-y, 0); scale: .96 .88; }
+}
+
+@keyframes menu-dots {
+  0% { rotate: var(--start-angle); }
+  26% { rotate: 0deg; }
+  0%, 32% { opacity: 1; animation-timing-function: ease-in; }
+  0%, 26% {
+    width: 12px;
+    animation-timing-function: cubic-bezier(.2,.65,.25,1);
+  }
+  46%, 100% { width: calc(100% - var(--button) + 12px); }
+  56%, 100% { opacity: 0; }
+}
+
+@keyframes menu-shadow {
+  0%, 90% { filter: drop-shadow(0 0 1px var(--border)) drop-shadow(0 2px 4px rgb(0 0 0 / 12%)); }
+  100% { filter: none; }
+}
+
+@keyframes menu-unfold {
+  0%, 26% {
+    clip-path: inset(var(--above) var(--right-inset) var(--below) var(--left-inset) round calc(var(--button) / 2));
+    animation-timing-function: cubic-bezier(.2,.65,.25,1);
+  }
+  46% {
+    clip-path: inset(var(--above) 0 var(--below) 0 round calc(var(--button) / 2));
+  }
+  52% {
+    clip-path: inset(var(--first-above) 0 var(--first-below) 0 round var(--radius-2xl));
+    animation-timing-function: cubic-bezier(.2,.7,.3,1);
+  }
+  82%, 92% { clip-path: inset(0 round var(--radius-2xl)); }
+  100% { clip-path: inset(-1.5rem round var(--radius-2xl)); }
+}
+
+@keyframes menu-entry {
+  from { opacity: 0; translate: 0 2px; scale: .87; pointer-events: none; }
+}

@@ -10,8 +10,7 @@ import { createRecordPatcher, page as recordPage, RecordRequestError, request, t
 import { relationBinding } from '../relations'
 import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
+import { RowActionMenu, type Command } from '../ui/ActionMenu'
 import { ControlAvatar } from '../ui/ControlAvatar'
 import { Alert } from '../ui/feedback/Feedback'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -409,10 +408,8 @@ const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page
   dark: boolean; name: string; disabled: boolean; commands?: Command[]; id: string; page: RecordRow[]
   inspect: React.Dispatch<React.SetStateAction<MenuTarget | undefined>>
 }) {
-  const { t, action } = useLabels(dark)
-  return <ActionMenu label={name} items={commands ?? []} appearance={action} pendingLabel={commands ? undefined : t('loading')}
-    placement={{ side: 'right', align: 'start' }}
-    trigger={<MoreButton aria-label={name} disabled={disabled} />}
+  const { t } = useLabels(dark)
+  return <RowActionMenu label={name} items={commands ?? []} disabled={disabled} pendingLabel={commands ? undefined : t('loading')}
     onOpenChange={open => inspect(current => open ? { id, version: page.find(item => item.id === id)!.version } :
       current?.id === id ? undefined : current)} />
 })
@@ -425,7 +422,7 @@ function useRowActions(props: Props) {
   const rights = useCapabilities(props, menu ? [menu.id] : [], false, menu?.version)
   const label = t('recordActions')
   const rowActions: RowActions<RecordRow> | undefined = props.directory || props.canDelete || props.rowCommands ? {
-    label,
+    label, floating: true,
     render(row, page) {
       const { id, version } = row
       const name = label + ' · ' + headline(props, row).title

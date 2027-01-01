@@ -47,12 +47,12 @@ it('keeps row commands outside the data projection and independent from opening 
       columnLayout: { title: { pinned: 'right', width: 140 } }, onWindowChange }}
     columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
     onRowOpen={open} selectRow={() => <input type="checkbox" />} selectAll={() => <button>Select all</button>}
-    rowActions={{ label: 'Actions', render: (row, page) => <button onClick={() => menu(row.id, page)}>More</button> }} />)
+    rowActions={{ label: 'Actions', floating: true, render: (row, page) => <button onClick={() => menu(row.id, page)}>More</button> }} />)
   expect(screen.getByRole('table')).toHaveAttribute('aria-colcount', '4')
   expect(screen.getByRole('button', { name: 'Select all' }).closest('th')).toHaveAttribute('aria-colindex', '1')
   expect(screen.getByRole('checkbox').closest('td')).toHaveAttribute('aria-colindex', '1')
-  expect(screen.getByRole('button', { name: 'More' }).closest('td')).toHaveAttribute('aria-colindex', '2')
-  expect(screen.getByText('A').closest('td')).toHaveAttribute('aria-colindex', '3')
+  expect(screen.getByRole('button', { name: 'More' }).closest('td')).toHaveAttribute('aria-colindex', '4')
+  expect(screen.getByText('A').closest('td')).toHaveAttribute('aria-colindex', '2')
   expect(onWindowChange.mock.calls.at(-1)![0].columnIds).toEqual(['id', 'title'])
   expect(screen.getByText('Order')).toHaveStyle({ right: '0px' })
   fireEvent.click(screen.getByRole('button', { name: 'More' }))
@@ -109,7 +109,7 @@ it('reserves the leading controls before sizing pinned fields, totals and the la
         columnLayout: { id: { width: 140, pinned: 'left' }, title: { width: 180 } } }}
       columns={[{ accessorKey: 'id', header: 'ID' }, { accessorKey: 'title', header: 'Title' }]}
       selectRow={checked ? () => <input type="checkbox" /> : undefined}
-      rowActions={{ label: 'Actions', render: () => null }}
+      rowActions={{ label: 'Actions', floating: checked, render: () => null }}
       footer={{ label: 'Totals', cells: new Map([['id', 'Count'], ['title', 'Sum']]) }}
       editColumns={{ move: vi.fn(), resize: vi.fn(), resizeLabel: key => 'Resize ' + key }} />
   )
@@ -125,7 +125,7 @@ it('reserves the leading controls before sizing pinned fields, totals and the la
     }
     expect(screen.getByRole('separator', { name: 'Resize title' })).toHaveAttribute('aria-valuemin', String(width))
   }
-  check(44)
+  check(32)
   rerender(table(false))
   check(28)
 })

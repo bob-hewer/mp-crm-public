@@ -27,7 +27,7 @@ const features = tableFeatures({
 export type RecordColumns<T extends object> = TableOptions<typeof features, T>['columns']
 
 export type TableFooter = { label: string; cells: ReadonlyMap<string, string> }
-export type RowActions<T> = { label: string; header?: ReactNode; render: (row: T, page: T[]) => ReactNode }
+export type RowActions<T> = { label: string; header?: ReactNode; floating?: boolean; render: (row: T, page: T[]) => ReactNode }
 
 // Scrolling changes the virtual tracks on every row boundary. Reuse mounted
 // menus and checkboxes until their record, page or host actions change.
@@ -150,18 +150,16 @@ export function RecordTable<T extends object>({
   const virtual = viewport && local ? { ...viewport, pageOnly: true, offset, total: page.total } : viewport
   const leaves = table.getAllLeafColumns()
   const groups = table.getHeaderGroups()
-  // Leading controls never participate in the field projection, sort keys or drag positions.
-  // Keep the ellipsis midway between the checkbox and the first field.
-  // Standalone actions such as unlink and archive need a full button width.
-  const paired = !!selectRow && !!rowActions
-  const pickClass = paired ? 'flex justify-center ps-2' : 'flex justify-center'
-  const pickWidth = paired ? 28 : selectRow ? 32 : 0
-  const actionsWidth = paired ? 16 : rowActions ? 28 : 0
-  const firstPadding = (index: number) => paired && index === 0 ? 'ps-0.5' : ''
-  const menuVisibility = paired ? `[@media(hover:hover)]:*:opacity-0 group-hover/record:*:opacity-100
-    group-focus-visible/record:*:opacity-100 group-has-focus-visible/record:*:opacity-100 *:data-popup-open:opacity-100` : ''
+  // The trailing menu floats over the visible edge and takes no field width.
+  // Direct actions (such as unlink) keep a dedicated leading cell.
+  const floating = rowActions?.floating
+  const pickWidth = selectRow ? 32 : 0
+  const actionsWidth = rowActions && !floating ? 28 : 0
   const inset = pickWidth + actionsWidth
-  const leading = Number(!!selectRow) + Number(!!rowActions)
+  const leading = Number(!!selectRow) + Number(!!actionsWidth)
+  const columnCount = leaves.length + leading + Number(!!floating)
+  const actionIndex = floating ? columnCount : leading
+  const actionPosition = floating ? { right: 0, width: 0 } : { left: pickWidth, width: actionsWidth, minWidth: actionsWidth }
   const resize = useColumnResize(virtual, editColumns?.resize)
   const view = useTableWindow(resize.virtual, rows, leaves, groups.length === 1, inset)
   useLayoutEffect(() => {
@@ -230,6 +228,8 @@ export function RecordTable<T extends object>({
   const framed = !!pagination || virtual?.pageOnly
   // Separate borders stay visible under sticky cells. Paint each rule once.
   const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-0' : 'border-record-divider'
+  const actionHeader = rowActions && <TableHead scope="col" rowSpan={groups.length} aria-label={rowActions.label}
+    aria-colindex={actionIndex} className="sticky z-3 bg-inherit p-0" style={actionPosition}>{rowActions.header}</TableHead>
   const navigation = pagination && <TablePagination {...pagination} labels={labels} page={page} count={rows.length} busy={busy}
     size={local ? size : pagination.size} onSizeChange={local ? next => { setSize(next); go(0) } : pagination.onSizeChange} />
 
@@ -242,7 +242,7 @@ export function RecordTable<T extends object>({
       } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
       <Table aria-label={label} aria-busy={busy} data-workspace-progress={foreground || undefined} aria-rowcount={virtual ? rowCount : undefined}
-        aria-colcount={view.width ? leaves.length + leading : undefined}
+        aria-colcount={view.width ? columnCount : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
         className={`min-w-full whitespace-nowrap bg-record-row text-record-ink ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${view.width ? 'table-fixed' : ''}`}>
         <TableHeader ref={virtual ? view.header : undefined}
@@ -252,12 +252,9 @@ export function RecordTable<T extends object>({
               ${framed ? '[&>th]:border-b [&>th]:border-record-divider' : ''}`}>
               {!depth && selectRow && <TableHead scope="col" rowSpan={groups.length} aria-colindex={1}
                 className="sticky left-0 z-3 bg-inherit p-0" style={{ width: pickWidth, minWidth: pickWidth }}>
-                <div className={pickClass}>{selectAll?.(data, virtual?.total ?? view.total)}</div>
+                <div className="flex justify-center">{selectAll?.(data, virtual?.total ?? view.total)}</div>
               </TableHead>}
-              {!depth && rowActions && <TableHead scope="col" rowSpan={groups.length} aria-label={rowActions.label} aria-colindex={leading}
-                className="sticky z-3 bg-inherit p-0" style={{ left: pickWidth, width: actionsWidth, minWidth: actionsWidth }}>
-                {rowActions.header}
-              </TableHead>}
+              {!depth && !floating && actionHeader}
               {(view.columns ?? group.headers.map((_, i) => i)).map((slot, position) => {
                 if (typeof slot !== 'number') return <TableHead key={'gap-' + position} className="p-0" aria-hidden style={{ width: slot.gap }} />
                 const header = group.headers[slot]
@@ -270,7 +267,8 @@ export function RecordTable<T extends object>({
                   onFocus: view.width ? () => view.setFocus({ column: column.id }) : undefined,
                   'aria-colindex': view.width ? slot + 1 + leading : undefined,
                   'aria-sort': sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined,
-                  className: `group/column relative bg-inherit px-2 ${firstPadding(slot)} ${alignment(column.id)} ${view.width ? 'truncate' : ''}`,
+                  className: `relative bg-inherit px-2
+                    ${slot < group.headers.length - 1 ? 'after:pointer-events-none after:absolute after:inset-y-2 after:end-0 after:w-px after:bg-record-divider' : ''} ${alignment(column.id)} ${view.width ? 'truncate' : ''}`,
                 }
                 // Extend the button's hit area through the cell padding, below the resize grip.
                 const title = !header.isPlaceholder && (column.getCanSort() ?
@@ -294,12 +292,11 @@ export function RecordTable<T extends object>({
                   }}>
                   {title}
                   {editable.resize && <span role="separator" aria-label={editable.resizeLabel(column.id)} tabIndex={0} aria-orientation="vertical"
-                    className="absolute inset-y-0 end-0 z-1 w-1.5 cursor-col-resize touch-none
-                      after:absolute after:inset-y-0 after:end-0 after:w-px after:bg-neutral-ink after:opacity-0
-                      group-hover/column:after:opacity-35 hover:after:opacity-65 focus-visible:after:opacity-65 active:after:opacity-65"
+                    className="absolute inset-y-0 end-0 z-1 w-1.5 cursor-col-resize touch-none"
                     {...resize.separator(column.id, size, view.viewport, slot === leaves.length - 1 ? view.overflow : undefined)} />}
                 </ColumnHeader>
               })}
+              {!depth && floating && actionHeader}
             </TableRow>
           ))}
         </TableHeader>
@@ -308,6 +305,15 @@ export function RecordTable<T extends object>({
             if (typeof slot !== 'number') return <TableRow key={'gap-' + position} className="border-0" aria-hidden style={{ height: slot.gap }} />
             const row = rows[slot - view.offset]
             const cells = view.width ? undefined : row.getAllCells()
+            const actions = rowActions && <TableCell aria-colindex={actionIndex} className="sticky z-3 cursor-default p-0 text-center"
+              style={actionPosition} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+              onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
+              <div className={floating ? `absolute right-1.5 top-1/2 -translate-y-1/2 flex
+                [@media(hover:hover)]:*:opacity-0 group-hover/record:*:opacity-100 group-focus-visible/record:*:opacity-100
+                group-has-focus-visible/record:*:opacity-100 *:data-popup-open:opacity-100` : 'flex justify-center'}>
+                <StableRowControl row={row.original} page={data} render={rowActions.render} />
+              </div>
+            </TableCell>
             const color = rowColor?.(row.original)
             // Pinned cells inherit the same opaque tint as the full row.
             // Keep the normal hover and focus styles in control of the fill.
@@ -329,13 +335,9 @@ export function RecordTable<T extends object>({
                 {selectRow && <TableCell aria-colindex={1} className="sticky left-0 z-3 cursor-default p-0"
                   onClick={event => event.stopPropagation()}
                   onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className={pickClass}><StableRowControl row={row.original} page={data} render={selectRow} /></div>
+                  <div className="flex justify-center"><StableRowControl row={row.original} page={data} render={selectRow} /></div>
                 </TableCell>}
-                {rowActions && <TableCell aria-colindex={leading} className="sticky z-3 cursor-default p-0 text-center" style={{ left: pickWidth }}
-                  onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
-                  onFocus={virtual ? () => view.setFocus({ row: row.id, column: '' }) : undefined}>
-                  <div className={`flex justify-center ${menuVisibility}`}><StableRowControl row={row.original} page={data} render={rowActions.render} /></div>
-                </TableCell>}
+                {!floating && actions}
                 {columnTracks.map((col, index) => {
                   if (typeof col !== 'number') return <TableCell key={'gap-' + index} className="p-0" aria-hidden />
                   const cell = cells?.[col] ?? constructCell(leaves[col], row, table)
@@ -353,16 +355,17 @@ export function RecordTable<T extends object>({
                         edit()
                       } : undefined}
                       onFocus={virtual ? () => view.setFocus({ row: row.id, column: cell.column.id }) : undefined}
-                      className={`${firstPadding(col)} ${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
+                      className={`${alignment(cell.column.id)} ${view.width ? 'truncate' : ''}`}>
                       {wrap ? <div className={wrap + ' min-w-0 whitespace-normal wrap-anywhere'}>{content}</div> : content}
                     </TableCell>
                   )
                 })}
+                {floating && actions}
               </TableRow>
             )
           })}
           {!view.total && !!emptyLabel && (
-            <TableRow className="hover:bg-transparent"><TableCell className="p-6 text-center text-muted" colSpan={columnTracks.length + leading}>{emptyLabel}</TableCell></TableRow>
+            <TableRow className="hover:bg-transparent"><TableCell className="p-6 text-center text-muted" colSpan={columnTracks.length + leading + Number(!!floating)}>{emptyLabel}</TableCell></TableRow>
           )}
         </TableBody>
         {footer && <TableFoot aria-label={footer.label} className="sticky bottom-0 z-10 border-record-divider bg-[color-mix(in_oklab,var(--muted)_50%,var(--color-record-row))]">
@@ -373,8 +376,9 @@ export function RecordTable<T extends object>({
               const id = leaves[col].id
               const text = footer.cells.get(id)
               return <TableCell key={id} aria-colindex={view.width ? col + 1 + leading : undefined} title={text} style={cellStyle(col)}
-                className={`truncate ${firstPadding(col)} tabular-nums`}>{text}</TableCell>
+                className={`truncate tabular-nums`}>{text}</TableCell>
             })}
+            {floating && <TableCell aria-colindex={actionIndex} className="p-0" />}
           </TableRow>
         </TableFoot>}
       </Table>

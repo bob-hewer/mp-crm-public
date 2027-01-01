@@ -4,7 +4,7 @@ import { useContext, useEffect, useId, useState, type ComponentPropsWithRef, typ
 import { ControlPortalContext } from './control-portal'
 
 const surfaces = {
-  neutral: '',
+  neutral: 'dark:bg-maia-muted dark:text-foreground dark:ring-1 dark:ring-foreground/10 dark:shadow-md',
   danger: 'bg-danger-surface text-danger ring ring-danger/30 shadow-md',
   warning: 'bg-warning-surface text-warning ring ring-warning/30 shadow-md',
 }

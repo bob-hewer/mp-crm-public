@@ -169,7 +169,7 @@ Verify each new control on its ordinary surfaces with keyboard, pointer, narrow 
 
 ## Local icons
 
-The [tab strip](CLIENT_RUNTIME.md#crm-fields) has a separate circular menu button. Use [MoreButton](../../mp-frontend/src/ui/MoreButton.tsx) for other ellipsis actions. Its vertical dots sit in a narrow, transparent button. Hover, keyboard focus and the open state increase the contrast of the dots. Give each trigger a localized accessible name that identifies the menu or action.
+The [tab strip](CLIENT_RUNTIME.md#crm-fields) has a separate circular menu button. [Table row actions](TABLES.md#row-actions) expand from a floating button. Use [MoreButton](../../mp-frontend/src/ui/MoreButton.tsx) for other ellipsis actions. Its vertical dots sit in a narrow, transparent button. Hover, keyboard focus and the open state increase the contrast of the dots. Give each trigger a localized accessible name that identifies the menu or action.
 
 A context menu is a compact list of commands for its target. Use [menuItemClasses](../../mp-frontend/src/ui/ChoiceControls.tsx) for 15 px text in menus and submenus. The trigger size can vary independently. Use menu items for actions, checkable items for toggles, and submenus for related choices. Keep forms, steppers and settings panels out of the menu. A command that needs a separate choice can open a focused picker or dialog. A drag grip moves its target and never doubles as a menu trigger.
 

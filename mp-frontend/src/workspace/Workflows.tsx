@@ -12,8 +12,7 @@ import { SettingsTabs } from './SettingsTabs'
 import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
+import { RowActionMenu } from '../ui/ActionMenu'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { Hint } from '../ui/Hint'
@@ -356,8 +355,7 @@ function List(props: Props & { tab: string }) {
   function templateMenu(row: Row) {
     if (!canCopyWorkflow(props, row)) return null
     const label = w('actions') + ' · ' + title(row)
-    return <ActionMenu label={label} appearance={action} placement={{ side: 'right', align: 'start' }}
-      trigger={<MoreButton aria-label={label} disabled={busy} />}
+    return <RowActionMenu label={label} disabled={busy}
       items={[{ id: 'template', label: w('fromTemplate'), icon: <IconCopy />,
         onClick: () => void navigate('?new=1&template=' + row.key) }]} />
   }
@@ -374,7 +372,7 @@ function List(props: Props & { tab: string }) {
       description={issue ? change.variables?.row.label : undefined} />}
     {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
-        rowActions={!actionsOnly && (admin || canCreate) ? { label: w('actions'), render: templateMenu } : undefined}
+        rowActions={!actionsOnly && (admin || canCreate) ? { label: w('actions'), floating: true, render: templateMenu } : undefined}
         rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))}
         renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') :
