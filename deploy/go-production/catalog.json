@@ -37,6 +37,16 @@
         "recovery": "restore-backup-and-file-stores"
       },
       "reverse": null
+    },
+    {
+      "from": "0.1.0-alpha.7",
+      "to": "0.1.0-beta.1",
+      "forward": {
+        "migrations": ["beta1-postgres-catalog-and-task-reminders"],
+        "backupRequired": true,
+        "recovery": "restore-backup-and-file-stores"
+      },
+      "reverse": null
     }
   ]
 }

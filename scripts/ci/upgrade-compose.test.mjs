@@ -15,6 +15,7 @@ const candidate = { version: '0.1.0-alpha.4', id: 'new' };
 const alpha5 = { version: '0.1.0-alpha.5', id: 'access' };
 const alpha6 = { version: '0.1.0-alpha.6', id: 'latest' };
 const alpha7 = { version: '0.1.0-alpha.7', id: 'formula' };
+const beta1 = { version: '0.1.0-beta.1', id: 'catalog' };
 const directoryLayoutVersions = [alpha5, alpha6, alpha7];
 const directoryCompose = readFileSync(
   new URL('../../deploy/go-production/compose.yaml', import.meta.url),
@@ -172,6 +173,13 @@ CREATE TABLE mpcrm_filestore.connections (
 );
 `;
 
+const taskSchema = `CREATE TABLE mpcrm_data.obj_task (
+    a_reminder_minutes bigint,
+    a_reminder_offsets jsonb
+);
+`;
+const revision = 'a'.repeat(64);
+
 function fixture(
   t,
   previous = source,
@@ -198,7 +206,8 @@ function fixture(
   let pulled;
   let initial = true;
   let dumps = 0;
-  let migrated = previous === alpha5 || previous === alpha6;
+  let migrated = directories;
+  let catalog = false;
   let applied = false;
   function selected() {
     const settings = readFileSync(join(directory, '.env'), 'utf8');
@@ -229,6 +238,8 @@ function fixture(
     },
     cli(command) {
       if (command === 'version') return 'mpcrm version ' + active.version;
+      if (command === 'migrate' && active === beta1 && !catalog)
+        return 'required';
       if (
         command === 'migrate' &&
         [alpha5, alpha6, alpha7].includes(active) &&
@@ -236,7 +247,7 @@ function fixture(
       )
         return 'required';
       if (command === 'migrate') return 'current';
-      return 'metadata';
+      return catalog ? revision : 'metadata';
     },
     exec(command, ...args) {
       assert.equal(command, 'inspect');
@@ -261,6 +272,16 @@ function fixture(
             ? 'Applying installation migrations through mpcrm migrate --start.\nMetadata revision: metadata'
             : 'Metadata revision: metadata';
         case 'exec':
+          if (args.at(-1).endsWith('/ContainerSave.json')) {
+            assert.equal(args[4], catalog ? 'test ! -e "$1"' : 'test -s "$1"');
+            actions.push([catalog ? 'retired' : 'legacy', active.id]);
+            return '';
+          }
+          if (args[1] === 'db' && args[4].includes('psql')) {
+            assert.ok(catalog);
+            return revision;
+          }
+          if (args[1] === 'db' && catalog) return schema + taskSchema;
           if (args[1] === 'db' && migrated) return schema;
           return args[1] === 'db'
             ? `\\restrict key${++dumps}\nCREATE TABLE example;\n\\unrestrict key${dumps}`
@@ -273,7 +294,11 @@ function fixture(
           return;
         case 'up':
           initial = false;
-          if (
+          if (pulled === beta1 && !args.includes('server')) {
+            applied = !catalog;
+            catalog = true;
+            migrated = true;
+          } else if (
             [alpha5, alpha6, alpha7].includes(pulled) &&
             !args.includes('server')
           ) {
@@ -326,6 +351,10 @@ for (const [previous, next] of [
   [candidate, alpha7],
   [alpha5, alpha7],
   [alpha6, alpha7],
+  ...[source, candidate, alpha5, alpha6, alpha7].map((previous) => [
+    previous,
+    beta1,
+  ]),
 ]) {
   test(
     next.version +
@@ -345,28 +374,67 @@ for (const [previous, next] of [
       });
       const { sourceSchemaDigest, schemaDigest } = result.verification;
       assert.match(sourceSchemaDigest, /^sha256:[a-f0-9]{64}$/);
-      if (previous === alpha5 || previous === alpha6)
+      if (next !== beta1 && (previous === alpha5 || previous === alpha6))
         assert.equal(sourceSchemaDigest, schemaDigest);
       else assert.notEqual(sourceSchemaDigest, schemaDigest);
       assert.deepEqual(actions, [
         ['setup', previous.id],
         ['write', previous.id],
+        ...(next === beta1
+          ? [
+              ['legacy', previous.id],
+              ['legacy-reminder', previous.id],
+            ]
+          : []),
         ['backup', previous.id],
         ['pull', next.id],
         ['up', next.id],
         ['kill', 'server'],
         ['pull', next.id],
         ['up', next.id],
+        ...(next === beta1 ? [['retired', next.id]] : []),
         ['restart', next.id],
+        ...(next === beta1 ? [['extend-reminder', next.id]] : []),
         ['write', next.id],
         ['recreate', next.id],
         ['up', next.id],
+        ...(next === beta1 ? [['retired', next.id]] : []),
         ['restart', next.id],
+        ...(next === beta1 ? [['check-reminder', next.id]] : []),
         ['write', next.id],
       ]);
     },
   );
 }
+
+test('beta.1 rejects an incomplete PostgreSQL catalog or missing task reminders after either start', async (t) => {
+  for (const pass of [1, 2]) {
+    for (const drift of ['catalog', 'task', 'nullable']) {
+      const { instance, run } = fixture(t, alpha7, beta1);
+      const original = instance.compose;
+      let checks = 0;
+      instance.compose = (command, ...args) => {
+        const output = original(command, ...args);
+        if (command !== 'exec' || args[1] !== 'db') return output;
+        if (drift === 'catalog') {
+          if (args[4].includes('psql') && ++checks === pass) return 'wrong';
+        } else if (output.includes(taskSchema) && ++checks === pass) {
+          return drift === 'task'
+            ? output.replace('obj_task', 'obj_unrelated')
+            : output.replace(
+                'a_reminder_offsets jsonb',
+                'a_reminder_offsets jsonb NOT NULL',
+              );
+        }
+        return output;
+      };
+      await assert.rejects(
+        run,
+        drift === 'catalog' ? /PostgreSQL catalog/ : /a_reminder_offsets/,
+      );
+    }
+  }
+});
 
 test('alpha.7 rejects an unsafe update from alpha.6 without a recoverable backup', async (t) => {
   const failure = fixture(t, alpha6, alpha7);

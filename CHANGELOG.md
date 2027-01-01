@@ -2,22 +2,38 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
-## Unreleased
+## 0.1.0-beta.1
+
+This pre-release is intended for functional testing on an isolated installation.
+
+### Upgrade requirements
+
+- Upgrade from alpha.3 through alpha.7 with the original Compose project and mounts. Before starting, take a [complete backup](docs/OPERATIONS.md#backup-and-recovery) and copy the file stores separately. **This upgrade is one-way.** To recover an older version, restore the pre-upgrade backup and matching file stores in a separate installation.
+- The installer moves [definitions, translations and permissions into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). It retires the original files after verification. Make subsequent changes through the administration tools. Manual file publication is no longer available.
+- Review the migration report for polymorphic relations that used `disabledCreateTargets`. A field’s creation setting now applies to all its target types. To block creation of a target through every relation, disable **In relations** on that object.
 
 ### Added
 
+- Tasks support [multiple reminders](docs/architecture/GO_TASKS.md#recurrence-and-reminders) before the scheduled time, at a specific instant or in a daily digest. Existing single reminders carry over.
+- Administrators can configure creation in lists and relations separately, set conditions for creating linked records and prevent deletion or archiving when a rule matches.
 - Administrators can [transfer selected configuration and permissions](docs/architecture/RECORD_EXCHANGE.md#portable-configuration) between installations with different roles. An [encrypted system package](docs/OPERATIONS.md#transfer-a-system) also carries accounts, history and attachments. Review affected records and keep individual local values before replacement.
 - Administrators can edit the [factory settings](docs/architecture/GO_METADATA.md#factory-protection) allowed by the installed release and reset individual overrides to their factory values.
 
 ### Changed
 
-- The standard upgrade [moves definitions, translations and permission rules into PostgreSQL](docs/architecture/GO_METADATA.md#postgresql-catalog-and-upgrade). Keep the original mounts and a [complete backup](docs/OPERATIONS.md#backup-and-recovery) through the upgrade. After verifying startup, the installer retires the imported files. Save further changes through the administration tools. Manual file publication is no longer available.
+- The refreshed CRM interface brings personal accent colors, consistent controls, animated action menus and a more compact quick task form. Actions collapse to icons when space runs out.
+- A browser tab shares one [WebSocket connection](docs/architecture/LIVE_UPDATES.md) across the workspace, tables and cards. When a connection is unavailable, users can open and edit records over HTTP. Idle cards no longer reread their data on every heartbeat.
+- Scheduled repeats create the next task when the previous one is completed or becomes overdue. A series based on actual completion waits for that event. The next task keeps its planned dates, and its reminders run independently.
+- Formula and filter editors use the installation’s configured relation depth. Backup and recovery preserve that setting.
 - Record cards, table cells, object settings, role permissions and preferences merge independent edits and let the later editor choose between conflicting values.
 - [Field conditions](docs/architecture/FIELD_VALUES_GO.md#dynamic-rules) show the effect of a match as you change the defaults. **Read-only** and **API only** are mutually exclusive. Upgrades and imports preserve creation-only restrictions and existing conditions, including when the first saved value was empty.
 - Archiving a field removes its placements from cards, saved views and related tables. If a formula or automation still uses the field, the editor identifies where to change it.
 
 ### Fixed
 
+- The task digest respects access to individual schedule fields. A hidden task or an expired digest can no longer suppress today’s notification.
+- Quick entry in Today and Week respects default reminders. A colleague’s deadline change preserves a reminder being edited. A failed save keeps the booking choice for an identical retry.
+- Empty related tables show the full placeholder without a redundant scrollbar. Card and chat buttons align with their neighbors, and workflow actions retain their color in the menu.
 - [Field help](docs/architecture/GO_METADATA.md#field-help) appears on keyboard focus without an extra Tab stop. Escape dismisses hints without discarding input. Validation messages take priority.
 - The browser and server count list separators consistently in long translated messages.
 - Group-scoped lists share one membership check per SQL source across filters, ordering and pagination. Closing a parent card after deleting a linked record skips the duplicate history entry.
@@ -25,6 +41,11 @@ Published sections describe their respective releases. For current installation 
 - A lost response to an automation launch or a booking replacement can be confirmed without repeating the action. The workspace confirms a saved edit even after losing access to the record.
 - Personal error history keeps authorized import and webhook delivery explanations across reloads. Copied worksheet errors use the row number shown on screen.
 - Transitions and approvals explain independent input errors together. Webhook addresses and worksheet headers show validation errors beside the input. API v1 diagnostics omit internal captions.
+
+### Known limitations
+
+- During a WebSocket outage, other users’ edits may appear only after a refresh or reconnection. The HTTP fallback does not show who is currently editing a field.
+- Automatic updates through the regular public release channels exclude pre-release versions.
 
 ## 0.1.0-alpha.7
 

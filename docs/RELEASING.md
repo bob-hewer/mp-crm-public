@@ -27,6 +27,12 @@ For alpha.3 and alpha.4 the upgrade still includes the migration introduced in a
 
 The [upgrade drill](../scripts/ci/upgrade-drill.mjs) resolves each published source archive and image, stages the target tag in a disposable loopback registry and records [verification for each route](TESTING.md#installation-upgrades-and-recovery). The drill compares the catalog embedded in the candidate image with the source catalog. The release evidence in `release-artifact.json` records its digest.
 
+### Beta.1 upgrade
+
+The deployment catalog must end at the product version. Its alpha.7 → beta.1 edge is forward-only. The new migration identifier `beta1-postgres-catalog-and-task-reminders` covers the [PostgreSQL catalog conversion](OPERATIONS.md#catalog-migration) and the nullable `Task.reminderOffsets` field. The standard installer applies all pending changes in one `mpcrm migrate --start`, including the alpha.5 changes on alpha.3 and alpha.4. Follow the [backup and recovery instructions](../deploy/INSTALL.md#update-to-beta1) for every source.
+
+Run `node --test scripts/ci/upgrade-drill.test.mjs scripts/ci/upgrade-compose.test.mjs` to check the matrix with controlled inputs. **Release validation must still run the real Compose upgrade drill against the candidate.** The matrix includes ten historical scenarios and five direct upgrades from alpha.3 through alpha.7. Each direct upgrade must survive interruption with migration pending, preserve the custom object in PostgreSQL, retire its legacy file, retain an existing task reminder and persist a second reminder through a fresh start without another migration.
+
 ## Go backend preview
 
 The [Go backend workflow](../.github/workflows/go-backend.yml) builds a Linux amd64 preview for applicable pull requests into `main` or `develop`. This temporary CI artifact has no frontend. The workflow creates no release, registry push, deployment or update channel entry. Its `preview-<commit>` build identifier records the tested Git SHA independently of the product version.
