@@ -74,7 +74,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
         {name}
         {date && <div className="ms-auto min-w-0 max-w-2/5 shrink-0 @md/line:max-w-1/2">{date}</div>}
       </div>
-      {(branch || tags || status) && <div className={`mt-px flex min-w-0 items-center gap-1.5 text-muted ${(selection || completion) && branch ? branchInset : ''}`}>
+      {(branch || tags || status) && <div className={`mt-px flex min-w-0 items-center gap-1.5 text-muted ${completion || (selection && branch) ? branchInset : ''} ${completion ? '[&_[data-branch-arrow]]:-translate-x-1' : ''}`}>
         {branch}
         {tags}
         {status && <div className="ms-auto min-w-0 max-w-2/5 shrink-0">{status}</div>}

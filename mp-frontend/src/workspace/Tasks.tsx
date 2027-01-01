@@ -485,8 +485,9 @@ export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalo
                     dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
                   })} onOpen={() => openTask(row)} />
                 {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
-                  ellipsis trigger={<MoreButton ghost aria-label={menu} disabled={editor.busy || pending} />} /> :
-                  reserveMenu && <span aria-hidden className="size-8 shrink-0" />}
+                  ellipsis trigger={<MoreButton ghost aria-label={menu} disabled={editor.busy || pending}
+                    className="-ms-2 -me-1 [@media(hover:hover)]:opacity-0 group-hover/list-row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100" />} /> :
+                  reserveMenu && <span aria-hidden className="size-5 shrink-0" />}
               </>
             }}
           </RecordList>}

@@ -130,7 +130,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
       {...rowClick(slot ? undefined : onOpen)}
       style={branch ? { '--depth': branch.depth } as CSSProperties : undefined}
       className={`${group ? 'border-t border-record-divider' : panel}
-        ${workspace ? 'flex min-h-[55px] items-center' : ''}
+        ${workspace ? 'group/list-row flex min-h-[55px] items-center' : ''}
         ${slot || branch?.dropParent ? 'bg-record-selection/10' : `bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5
           has-[[data-muted-line]]:bg-elevated! has-[[data-muted-line]]:hover:bg-accented! has-[[data-muted-line]]:focus-within:bg-accented!`}
         ${branch ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
