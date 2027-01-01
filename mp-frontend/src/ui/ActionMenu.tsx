@@ -76,6 +76,9 @@ function menuLifetime(callback?: (open: boolean) => void) {
   }
 }
 
+// Keep the light theme's distinct tab and row buttons.
+export const darkEllipsisSurface = 'dark:bg-popover dark:hover:bg-maia-muted dark:aria-expanded:bg-popover'
+
 export function RowActionMenu({ label, items, disabled, pendingLabel, onOpenChange, horizontal = false }: {
   label: string
   items: readonly Command[]
@@ -89,8 +92,8 @@ export function RowActionMenu({ label, items, disabled, pendingLabel, onOpenChan
   return <DropdownMenu modal={false} {...menuLifetime(onOpenChange)}>
     <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} closeOnClick trigger={
       <DropdownMenuTrigger data-ellipsis-trigger="" render={<Button type="button" size="icon-sm" variant="outline" disabled={disabled}
-        aria-label={label} className="cursor-pointer bg-popover hover:bg-popover aria-expanded:bg-popover text-popover-foreground shadow-sm
-          focus-visible:ring-0 focus-visible:border-muted-foreground">
+        aria-label={label} className={`cursor-pointer bg-popover hover:bg-popover aria-expanded:bg-popover text-popover-foreground shadow-sm
+          focus-visible:ring-0 focus-visible:border-muted-foreground ${darkEllipsisSurface}`}>
         <Dots aria-hidden stroke={1.75} className="size-4" />
       </Button>} />
     } />

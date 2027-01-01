@@ -17,6 +17,7 @@
      underneath the spring while the portal is returning to its origin. */
   [data-ellipsis-trigger] {
     transition: filter 0s var(--menu-fold-time);
+    :where(.scheme-dark) & { transition: filter 0s var(--menu-fold-time), background-color 120ms ease-out; }
     &[aria-expanded=true] { filter: opacity(0); transition: none; }
   }
 

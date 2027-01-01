@@ -3,7 +3,7 @@ import { IconChevronDown, IconDotsVertical, IconPlus, type Icon } from '@tabler/
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { TabsList, TabsTrigger } from '../components/ui/tabs'
 import { ButtonControl } from './ActionControls'
-import { ActionMenu, type ActionMenuEntry, type Command } from './ActionMenu'
+import { ActionMenu, darkEllipsisSurface, type ActionMenuEntry, type Command } from './ActionMenu'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
 import { defaultAppearance } from './control-appearance'
@@ -135,7 +135,7 @@ export function ViewTabMenu({ menu, dark }: { menu: TabMenu; dark: boolean }) {
   return <ActionMenu label={menu.label} items={menu.items} finalFocus={menu.finalFocus}
     placement={{ side: 'bottom', align: 'start' }} appearance={appearance}
     ellipsis trigger={<ButtonControl label={menu.label} iconOnly leading={<IconDotsVertical stroke={1.75} />}
-      appearance={appearance} className={commandSize + ' hover:bg-popover!'} disabled={menu.disabled} />} />
+      appearance={appearance} className={`${commandSize} hover:bg-popover ${darkEllipsisSurface}`} disabled={menu.disabled} />} />
 }
 
 export function ViewTabList({

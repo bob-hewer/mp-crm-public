@@ -16,7 +16,8 @@ async function filterView(page: Page, text: string) {
   await expect(input).toHaveValue(text)
 }
 
-test('the view menu filters and restores columns without losing personal widths or pinning', async ({ page }) => {
+test('the view menu filters and restores columns without losing personal widths or pinning', async ({ page, iam }) => {
+  iam.preferences = { mode: 'light' }
   const personal = { 'recordViews.Order': { columnLayouts: { table: [
     { field: 'name', width: 213, pinned: 'left' }, { field: 'stage', width: 251 },
   ] } } }
@@ -28,6 +29,13 @@ test('the view menu filters and restores columns without losing personal widths 
   await page.getByRole('tab', { name: 'Table' }).hover()
   const options = page.getByRole('button', { name: 'View options' })
   const origin = await options.boundingBox()
+  const [restingColor, popupColor] = await options.evaluate(button => {
+    const style = getComputedStyle(button)
+    return ['--secondary', '--popover'].map(token => style.getPropertyValue(token).trim())
+  })
+  await expect(options).toHaveCSS('background-color', restingColor)
+  await options.hover()
+  await expect(options).toHaveCSS('background-color', popupColor)
   await options.click()
   const menu = page.locator('[data-expanding-menu=vertical]')
   await expect(menu).toHaveAttribute('data-align', 'start')
@@ -36,6 +44,7 @@ test('the view menu filters and restores columns without losing personal widths 
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   const popup = page.locator('[data-visible-fields]')
   const surfaceColor = await menu.evaluate(node => getComputedStyle(node).backgroundColor)
+  expect(surfaceColor).toBe(popupColor)
   expect(surfaceColor).not.toBe('rgba(0, 0, 0, 0)')
   await expect(popup).toHaveCSS('background-color', surfaceColor)
   const rows = menu.locator('[role^=menuitem]')
@@ -2063,6 +2072,15 @@ test('table actions check each version once on demand and target one record inde
   const firstMenu = table.getByRole('button', { name: 'Record actions · First' })
   const otherMenu = table.getByRole('button', { name: 'Record actions · Other' })
   await expect(firstMenu).toBeVisible()
+  const options = page.getByRole('button', { name: 'View options' })
+  const [buttonColor, hoverColor] = await options.evaluate(button => {
+    const style = getComputedStyle(button)
+    return ['--popover', '--muted'].map(token => style.getPropertyValue(token).trim())
+  })
+  expect(hoverColor).not.toBe(buttonColor)
+  await expect(options).toHaveCSS('background-color', buttonColor)
+  await options.hover()
+  await expect(options).toHaveCSS('background-color', hoverColor)
   const all = table.getByRole('checkbox', { name: 'Select all' })
   const title = table.getByRole('link', { name: 'First' })
   await expect(title).toHaveAttribute('href', '/crm/Order/record/' + id)
@@ -2091,6 +2109,8 @@ test('table actions check each version once on demand and target one record inde
   await expect(firstMenu).toHaveCSS('opacity', '0')
   const idle = (await fills())[0]
   await title.hover()
+  await expect(options).toHaveCSS('background-color', buttonColor)
+  await expect(firstMenu).toHaveCSS('background-color', buttonColor)
   await expect(firstMenu).toHaveCSS('opacity', '1')
   await expect(otherMenu).toHaveCSS('opacity', '0')
   expect((await title.boundingBox())!.x).toBe(text.x)
@@ -2125,7 +2145,7 @@ test('table actions check each version once on demand and target one record inde
   await expect(hint).toHaveCount(0)
   await expect(hint).toHaveText('Record actions · Other', { timeout: 2200 })
   await expect(otherMenu).toHaveCSS('filter', 'none')
-  const buttonColor = await otherMenu.evaluate(button => getComputedStyle(button).backgroundColor)
+  await expect(otherMenu).toHaveCSS('background-color', hoverColor)
   expect(await page.evaluate(() => performance.now()) - started).toBeGreaterThanOrEqual(950)
   expect(await hint.evaluate(node => {
     const style = getComputedStyle(node)
