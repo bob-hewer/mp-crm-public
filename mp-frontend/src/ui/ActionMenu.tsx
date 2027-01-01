@@ -1,7 +1,7 @@
 import type { Menu } from '@base-ui/react/menu'
 import { Button } from '../components/ui/button'
 import { IconChevronDown, IconDots, IconDotsVertical } from '@tabler/icons-react'
-import { Fragment, useContext, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useContext, type ReactElement, type ReactNode } from 'react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub,
   DropdownMenuSubTrigger, DropdownMenuTrigger,
@@ -29,18 +29,17 @@ export function commandGroups<T extends ActionMenuEntry>(...groups: T[][]): T[] 
     index === 0 ? group : [{ ...group[0], separatorBefore: true }, ...group.slice(1)])
 }
 
-function Entries({ items, stagger = false }: { items: readonly ActionMenuEntry[]; stagger?: boolean }) {
-  return items.map((item, index) => (
+function Entries({ items }: { items: readonly ActionMenuEntry[] }) {
+  return items.map(item => (
     <Fragment key={item.id}>
       {item.separatorBefore && <DropdownMenuSeparator />}
-      {'content' in item ? item.content : <CommandItem item={item} progress={stagger ? index / Math.max(1, items.length - 1) : undefined} />}
+      {'content' in item ? item.content : <CommandItem item={item} />}
     </Fragment>
   ))
 }
 
-function CommandItem({ item, progress }: { item: Command; progress?: number }) {
+function CommandItem({ item }: { item: Command }) {
   const entry = <DropdownMenuItem disabled={item.disabled} onClick={item.onClick}
-    style={progress === undefined ? undefined : { '--item-progress': progress } as CSSProperties}
     variant={item.tone === 'danger' ? 'destructive' : 'default'}>
     {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
     <span className="truncate">{item.label}</span>
@@ -67,7 +66,16 @@ export function ActionSubmenu({ label, items, disabled, icon }: {
   </DropdownMenuSub>
 }
 
-// Overlap the trigger, keeping Base UI's natural size and collision handling.
+// Release lazy commands only when Base UI has finished the exit. The
+// positioner is inert from dismissal, even while the menu remains visible.
+function menuLifetime(callback?: (open: boolean) => void) {
+  if (!callback) return
+  return {
+    onOpenChange(open: boolean) { if (open) callback(true) },
+    onOpenChangeComplete(open: boolean) { if (!open) callback(false) },
+  }
+}
+
 export function RowActionMenu({ label, items, disabled, pendingLabel, onOpenChange, horizontal = false }: {
   label: string
   items: readonly Command[]
@@ -78,29 +86,28 @@ export function RowActionMenu({ label, items, disabled, pendingLabel, onOpenChan
 }) {
   const portal = useContext(ControlPortalContext)
   const Dots = horizontal ? IconDots : IconDotsVertical
-  return <DropdownMenu modal={false} onOpenChange={onOpenChange}>
+  return <DropdownMenu modal={false} {...menuLifetime(onOpenChange)}>
     <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} closeOnClick trigger={
-      <DropdownMenuTrigger render={<Button type="button" size="icon-sm" variant="outline" disabled={disabled}
-        aria-label={label} className="cursor-pointer bg-popover text-popover-foreground shadow-sm data-popup-open:border-transparent data-popup-open:shadow-none">
+      <DropdownMenuTrigger data-ellipsis-trigger="" render={<Button type="button" size="icon-sm" variant="outline" disabled={disabled}
+        aria-label={label} className="cursor-pointer bg-popover hover:bg-popover aria-expanded:bg-popover text-popover-foreground shadow-sm
+          focus-visible:ring-0 focus-visible:border-muted-foreground">
         <Dots aria-hidden stroke={1.75} className="size-4" />
       </Button>} />
     } />
-    <DropdownMenuContent container={portal} align="end" sideOffset={({ anchor }) => -anchor.height}
-      aria-label={label} data-expanding-menu={horizontal ? "horizontal" : "vertical"} className={pendingLabel ? 'sr-only' : 'relative'}>
-      {pendingLabel ? <span role="status">{pendingLabel}</span> : <>
-        <span aria-hidden className="menu-dots"><span /></span>
-        <Entries items={items} stagger />
-      </>}
+    <DropdownMenuContent container={portal} align="end" aria-label={label}
+      expandFrom={pendingLabel ? undefined : horizontal ? 'horizontal' : 'vertical'} className={pendingLabel ? 'sr-only' : undefined}>
+      {pendingLabel ? <span role="status">{pendingLabel}</span> : <Entries items={items} />}
     </DropdownMenuContent>
   </DropdownMenu>
 }
 
-export function ActionMenu({ label, items, appearance, className, trigger, placement, onOpenChange, pendingLabel, finalFocus }: {
+export function ActionMenu({ label, items, appearance, className, trigger, ellipsis, placement, onOpenChange, pendingLabel, finalFocus }: {
   label: string
   items: readonly ActionMenuEntry[]
   pendingLabel?: string
   appearance: ControlAppearance<'subtle' | 'ghost'>
   trigger?: ReactElement
+  ellipsis?: boolean
   placement?: Pick<Menu.Positioner.Props, 'side' | 'align'>
   onOpenChange?: (open: boolean) => void
   finalFocus?: Menu.Popup.Props['finalFocus']
@@ -108,14 +115,14 @@ export function ActionMenu({ label, items, appearance, className, trigger, place
 }) {
   const portal = useContext(ControlPortalContext)
   return (
-    <DropdownMenu modal={false} onOpenChange={onOpenChange}>
+    <DropdownMenu modal={false} {...(ellipsis ? menuLifetime(onOpenChange) : { onOpenChange })}>
       <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} trigger={
-        <DropdownMenuTrigger render={trigger ??
+        <DropdownMenuTrigger data-ellipsis-trigger={ellipsis ? '' : undefined} render={trigger ??
           <ButtonControl label={label} iconOnly leading={<IconChevronDown />} appearance={appearance} className={className} />
         } />
       } />
       <DropdownMenuContent container={portal} align="end" {...placement} finalFocus={finalFocus}
-        className={pendingLabel ? 'sr-only' : undefined}>
+        expandFrom={ellipsis && !pendingLabel ? 'vertical' : undefined} className={pendingLabel ? 'sr-only' : undefined}>
         {pendingLabel ? <span role="status">{pendingLabel}</span> : <Entries items={items} />}
       </DropdownMenuContent>
     </DropdownMenu>

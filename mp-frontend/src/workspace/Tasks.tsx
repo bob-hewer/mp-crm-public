@@ -475,7 +475,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
                   dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
                 })} onOpen={() => openTask(row)} />
               {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
-                trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
+                ellipsis trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
                 reserveMenu && <span aria-hidden className="aspect-[1/2] h-control-sm shrink-0" />}
             </>
           }}

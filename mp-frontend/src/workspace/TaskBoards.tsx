@@ -217,7 +217,7 @@ function ListBoards(props: Props) {
               aria-pressed={selected} onClick={() => select(row?.id ?? 'all')} />
             {selected && row && boardActions.length > 0 && <ActionMenu appearance={action}
               label={b('boardSettings') + ' · ' + name} items={boardActions}
-              trigger={<MoreButton aria-label={b('boardSettings') + ' · ' + name} />} />}
+              ellipsis trigger={<MoreButton aria-label={b('boardSettings') + ' · ' + name} />} />}
           </div>
         })}
       </div>

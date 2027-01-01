@@ -139,7 +139,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
     }
     const label = t('more') + ' · ' + taskName(row)
     return !!items.length && <ActionMenu label={label} appearance={action} items={items}
-      trigger={<MoreButton aria-label={label} />} />
+      ellipsis trigger={<MoreButton aria-label={label} />} />
   }
   function changeValues(values: RecordValues) {
     save.reset()

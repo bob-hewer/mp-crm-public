@@ -5,7 +5,7 @@ import { IconPencil, IconPlus } from '@tabler/icons-react'
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { CatalogColorMenu } from '../CatalogColorMenu'
-import { ComboboxEntry, ComboboxPopup, itemClasses, menuItemClasses } from '../ChoiceControls'
+import { ComboboxEntry, ComboboxPopup, itemClasses } from '../ChoiceControls'
 import type { FieldControl } from '../CrmField'
 import { Hint } from '../Hint'
 import type { InterfaceLocale } from '../InterfaceSettings'
@@ -43,7 +43,6 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     onClick={() => onTagClick?.(id)}>{label}</button>
   if (!onTagEdit) return trigger
   const duplicate = !!matches && options.some(tag => tag.id !== id && matches(tag))
-  const row = menuItemClasses() + ' outline-none'
   return <ContextMenu.Root>
     {edit ? <Hint pinned tone="danger" content={duplicate ? t('duplicateTag') : undefined} trigger={
       <input ref={input} autoFocus data-field-view="" data-field-enter="" aria-label={t('tagName')} value={edit.value}
@@ -67,7 +66,7 @@ function TagLabel({ id, label, color, locale, dark, onTagClick, onTagEdit, optio
     <ContextMenu.Portal container={portal}>
       <ContextMenu.Positioner className="z-30" collisionPadding={8}>
         <ContextMenuContent data-field-view="" data-field-enter="" finalFocus={edit ? input : undefined}>
-          <ContextMenuItem className={row} onClick={() => rename({ original: label, value: label })}>
+          <ContextMenuItem onClick={() => rename({ original: label, value: label })}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameTag')}
           </ContextMenuItem>
           <CatalogColorMenu dark={dark} label={t('tagColor')} locale={locale} value={color}

@@ -916,9 +916,15 @@ for (const mode of ['light', 'dark']) test('quick task popups stay above the boa
   iam.state = 'authenticated'
   iam.preferences = { mode }
   const { lane, form, title, submit, dates } = await openQuickBoard(page)
-  const background = (element: Locator) => element.evaluate(node => getComputedStyle(node).backgroundColor)
+  // Equivalent theme colors can serialize as rgb, oklch or achromatic oklch.
+  const background = (element: Locator) => element.evaluate(node => {
+    const context = document.createElement('canvas').getContext('2d')!
+    context.fillStyle = getComputedStyle(node).backgroundColor
+    context.fillRect(0, 0, 1, 1)
+    return [...context.getImageData(0, 0, 1, 1).data].join(',')
+  })
   const neutral = await background(lane)
-  await expect(form).toHaveCSS('background-color', neutral)
+  await expect.poll(() => background(form)).toBe(neutral)
   await title.focus()
   await expect(submit).toBeDisabled()
   await form.getByRole('combobox', { name: 'Priority' }).click()
@@ -926,11 +932,11 @@ for (const mode of ['light', 'dark']) test('quick task popups stay above the boa
   await expect(menu.getByRole('option', { name: 'High' })).toBeInViewport()
   const surface = await background(menu)
   expect(surface).not.toBe(neutral)
-  await expect(form).toHaveCSS('background-color', surface)
+  await expect.poll(() => background(form)).toBe(surface)
   await page.keyboard.press('Escape')
   await dates.click()
   const dialog = page.getByRole('dialog', { name: 'Dates and reminders' })
-  await expect(dialog).toHaveCSS('background-color', surface)
+  await expect.poll(() => background(dialog)).toBe(surface)
   // The right side extends beyond this column, over the next drag handle and cards.
   await expect.poll(() => dialog.evaluate(node => {
     const { top, right } = node.getBoundingClientRect()
@@ -945,7 +951,7 @@ for (const mode of ['light', 'dark']) test('quick task popups stay above the boa
   await expect(page.locator('[data-column][data-dnd-dragging]')).toHaveCount(0)
   await title.press('Escape')
   await expect(submit).toHaveCount(0)
-  await expect(form).toHaveCSS('background-color', neutral)
+  await expect.poll(() => background(form)).toBe(neutral)
 })
 
 test('quick task entry follows the creation choices for each grouping', async ({ page, iam }) => {
@@ -997,6 +1003,10 @@ for (const compact of [false, true]) test(`quick entry opens downward before its
     })
   }
   const motion = await reveal()
+  await expect(title).toBeFocused()
+  await expect(title.locator('..')).toHaveCSS('outline-style', 'none')
+  await expect(title.locator('xpath=ancestor::form')).not.toHaveCSS('box-shadow', 'none')
+  await expect(header.getByRole('button', { name: 'More task settings' })).toHaveCount(0)
   expect(motion.first.height).toBe(motion.collapsed)
   expect(motion.opening.height).toBeGreaterThan(motion.collapsed)
   expect(motion.opening.height).toBeLessThan(motion.end.height)
@@ -2691,7 +2701,13 @@ test('the task menu renames a shared folder and list in place and preserves the 
   const rename = page.getByRole('menuitem', { name: 'Rename', exact: true })
   await expect(button('More · Projects')).toBeVisible()
   await expect(button('More · Read only')).toHaveCount(0)
-  await button('More · Projects').press('Enter')
+  const projects = button('More · Projects')
+  const origin = await projects.boundingBox()
+  await projects.press('Enter')
+  const popup = page.locator('[data-expanding-menu=vertical]')
+  await expect(popup).toHaveCSS('animation-name', 'menu-unfold')
+  await expect(rename).toHaveCSS('opacity', '1')
+  expect(await projects.boundingBox()).toEqual(origin)
   await rename.click()
   await expect(input).toHaveValue('Projects')
   await input.fill('Cancelled')
@@ -2916,7 +2932,7 @@ test('a CRM task list offers only full creation with the chosen record and assig
   expect(draft.values).toEqual({ name: 'Check vocal', assigneeId: member })
 })
 
-test('a private list uses real task drafts, eligible members, predecessor deltas and completion result', async ({ page, iam }) => {
+test('a private list uses quick task drafts, predecessor deltas and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'
   const values: Record<string, unknown> = {}
@@ -2963,11 +2979,8 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
         expect(new URL(req.url()).searchParams.get('revision')).toBe('1')
         discarded++
         return route.fulfill({ status: 204 })
-      case 'POST ' + path + '/User/query':
-        expect(req.postDataJSON()).toMatchObject({ candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 1, taskPlacement: { listId: list } } })
-        return send({ items: [{ id: member, version: 1, values: { name: 'Anna' } }, { id: previous, version: 2, values: { name: 'Ben' } }] })
       case 'PATCH ' + path + '/Task/drafts/' + task:
-        expect(req.postDataJSON()).toEqual({ revision: 1, values: { name: 'Send designs', listId: list, assigneeId: member } })
+        expect(req.postDataJSON()).toEqual({ revision: 1, values: { name: 'Send designs', listId: list } })
         Object.assign(values, req.postDataJSON().values)
         return send({ id: task, revision: 2, values })
       case 'POST ' + path + '/Task/drafts/' + task + '/save':
@@ -3034,12 +3047,10 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(discarded).toBe(1)
   await entry.fill('Send designs')
-  await button('More task settings').click()
-  await page.getByRole('combobox', { name: 'Assignee' }).click()
-  await expect(page.getByRole('option', { name: 'Anna' })).toBeVisible()
-  await expect(page.getByRole('option', { name: 'Ben' })).toHaveCount(0)
-  await page.getByRole('option', { name: 'Anna' }).click()
-  await page.keyboard.press('Escape')
+  await expect(button('More task settings')).toHaveCount(0)
+  await expect(entry).toBeFocused()
+  await expect(entry.locator('..')).toHaveCSS('outline-style', 'none')
+  await expect(entry.locator('xpath=ancestor::form')).not.toHaveCSS('box-shadow', 'none')
   await button('Add').click()
   const created = page.getByRole('listitem').filter({ hasText: 'Send designs' })
   await expect(created).toBeVisible()
@@ -5787,7 +5798,7 @@ test('type management in a shared list supports scoped creation, cancellation an
   const more = dialog.getByRole('button', { name: 'More · Listen' })
   await more.press('ArrowDown')
   const remove = page.getByRole('menuitem', { name: 'Delete' })
-  await expect(remove).toHaveClass(/text-danger/)
+  await expect(remove).toHaveAttribute('data-variant', 'destructive')
   await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(remove).toBeFocused()

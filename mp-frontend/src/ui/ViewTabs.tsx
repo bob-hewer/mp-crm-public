@@ -134,8 +134,8 @@ export function ViewTabMenu({ menu, dark }: { menu: TabMenu; dark: boolean }) {
   const appearance = commandAppearance(dark)
   return <ActionMenu label={menu.label} items={menu.items} finalFocus={menu.finalFocus}
     placement={{ side: 'bottom', align: 'start' }} appearance={appearance}
-    trigger={<ButtonControl label={menu.label} iconOnly leading={<IconDotsVertical stroke={1.75} />}
-      appearance={appearance} className={commandSize} disabled={menu.disabled} />} />
+    ellipsis trigger={<ButtonControl label={menu.label} iconOnly leading={<IconDotsVertical stroke={1.75} />}
+      appearance={appearance} className={commandSize + ' hover:bg-popover!'} disabled={menu.disabled} />} />
 }
 
 export function ViewTabList({

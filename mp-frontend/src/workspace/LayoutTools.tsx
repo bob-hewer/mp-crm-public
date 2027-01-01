@@ -96,7 +96,7 @@ function AnalyticsColumns({ dark, widget, change }: WidgetColumnProps) {
 export function AnalyticsTableMenu(props: WidgetColumnProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('more') + ' · ' + props.widget.title
-  return <ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label} />}
+  return <ActionMenu label={label} appearance={action} ellipsis trigger={<MoreButton aria-label={label} />}
     items={[{ id: 'fields', content: <AnalyticsColumns {...props} /> }]} />
 }
 
@@ -152,7 +152,7 @@ function ColumnOptions({ dark, schema, csrfToken, settings, expanded, personal, 
 export function RelationTableMenu(props: ColumnOptionsProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('relatedTableOptions')
-  return <TableDialogHost><ActionMenu label={label} appearance={action} trigger={<MoreButton aria-label={label}
+  return <TableDialogHost><ActionMenu label={label} appearance={action} ellipsis trigger={<MoreButton aria-label={label}
     className={props.expanded ? undefined : 'h-control-sm rounded-md relation-heading-action'} />}
     items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} /></TableDialogHost>
 }
@@ -305,9 +305,9 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       'has-[[data-popup-open]]:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 ' +
       (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>
       <TableDialogHost><DropdownMenu modal={false}>
-        <DropdownMenuTrigger render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
+        <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
           className="h-control-xs w-icon-md" />} />
-        <DropdownMenuContent container={portal} align="end" data-layout-tools="field" finalFocus={() => editor.current ?? true}>
+        <DropdownMenuContent container={portal} align="end" expandFrom="vertical" data-layout-tools="field" finalFocus={() => editor.current ?? true}>
           <DropdownMenuItem onClick={start}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
           </DropdownMenuItem>
@@ -428,9 +428,9 @@ export function LayoutTools(props: LayoutToolsProps) {
 
   return <>
     <TableDialogHost><DropdownMenu modal={false} open={open} onOpenChange={show}>
-      <DropdownMenuTrigger render={<MoreButton aria-label={caption} data-layout-menu={kind}
+      <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton aria-label={caption} data-layout-menu={kind}
         className={'h-control-sm me-1' + (table ? ' rounded-md relation-heading-action' : '')} />} />
-      <DropdownMenuContent container={portal} align="end" aria-label={caption} data-layout-tools={kind}>
+      <DropdownMenuContent container={portal} align="end" expandFrom="vertical" aria-label={caption} data-layout-tools={kind}>
         {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <RelatedVisibleFields dark={dark}
           schema={schema} exclude={wide ? placed : undefined} localOnly={fieldSource.widget === 'relations'}
           allowRelated={(source, key) => eligible(source, fieldSource, key)}

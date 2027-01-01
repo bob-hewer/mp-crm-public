@@ -263,9 +263,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const canChooseBoard = assigning && (full || !edit.initial?.boardId) && editableTaskField(schema, 'board', !!draft) &&
     source?.ruleStates?.board?.visible !== false && source?.ruleStates?.board?.editable !== false &&
     (!!draft || !!grants?.includes('relate'))
-  const assignee = (assigning || edit.mode === 'changeAssignee') && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
+  const assignee = !inline && (assigning || edit.mode === 'changeAssignee') && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
   const list = useTaskReference('TaskList', assigning || assignee ? listId : undefined, [
-    ...(full && edit.initial?.listId === listId ? ['name'] : []),
+    ...(!inline && edit.initial?.listId === listId ? ['name'] : []),
     ...(assignee ? ['private', 'sharingEnabled', 'owner', 'createdBy', 'members'] : []),
   ], csrfToken)
   const subject = useSubject()
@@ -615,10 +615,10 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           else writeDraft('discard')
         }}
         priority={schema.fields.priority && localize('priority', schema.fields.priority)}
-        render={(name, compact) => name === 'stage' ? columnChoice : visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
-          cardTags={name === schema.tagField && 'compact'} hideLabel={compact} publishing={setCreatingTag}
-          field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
-          candidateIds={name === 'assignee' ? eligible : undefined}
+        stage={columnChoice}
+        tags={visible && draft && available('tags') && <RecordInput dark={dark} csrfToken={csrfToken} name="tags" mode="admin"
+          cardTags="compact" hideLabel publishing={setCreatingTag} field={localize('tags', schema.fields.tags)}
+          row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
         {bookingConflict || !prompt && !!error && <Alert inline={edit.compact} dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>

@@ -95,7 +95,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     return <ActionMenu appearance={action} label={label} items={items} finalFocus={editing ? input : undefined}
       onOpenChange={id ? open => setOpened(current => open ? id : current === id ? undefined : current) : undefined}
       pendingLabel={items.length ? undefined : t('loading')}
-      trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
+      ellipsis trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
   }
   function rename(group: ListEntry['group'], kind: Naming['kind'], id: string, initial: string, version?: number): Command {
     return { id: 'rename', label: t('renameView'), onClick: () => editName({ group, kind, id, initial, version }) }

@@ -52,11 +52,6 @@ export function itemClasses({ size, fontSize }: ControlAppearance) {
   return rowClasses(size, fontSize)
 }
 
-// Keep menu text consistent across triggers without changing row or icon sizes.
-export function menuItemClasses(size: TextSize = 'sm') {
-  return rowClasses(size, '15px')
-}
-
 // A selector forming part of a value (country, currency, scheme) keeps
 // its own arrow inside the joined prefix.
 export function useChoiceAction(appearance: ControlAppearance, label: string, arrow: TextSize | 'none') {

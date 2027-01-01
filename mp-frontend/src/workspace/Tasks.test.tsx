@@ -444,8 +444,8 @@ const listSchema = { object: 'TaskList', revision: 'r', maxHops: 1, titleField: 
   createdBy: relation('createdBy', 'User'),
 } }
 
-function loadTasks(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
-  scope = 'all', schema = descriptor, record: RecordRow = task, details = record) {
+function taskRequests(other: (path: string, body: Record<string, unknown>, init: RequestInit) => Response | Promise<Response>,
+  schema = descriptor, record: RecordRow = task, details = record) {
   const { wrapper, fetch } = setup()
   fetch.mockImplementation(async (url, init) => {
     const path = init.method + ' ' + url.slice('/api/web/'.length)
@@ -462,6 +462,11 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
     })
     return other(path, body, init)
   })
+  return { wrapper, fetch }
+}
+
+function loadTasks(other: Parameters<typeof taskRequests>[0], scope = 'all', schema = descriptor, record: RecordRow = task, details = record) {
+  const { wrapper, fetch } = taskRequests(other, schema, record, details)
   render(<Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />, { wrapper })
   return fetch
 }
@@ -628,14 +633,20 @@ it('focuses quick entry for a subtask and preserves its parent, list, board and 
   expect(written).toEqual([{ name: 'Confirm', parentTaskId: first, ...placement }])
 })
 
-it('sends the rich description as a document from quick task creation', async () => {
+function DraftEditor({ listId }: { listId?: string }) {
+  const editor = useTaskEditor(props)
+  return <><button onClick={() => editor.create({ object: 'Task', initial: listId ? { listId } : {} })}>New task</button>
+    {editor.content}</>
+}
+
+it('sends the rich description as a document from the full task editor', async () => {
   const schema = { ...descriptor, descriptionField: 'description', fields: { ...descriptor.fields,
     description: { ...field('description', 'rich_text'), attributes: [
       { key: 'description', role: 'value', kind: 'json', sortable: false },
     ] },
   } }
   const written: unknown[] = []
-  loadTasks((path, body) => {
+  const { wrapper } = taskRequests((path, body) => {
     if (path === 'POST records/Task/drafts') return Response.json({ id: second, revision: 1, values: {} })
     if (path === 'PATCH records/Task/drafts/' + second) {
       written.push(body.values)
@@ -643,18 +654,18 @@ it('sends the rich description as a document from quick task creation', async ()
     }
     expect(path).toBe('POST records/Task/drafts/' + second + '/save')
     return Response.json({ ...task, id: second })
-  }, 'all', schema)
-  await click('Add task', 'textbox')
-  const entry = screen.getByRole('textbox', { name: 'Add task' })
+  }, schema)
+  render(<DraftEditor />, { wrapper })
+  await click('New task')
+  const entry = await screen.findByRole('textbox', { name: 'Name' })
   fireEvent.change(entry, { target: { value: 'Plan' } })
-  await click('More task settings')
   const input = await screen.findByLabelText('Description', { selector: '[role="textbox"]' })
   const editor = 'editor' in input && input.editor
   if (!(editor instanceof Editor)) throw Error('Document editor missing')
   act(() => { editor.commands.insertContent('First step') })
   await userEvent.click(entry)
-  await click('Add')
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  await click('Create')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(written).toEqual([{ name: 'Plan', description: { schemaVersion: 1, doc: { type: 'doc', content: [
     { type: 'paragraph', content: [{ type: 'text', text: 'First step' }] },
   ] } } }])
@@ -772,7 +783,7 @@ it.each([true, false])('moving between lists only retains a board required by th
 
 it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versioned draft for an eligible assignee (%s)', async mode => {
   const paths: string[] = []
-  loadTasks((path, body, init) => {
+  const { wrapper } = taskRequests((path, body, init) => {
     paths.push(path)
     if (path === 'POST records/Task/drafts') {
       expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
@@ -806,10 +817,10 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeNull()
     expect(body).toEqual({ revision: 2 })
     return Response.json({ ...task, id: second })
-  }, list)
-  await click('Add task', 'textbox')
-  fireEvent.change(screen.getByRole('textbox', { name: 'Add task' }), { target: { value: 'Prepare notes' } })
-  await click('More task settings')
+  })
+  render(<DraftEditor listId={list} />, { wrapper })
+  await click('New task')
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Prepare notes' } })
   await click('Assignee', 'combobox')
   await screen.findByRole('option', { name: 'Anna' })
   expect(screen.queryByRole('option', { name: 'Ben' })).toBeNull()
@@ -817,8 +828,8 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
   await click('Board', 'combobox')
   await screen.findByRole('option', { name: 'Production' })
   await userEvent.keyboard('{Escape}')
-  await click('Add')
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
+  await click('Create')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(paths).toContain('POST records/Task/drafts/' + second + '/save')
 })
 

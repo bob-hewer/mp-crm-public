@@ -1,7 +1,6 @@
-import { Menu } from '@base-ui/react/menu'
-import { IconCheck, IconPalette } from '@tabler/icons-react'
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../components/ui/dropdown-menu'
+import { IconPalette } from '@tabler/icons-react'
 import { ActionSubmenu } from './ActionMenu'
-import { menuItemClasses } from './ChoiceControls'
 import { useColorIconLabels } from './ColorIconField'
 import type { InterfaceLocale } from './InterfaceSettings'
 import { themePalettes, colorAccent } from './catalog-colors'
@@ -20,13 +19,11 @@ export function CatalogColorMenu({ label, ...props }: Props & { label: string })
 
 function ColorOptions({ locale, value, select }: Props) {
   const colors = useColorIconLabels(locale)
-  const row = menuItemClasses() + ' outline-none'
-  return <Menu.RadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
+  return <DropdownMenuRadioGroup data-field-view="" data-field-enter="" value={value ?? 'neutral'} onValueChange={select}
     className="max-h-80 overflow-y-auto">
-    {themePalettes.map(key => <Menu.RadioItem key={key} value={key} closeOnClick className={row}>
+    {themePalettes.map(key => <DropdownMenuRadioItem key={key} value={key} closeOnClick>
       <span className="size-3 rounded-sm border border-divider" style={{ backgroundColor: colorAccent(key) }} />
       <span className="flex-1">{colors(key)}</span>
-      <Menu.RadioItemIndicator><IconCheck aria-hidden className="size-icon-sm" /></Menu.RadioItemIndicator>
-    </Menu.RadioItem>)}
-  </Menu.RadioGroup>
+    </DropdownMenuRadioItem>)}
+  </DropdownMenuRadioGroup>
 }

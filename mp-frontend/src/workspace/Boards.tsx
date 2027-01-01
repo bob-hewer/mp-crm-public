@@ -112,7 +112,7 @@ export function ColumnMenu({ dark, label, commands }: {
 }) {
   const { action, b } = useBoardLabels(dark)
   const title = b('columnSettings') + ' · ' + label
-  return commands.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
+  return commands.length ? <ActionMenu label={title} ellipsis trigger={<MoreButton aria-label={title} />}
     appearance={{ ...action, size: 'xs' }} items={commands} /> : null
 }
 
@@ -574,7 +574,7 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
     <section className="grid max-h-[75dvh] w-xl max-w-full grid-cols-1 gap-3 overflow-auto p-3">
       <header className="flex items-center justify-between gap-1">
         <h2 className="font-semibold">{title}</h2>
-        {available.length > 0 && <ActionMenu label={t('more')} appearance={action} trigger={<MoreButton aria-label={t('more')} />}
+        {available.length > 0 && <ActionMenu label={t('more')} appearance={action} ellipsis trigger={<MoreButton aria-label={t('more')} />}
           items={[{ id: 'fields', content: <VisibleColumns dark={dark} schema={schema}
             fields={fields} available={available} change={select} /> }]} />}
       </header>

@@ -168,7 +168,7 @@ export function Dashboard(props: Props) {
             <span className={widget.hideTitle ? 'sr-only' : 'truncate'}>{widget.title}</span>
           </h2>
           <ActionMenu label={label} appearance={action} items={[...columnOptions(widget, schema), ...options]}
-            trigger={<MoreButton aria-label={label} />} />
+            ellipsis trigger={<MoreButton aria-label={label} />} />
         </header>} />
     </div>
   }
@@ -220,7 +220,7 @@ export function Dashboard(props: Props) {
             return <header className="flex items-center gap-1 p-2">
               <h2 className="flex-1 font-semibold"><span className={expanded.hideTitle ? 'sr-only' : undefined}>{expanded.title}</span></h2>
               {options.length > 0 && <ActionMenu label={label} appearance={action} items={options}
-                trigger={<MoreButton aria-label={label} />} />}
+                ellipsis trigger={<MoreButton aria-label={label} />} />}
               <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
             </header>
           }} />

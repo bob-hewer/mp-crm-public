@@ -252,7 +252,7 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
           completionDisabled: disabled, completionPending: toggle.pending.has(id),
           onComplete: writable && completion?.available ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
           actions: writable && completion?.canCancel && <ActionMenu label={menu} appearance={action}
-            trigger={<MoreButton aria-label={menu} disabled={disabled || toggle.pending.has(id)} />}
+            ellipsis trigger={<MoreButton aria-label={menu} disabled={disabled || toggle.pending.has(id)} />}
             items={[{ id: 'cancelTask', label: i18n._('tasks.cancelTask'),
               onClick: () => toggle.toggle({ id, version: task.version, status: 'cancelled' }) }]} />,
           complete: status === 'completed', cancelled: status === 'cancelled', hasState: !!status,

@@ -26,9 +26,22 @@ test('the view menu filters and restores columns without losing personal widths 
   await expect(subject).toHaveCSS('position', 'sticky')
   const width = (await subject.boundingBox())!.width
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
+  const options = page.getByRole('button', { name: 'View options' })
+  const origin = await options.boundingBox()
+  await options.click()
+  const menu = page.locator('[data-expanding-menu=vertical]')
+  await expect(menu).toHaveAttribute('data-align', 'start')
+  await expect(menu).toHaveCSS('animation-name', 'menu-unfold')
+  expect(await options.boundingBox()).toEqual(origin)
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   const popup = page.locator('[data-visible-fields]')
+  const surfaceColor = await menu.evaluate(node => getComputedStyle(node).backgroundColor)
+  expect(surfaceColor).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(popup).toHaveCSS('background-color', surfaceColor)
+  const rows = menu.locator('[role^=menuitem]')
+  expect(await rows.count()).toBeGreaterThan(1)
+  expect(await rows.evaluateAll(items => [...new Set(items.map(item => item.clientHeight))])).toEqual([32])
+  await expect(popup.locator('[data-field-key]').first()).toHaveCSS('height', '32px')
   const search = popup.getByRole('textbox')
   const name = popup.getByRole('button', { name: 'Subject', exact: true })
   const stage = popup.getByRole('button', { name: 'Stage', exact: true })
@@ -2111,6 +2124,8 @@ test('table actions check each version once on demand and target one record inde
   const hint = page.getByRole('tooltip')
   await expect(hint).toHaveCount(0)
   await expect(hint).toHaveText('Record actions · Other', { timeout: 2200 })
+  await expect(otherMenu).toHaveCSS('filter', 'none')
+  const buttonColor = await otherMenu.evaluate(button => getComputedStyle(button).backgroundColor)
   expect(await page.evaluate(() => performance.now()) - started).toBeGreaterThanOrEqual(950)
   expect(await hint.evaluate(node => {
     const style = getComputedStyle(node)
@@ -2129,10 +2144,11 @@ test('table actions check each version once on demand and target one record inde
   const trigger = (await firstMenu.boundingBox())!
   const surface = page.locator('[data-expanding-menu]')
   const expanded = (await surface.boundingBox())!
-  expect(expanded.x + expanded.width).toBeCloseTo(trigger.x + trigger.width, 0)
-  expect(expanded.y).toBeCloseTo(trigger.y, 0)
+  expect(expanded.x + expanded.width).toBeCloseTo(trigger.x + trigger.width / 2 + 18, 0)
+  expect(expanded.y).toBeCloseTo(trigger.y + trigger.height / 2 - 18, 0)
   expect(expanded.width).toBeGreaterThan(trigger.width)
   await expect(surface).toHaveCSS('border-radius', '18px')
+  await expect(surface).toHaveCSS('background-color', buttonColor)
   await expect(surface).toHaveCSS('animation-name', 'menu-unfold')
   const dotsPreview = surface.locator('.menu-dots')
   await expect(dotsPreview).toHaveCSS('animation-name', 'menu-dots')
@@ -2146,8 +2162,23 @@ test('table actions check each version once on demand and target one record inde
   expect(lastDelay).toBeGreaterThan(firstDelay)
   await expect(dotsPreview).toHaveCSS('opacity', '0')
   await expect(firstItem).toHaveCSS('opacity', '1')
+  const spring = await surface.evaluateHandle(node => {
+    const scales: number[] = []
+    node.addEventListener('animationstart', event => {
+      if (!(event instanceof AnimationEvent) || event.animationName !== 'menu-fold') return
+      const fold = node.getAnimations().find(animation => animation instanceof CSSAnimation && animation.animationName === 'menu-fold')
+      if (fold?.effect instanceof KeyframeEffect) {
+        for (const frame of fold.effect.getKeyframes()) if (frame.scale !== undefined) scales.push(Number(frame.scale))
+      }
+    })
+    return scales
+  })
   await page.keyboard.press('Escape')
   await expect(surface).toHaveCount(0)
+  const scales = await spring.jsonValue()
+  expect(scales.at(-3)).toBeLessThan(1)
+  expect(scales.at(-2)).toBeGreaterThan(1)
+  expect(scales.at(-1)).toBe(1)
   await page.setViewportSize({ width: 1280, height: 190 })
   await firstMenu.click()
   await expect(surface).toHaveAttribute('data-side', 'top')
