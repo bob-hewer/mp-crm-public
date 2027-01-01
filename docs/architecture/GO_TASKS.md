@@ -162,7 +162,7 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | `{"scope":"week","weekStart":"monday","timeZone":"Europe/Berlin"}` | Tasks scheduled during the selected seven local days or due in the period |
 | `{"scope":"mine","deadlineWeek":true,"weekStart":"today","timeZone":"Europe/Berlin"}` | My tasks due in the next seven local days including today, plus my tasks with a readable empty deadline |
 | `{"scope":"overdue"}` | Unfinished tasks with a past deadline, using the scheduled end if the deadline is absent |
-| `{"scope":"digest"}` | Open and in-progress tasks assigned to the caller with a deadline at or before the next 24-hour cutoff, including past deadlines |
+| `{"scope":"digest"}` | Open and in-progress tasks assigned to the caller with a deadline at or before the next 24-hour cutoff, including past deadlines, or a visible reminder for the current UTC day |
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
@@ -321,15 +321,23 @@ Manual boards create the next task without reserving time. For a positive interv
 
 Insufficient capacity, a resource WIP limit or closed working hours put the new task in the [resource calendar backlog](GO_RESOURCES.md#browser-operations) with its shifted start, end and duration. No resource is occupied. An existing deadline shifts normally and the requested interval can anchor the series even without a deadline. New series still need an explicit anchor. A permissions failure or invalid reservation rolls back the job. A competing write can force the transaction to repeat the availability decision.
 
-An assignment can generate `task_assignment` in the recipient's [inbox](GO_COLLABORATION.md). The assignee receives a separate `task_reminder` for each reminder on an open task. Each offset counts whole minutes before the schedule anchor. Zero means the anchor itself.
+An assignment can generate `task_assignment` in the recipient's [inbox](GO_COLLABORATION.md). The assignee of an open task can receive relative reminders, reminders at an exact instant and reminders in the daily digest.
 
-Keep the first offset in the integer field `reminderMinutes`. The protected factory field `reminderOffsets` is a `string_array` of additional offsets in display order. A task with `{"reminderMinutes":15,"reminderOffsets":["60","0"]}` sends reminders one hour before the anchor, fifteen minutes before it and at the anchor. All offsets must be distinct and in the range 0 to 525600 inclusive. Additional offsets use decimal digits without signs, spaces or leading zeros. Send an empty list or null to clear the additional reminders. To remove all reminders, clear the first offset in the same write. Preview and save reject a nonempty list without a first offset.
+Keep the first relative offset in the integer field `reminderMinutes`. Zero means the schedule anchor. The protected factory field `reminderOffsets` is a `string_array` with these entries in display order.
+
+| Entry | Meaning | Validation |
+| --- | --- | --- |
+| `"60"` | One hour before the anchor | Whole minutes from 0 through 525600, no signs, spaces or leading zeros. Requires `reminderMinutes` and an anchor. |
+| `"day:2030-09-03"` | Include the task in the September 3 digest | Calendar day in UTC. |
+| `"at:2030-09-03T12:30:00Z"` | Send at 12:30 UTC on September 3 | UTC instant with zero seconds. |
+
+For example, `{"reminderMinutes":0,"reminderOffsets":["60","day:2030-09-03"]}` sends reminders one hour before the anchor and at the anchor, and includes the task in the selected digest. A task with only fixed dates needs neither an anchor nor `reminderMinutes`. Preview and save reject invalid dates, repeated entries and numeric offsets equal to the first one. Send an empty list or null to clear the array. To remove all reminders, clear `reminderMinutes` in the same write.
 
 The standard schema upgrade adds a nullable column. Existing single reminders and queued jobs remain valid. A legacy import keeps distinct relative reminders for the assignee when their anchor matches the task schedule. It skips elapsed reminders and warns about unsupported rules.
 
-The worker stores the next pending instant in `task_state.reminder_at`. It commits delivery, cursor advancement and rescheduling of the same queue job together. A delayed worker catches up in chronological order. Editing or reordering reminders keeps an overdue pending step without replaying earlier deliveries. Removing a reminder, moving the anchor, changing the assignee, completing, cancelling or deleting the task invalidates the old schedule. An unassigned task retains its settings without sending reminders. Each recurrence copies the offsets using the same field permissions as the rest of the template.
+The worker stores the next pending instant in `task_state.reminder_at`. It commits delivery, cursor advancement and rescheduling of the same queue job together. A delayed worker catches up in chronological order. Editing or reordering reminders keeps an overdue pending step without replaying earlier deliveries. Removing a reminder, moving the anchor, changing the assignee, completing, cancelling or deleting the task invalidates the old schedule. An unassigned task retains its settings without sending reminders. The worker sends one `task_reminder` when several offsets and exact times coincide. An explicit day at that instant still triggers the digest. Moving an anchor on a task with fixed dates keeps the cursor past delivered reminders. Each recurrence copies only relative offsets using the same field permissions as the rest of the template.
 
-An active assignment with a deadline schedules a `task_digest` at 08:00 UTC on the due date. A recipient gets at most one digest signal per UTC day. Open the digest query to resolve the current list. Delivery and inbox reads recheck visibility. [Task workflow events](GO_WORKFLOWS.md#triggers-and-human-work) use the same journal as ordinary record changes.
+An active assignment schedules a `task_digest` at 08:00 UTC for each explicit day and for the deadline date. A recipient gets at most one digest signal per UTC day. Open the digest query to resolve the current list. Delivery and inbox reads recheck visibility. [Task workflow events](GO_WORKFLOWS.md#triggers-and-human-work) use the same journal as ordinary record changes.
 
 ## List boards and backlog
 

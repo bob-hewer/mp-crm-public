@@ -445,9 +445,29 @@
   :focus-visible { @apply outline-1 -outline-offset-1; }
 }
 
+/* Editable matrices keep header associations and sticky cells. The controls
+   give each choice its own boundary. */
+table.choice-matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  & tr {
+    border: 0;
+    background: transparent;
+  }
+  & th { height: 2rem; }
+  & td { padding: 0.25rem; }
+  & td:last-child { padding-inline-end: 0.5rem; }
+}
+
+/* The filter and its expanding search share one rounded frame. */
+[data-control-group]:has([data-shell=search] input:focus-visible) {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
 /* A text entry (including Monaco's hidden textarea) delegates its indicator
    to the nearest frame. Adjacent actions keep their own focus target. */
-.control-frame:not([data-control-group], [data-slot=input-group]):not(:where(.crm-entry [data-field-entry] *)):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
+.control-frame:not([data-control-group], [data-slot=input-group]):not(:where(.crm-entry [data-field-entry] *, [data-control-group] [data-shell=search] *)):has(:is(input, textarea, [contenteditable="true"]):focus-visible):not(:has(.control-frame:focus-within)) {
   outline: 1px solid currentColor;
   outline-offset: -2px;
 }

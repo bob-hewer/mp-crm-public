@@ -1,8 +1,9 @@
 import { IconFilter, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
+import { currencyChoices } from '../ui/currencies'
 import { ExpressionField } from '../ui/ExpressionField'
 import { Alert } from '../ui/feedback/Feedback'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
@@ -12,6 +13,7 @@ import { computed, formulaSource, objectValue, setting, withSetting, type Settin
 import { useExpressionCatalog } from './expression-catalog'
 import { Filter, FilterTags } from './Filter'
 import { useInputLabels } from './input-labels'
+import { PreferencesContext } from './preferences'
 import { schemaQuery, useSubject } from './runtime'
 
 function RollupFilter(props: FieldParameters & { member: { object: string; maxHops: number } }) {
@@ -48,7 +50,7 @@ function RollupFilter(props: FieldParameters & { member: { object: string; maxHo
 
 export function BuilderCalculation(props: FieldParameters) {
   const { dark, type, field, settings, update } = props
-  const { action, b, i18n, problem } = useBuilderLabels(dark)
+  const { b, i18n, problem } = useBuilderLabels(dark)
   const { t } = useInputLabels(i18n.locale === 'en' ? 'en' : 'ru')
   const ordinary = !computed.has(type)
   const formula = objectValue(settings.formula)
@@ -76,12 +78,29 @@ export function BuilderCalculation(props: FieldParameters) {
   const aggregates = [...aggregateChoices(kinds.get(current))]
   if (countMembers && !whole) aggregates.push('countRecords')
   const aggregate = String(calculation.aggregate ?? 'count')
-  const blocked = !active && (props.required || settings.required === true || settings.defaultValue != null ||
-    type === 'currency' && !settings.currency)
+  const { availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
+  const needsCurrency = type === 'currency' && !settings.currency
+  const blocked = !active && (
+    settings.required === true && !setting(field, 'required')?.editable ||
+    settings.defaultValue != null && !setting(field, 'defaultValue')?.editable ||
+    needsCurrency && !setting(field, 'currency')?.editable)
   function changeFormula(enabled: boolean, source: string) {
     // Preserve the encoding supplied by the manager when editing imported programs.
     const expression = typeof tagged.version === 'number' ? { ...tagged, source } : source
-    update({ ...settings, formula: { ...formula, enabled, expression } })
+    const next: Settings = { ...settings, formula: { ...formula, enabled, expression } }
+    if (enabled && !active) {
+      // Explicit false and null also override inherited factory settings.
+      if (settings.required === true) next.required = false
+      if (settings.defaultValue != null) next.defaultValue = null
+      if (needsCurrency) {
+        const choices = currencyChoices(availableCurrencies)
+        const code = [objectValue(settings.defaultValue).currency, settings.defaultCurrency, defaultCurrency]
+          .find((value): value is string => typeof value === 'string' && choices.includes(value))
+        if (code) next.currency = code
+        else if (choices.length === 1) next.currency = choices[0]
+      }
+    }
+    update(next)
   }
   const tags = Array.isArray(template.tags) ? template.tags : []
   const serial = tags.findIndex(tag => objectValue(tag).kind === 'number')
@@ -106,16 +125,8 @@ export function BuilderCalculation(props: FieldParameters) {
   return <section className="grid gap-3">
     {setting(field, 'materialized')?.editable && !capture && <Toggle dark={dark} label={b('storeResult')}
       checked={settings.materialized === true} change={materialized => update({ ...settings, materialized })} />}
-    {editable && !ordinary && !capture && settings.materialized === true && props.updateAll && <div className="grid gap-1">
-      <ButtonControl label={b('updateAll')} appearance={action} disabled={props.updateAll.disabled}
-        onClick={props.updateAll.onClick} />
-      <p className="text-sm text-muted">{b(props.updateAll.disabled ? 'updateAllHint' : 'updateAllActiveHint')}</p>
-    </div>}
-    {editable && ordinary && <>
-      <Toggle dark={dark} label={b('automaticFormula')} checked={active} disabled={blocked}
-        change={enabled => changeFormula(enabled, source)} />
-      {blocked && <p className="text-sm text-muted">{b('automaticFormulaHint')}</p>}
-    </>}
+    {editable && ordinary && <Toggle dark={dark} label={b('automaticFormula')} checked={active} disabled={blocked}
+      change={enabled => changeFormula(enabled, source)} />}
     {editable && active && <>
       {expression ? <>
         <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b(ordinary ? 'formula' : 'expressionSource')} required
@@ -140,8 +151,7 @@ export function BuilderCalculation(props: FieldParameters) {
           <Choice dark={dark} label={b('availableField')} value={whole ? '' : current} items={available} disabled={!available.length}
             display={key => labels.get(key) ?? unavailable} change={bind} />
         </div>
-        {current && !labels.has(current) ? <Alert tone="warning" dark={dark} title={unavailable} /> :
-          !branches.size && <p className="text-sm text-muted">{b(type === 'rollup' ? 'collectionHint' : 'lookupHint')}</p>}
+        {current && !labels.has(current) && <Alert tone="warning" dark={dark} title={unavailable} />}
       </>}
       {type === 'lookup' && <Choice dark={dark} label={b('lookupMode')} items={['sync', 'copy_once', 'copy_on_relation_change']}
         value={mode} display={b} change={mode => update({ ...settings, ...(mode !== 'sync' && { materialized: true }),

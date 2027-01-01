@@ -143,7 +143,7 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
         <div className="relative isolate overflow-clip rounded-t-lg last:rounded-b-lg">
           {/* During drop animation dnd-kit retains the lane element. Keep its
               activator mounted so aria-disabled never lands on the lane. */}
-          <button ref={drag.handleRef} type="button" aria-label={column.label} title={column.label} hidden={!move}
+          <button ref={drag.handleRef} type="button" aria-label={column.label} hidden={!move}
             data-board-handle={move ? '' : undefined} aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
             className="absolute inset-0 z-10 touch-none cursor-grab rounded-lg focus-visible:-outline-offset-2 focus-visible:outline-record-selection"
             onKeyDown={event => {
@@ -157,13 +157,13 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
             <h2 aria-label={column.label} className={`flex min-w-0 items-center gap-2 ${textClasses('h6')}`}>
               {column.colorPicker ? <span className="relative z-20 flex shrink-0">{column.colorPicker}</span> :
                 <BoardColorDot color={color} />}
-              <span className="truncate" title={column.label}>{column.heading}</span>
+              <span className="truncate">{column.heading}</span>
             </h2>
             <span className={`shrink-0 text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>
             <span className="relative z-20 ms-auto flex min-h-6 shrink-0 items-center gap-1 text-muted">{column.actions}</span>
           </div>
           {aggregate && <div className={`flex min-h-7.5 items-center justify-between gap-2 bg-surface px-3 ${textClasses('numbers', 'sm')}`}>
-            <span className="truncate text-muted" title={aggregate.label}>{aggregate.label}</span>
+            <span className="truncate text-muted">{aggregate.label}</span>
             <span className="max-w-[70%] shrink-0 text-end font-medium wrap-anywhere">{aggregate.value}</span>
           </div>}
         </div>

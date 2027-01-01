@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
+import { RecordTable } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { searchLabels } from '../ui/shell/search-data'
 import type { ShellLabels } from '../ui/shell/shell-labels'
@@ -29,19 +30,18 @@ export function TrashOverview({ dark, items, labels }: { dark: boolean; items: C
   const totals = new Map(result.data.items.map(entry => [entry.object, entry.total]))
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const term = query.trim().toLocaleLowerCase(locale)
+  const text = searchLabels(locale)
   const matches = items.filter(item => totals.has(item.object) && [item.pluralLabel, item.label, item.object]
     .some(name => name?.toLocaleLowerCase(locale).includes(term)))
   return <section aria-label={labels('trash')} className="flex min-h-0 flex-1 flex-col shell-inset">
     <TrashToolbar dark={dark} value={query} onSearch={setQuery} />
-    {matches.length ? <div className="min-h-0 overflow-auto">
-      <ul className="max-w-3xl divide-y divide-divider rounded-lg border border-divider bg-surface">
-        {matches.map(item => <li key={item.object}>
-          <Link to={'/crm/trash/' + item.object} className="flex items-center justify-between gap-3 px-3 py-2 crm-link">
-            <span>{item.pluralLabel || item.label || item.object}</span>
-            <span className="text-muted tabular-nums">{totals.get(item.object)?.toLocaleString(locale)}</span>
-          </Link>
-        </li>)}
-      </ul>
-    </div> : <p className="m-auto text-muted">{term ? searchLabels(locale)('empty') : labels('emptyTrash')}</p>}
+    <RecordTable label={labels('trash')} emptyLabel={term ? text('empty') : labels('emptyTrash')}
+      data={matches} rowId={item => item.object} alignEnd={['count']} pagination={{ dark, locale, criteria: term }}
+      columns={[
+        { id: 'object', header: text('object'), accessorFn: item => item.pluralLabel || item.label || item.object },
+        { id: 'count', header: text('records'), accessorFn: item => totals.get(item.object),
+          cell: ({ row }) => totals.get(row.original.object)?.toLocaleString(locale) },
+      ]} renderCell={(item, column, value) => column === 'object'
+        ? <Link to={'/crm/trash/' + item.object} className="crm-link">{value}</Link> : value} />
   </section>
 }

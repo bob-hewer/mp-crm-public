@@ -19,7 +19,7 @@ import { cardMetrics } from './card-layout'
 import { useScheduleLabels } from './card-schedule-messages'
 import {
   changeDates, changeDuration, editSchedule, readSchedule, reminderIssue, reminderPresets, repeats, scheduleIssues, units,
-  minutesBefore, offsetUnits, taskReminder, type TaskReminder, type Reminder, type ScheduleDraft, type ScheduleValue,
+  minutesBefore, offsetUnits, taskReminder, withInitialReminder, type TaskReminder, type Reminder, type ScheduleDraft, type ScheduleValue,
 } from './schedule'
 
 export { emptySchedule, type ScheduleValue } from './schedule'
@@ -235,30 +235,54 @@ function TaskTimers({ draft, update, issues, locale, t, appearance, attempted, a
   </>
 }
 
-function TaskReminders({ draft, update, issues, t, appearance, attempted, available }: EditorProps) {
+function TaskReminders({ draft, update, issues, t, locale, appearance, attempted, available }: EditorProps) {
   const rows = draft.taskReminders ?? []
+  const { dark } = appearance
+  const modes = available?.multipleReminders ? ['0', 'start', 'onDay', 'at'] as const : ['0', 'start'] as const
   const setRows = (taskReminders: TaskReminder[]) => update({ ...draft, taskReminders })
   function add() {
-    const used = new Set(rows.map(minutesBefore))
-    let offset = [15, 60, 1440, 10080, 0].find(value => !used.has(value)) ?? 5
+    const used = new Set(rows.flatMap(row => 'kind' in row ? [] : [minutesBefore(row)]))
+    let offset = [0, 15, 60, 1440, 10080].find(value => !used.has(value)) ?? 5
     while (used.has(offset)) offset += 5
     const id = Math.max(0, ...rows.map(row => row.id)) + 1
     setRows([...rows, taskReminder(offset, id)])
   }
-  return <section className="col-span-4 grid min-w-0 gap-1" aria-label={t('reminders')}>
-    {rows.map((row, index) => {
-      const patch = (change: Partial<TaskReminder>) => setRows(rows.map(item => item === row ? { ...row, ...change } : item))
-      const error = issues.reminder?.id === row.id ? issues.reminder.issue : index === 0 && issues.timerDate
-      return <div key={row.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
-        <CrmField standalone dark={appearance.dark} widthUnits="full" fieldType="integer" label={t('offset')}
-          issue={attempted && error ? t(error) : undefined}>
-          {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={row.amount}
-            onValueChange={amount => patch({ amount })} />}
-        </CrmField>
-        <CrmField standalone dark={appearance.dark} widthUnits="full" fieldType="enum" label={t('offsetUnit')}>
-          {control => <Choice label="offsetUnit" options={offsetUnits} t={t} appearance={control.appearance}
-            value={row.unit} change={unit => patch({ unit })} />}
-        </CrmField>
+  return <section className="col-span-4 grid min-w-0 gap-2" aria-label={t('reminders')}>
+    {rows.map(row => {
+      const replace = (next: TaskReminder) => setRows(rows.map(item => item === row ? next : item))
+      const mode = 'kind' in row ? row.kind : row.amount === '0' ? '0' : 'start'
+      const error = issues.reminder?.id === row.id ? issues.reminder.issue : !('kind' in row) && issues.timerDate
+      const issue = attempted && error ? t(error) : undefined
+      return <div key={row.id} className="flex min-w-0 items-end gap-1">
+        <div className="grid min-w-0 flex-1 grid-cols-2 items-end gap-2 @min-[24rem]:grid-cols-4">
+          <div className={mode === '0' ? 'col-span-full' : 'col-span-2'}>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('reminder')}
+              issue={mode === '0' ? issue : undefined}>
+              {control => <Choice label="reminder" options={modes} t={t} appearance={control.appearance} value={mode}
+                change={kind => {
+                  if (kind === mode) return
+                  replace(kind === 'at' || kind === 'onDay' ? { id: row.id, kind, date: '' } :
+                    taskReminder(kind === '0' ? 0 : 15, row.id))
+                }} />}
+            </CrmField>
+          </div>
+          {'kind' in row ? <div className="col-span-2">
+            <CrmField standalone dark={dark} widthUnits="full" fieldType={row.kind === 'at' ? 'datetime' : 'date'}
+              label={t('scheduleDate')} issue={issue}>
+              {control => <CalendarControl {...control} t={t} locale={locale} kind={row.kind === 'at' ? 'datetime' : 'date'}
+                clearLabel={t('clear')} value={row.date} onValueChange={date => replace({ id: row.id, kind: row.kind, date })} />}
+            </CrmField>
+          </div> : mode === 'start' && <>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('offset')} issue={issue}>
+              {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={row.amount}
+                onValueChange={amount => replace({ ...row, amount })} />}
+            </CrmField>
+            <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={t('offsetUnit')}>
+              {control => <Choice label="offsetUnit" options={offsetUnits} t={t} appearance={control.appearance}
+                value={row.unit} change={unit => replace({ ...row, unit })} />}
+            </CrmField>
+          </>}
+        </div>
         <ButtonControl iconOnly label={t('removeReminder')} leading={<IconX />}
           appearance={{ ...appearance, variant: 'ghost', tone: 'content', size: 'sm' }}
           onClick={() => setRows(rows.filter(item => item !== row))} />
@@ -401,15 +425,21 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
   const current = draft ?? editSchedule(value)
   const appearance = { ...defaultAppearance, dark }
   const issues = scheduleIssues(current)
-  const props = { draft: current, update: setDraft, issues, locale, t, appearance, attempted, available }
+  const update = (next: ScheduleDraft) => setDraft(withInitialReminder(value, next))
+  const props = { draft: current, update, issues, locale, t, appearance, attempted, available }
   const label = summary || scheduleSummary(value, locale)
   function finish(cancel = false) {
     if (!cancel && !disabled && draft) {
       const result = readSchedule(draft)
-      if (result) onChange(result)
+      if (!result) {
+        setAttempted(true)
+        return false
+      }
+      onChange(result)
     }
     setOpen(false)
     setDraft(undefined)
+    return true
   }
   return (
     <Popover.Root open={open && !disabled} onOpenChange={(next, details) => {
@@ -417,7 +447,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
         setDraft(undefined)
         setAttempted(false)
         setOpen(true)
-      } else finish(details.reason === 'escape-key')
+      } else if (!finish(details.reason === 'escape-key')) details.cancel()
     }}>
       <Hint content={t('schedule')} trigger={
         <Popover.Trigger disabled={disabled} render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
@@ -434,7 +464,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
               if (readSchedule(current)) finish()
               else setAttempted(true)
             }}
-            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto rounded-lg p-2.5 outline-none`}>
+            className={`@container grid max-h-(--available-height) max-w-(--available-width) grid-cols-4 items-end gap-2.5 overflow-auto p-3`}>
             <FieldSet usage="admin" locale={locale} layout="tile">
               {(!available || available.interval) && <ScheduleDates {...props} />}
               {available && <TaskTimers {...props} />}
@@ -446,7 +476,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
                     issue={attempted && issues.deadline ? t(issues.deadline) : undefined}>
                     {control => <CalendarControl {...control} kind={current.deadlineDate ? 'date' : 'datetime'}
                       locale={locale} t={t} value={current.deadline.slice(0, 16)}
-                      clearLabel={t('clear')} onValueChange={deadline => setDraft({ ...current,
+                      clearLabel={t('clear')} onValueChange={deadline => update({ ...current,
                         deadline: withPrecision(current.deadline, deadline, 16) })} />}
                   </CrmField>
                 </div>

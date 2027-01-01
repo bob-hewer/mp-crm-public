@@ -150,7 +150,7 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
     {item?.instance === false && <FactoryReset dark={dark} item={item} overrides={draft.settings}
       settings={draft.settings ?? {}} update={settings => update({ ...draft, settings })} />}
     <div className={columns}>
-      {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} framed /> :
+      {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} /> :
         <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}
           issue={checked && keyIssue ? b(keyIssue) : undefined} />}
       <TextEntry dark={dark} label={b('singularLabel')} value={name} change={setName}
@@ -243,16 +243,16 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
             change={kanbanTotalOperation => set({ kanbanTotalOperation })} />}
         </div>
       </CardSection>}
-    {Object.keys(cardDefaults).some(can) && <div className="max-w-5xl overflow-x-auto">
-      <Table className="w-full min-w-[56rem] table-fixed text-start text-sm">
+    {Object.keys(cardDefaults).some(can) && <div className="max-w-full overflow-x-auto">
+      <Table className="choice-matrix w-full min-w-[44rem] table-fixed caption-top text-start">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
         <TableHeader><TableRow className="text-muted">
-          <TableCell className="w-1/6" />
+          <TableCell className="w-36" />
           {Object.values(cardColumns).map(({ label }) =>
             <TableHead key={label} scope="col" className="px-1 pb-1 text-start font-medium">{b(label)}</TableHead>)}
         </TableRow></TableHeader>
         <TableBody>{cardRows.map(operation => <TableRow key={operation}>
-          <TableHead scope="row" className="pe-2 text-start font-medium">{b(operation)}</TableHead>
+          <TableHead scope="row" className="ps-0 pe-2 text-start font-medium">{b(operation)}</TableHead>
           {Object.values(cardColumns).map(column => {
             const key = column[operation]
             const label = b(operation) + ' · ' + b(column.label)

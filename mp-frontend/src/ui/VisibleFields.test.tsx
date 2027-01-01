@@ -36,11 +36,11 @@ async function mount() {
   render(<ControlPortalContext.Provider value={portal}><Section /><div ref={portal} /></ControlPortalContext.Provider>)
   await user.click(screen.getByRole('button', { name: 'Section' }))
   const trigger = await screen.findByRole('button', { name: 'Visible fields' })
-  const popup = () => screen.findByRole('dialog', { name: 'Visible fields' })
+  const popup = () => screen.findByRole('menu', { name: 'Visible fields' })
   return { user, change, trigger, popup, portal }
 }
 
-it('opens on hover in the themed portal and reorders toggled fields without closing either popover', async () => {
+it('opens on hover in the themed portal and reorders toggled fields without closing the menu or its parent popover', async () => {
   const { user, change, trigger, popup, portal } = await mount()
   await user.hover(trigger)
   const menu = await popup()
@@ -86,11 +86,11 @@ it('searches by caption and key and handles keyboard selection, back and reopeni
   expect(city).toHaveFocus()
   await user.keyboard('{ArrowLeft}')
   await waitFor(() => expect(trigger).toHaveFocus())
-  expect(screen.queryByRole('dialog', { name: 'Visible fields' })).toBeNull()
+  expect(screen.queryByRole('menu', { name: 'Visible fields' })).toBeNull()
   await user.click(trigger)
   expect(within(await popup()).getByRole('textbox')).toHaveValue('')
   await user.keyboard('{Escape}')
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Visible fields' })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('menu', { name: 'Visible fields' })).toBeNull())
   expect(screen.getByRole('dialog', { name: 'Section' })).toBeVisible()
 })
 
@@ -125,7 +125,7 @@ it('keeps the relation in a separate popup with its own search and the global fi
   }
   render(<Picker />)
   await user.click(screen.getByRole('button', { name: 'Visible fields' }))
-  const parent = await screen.findByRole('dialog', { name: 'Visible fields' })
+  const parent = await screen.findByRole('menu', { name: 'Visible fields' })
   const list = within(parent)
   await user.type(list.getByRole('textbox'), 'buy')
   await user.keyboard('{ArrowDown}{ArrowRight}')

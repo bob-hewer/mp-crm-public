@@ -21,7 +21,8 @@ export function ColumnOption({ dark, schema, csrfToken, field, catalogId, list, 
   field: string; catalogId: string; list: Catalog; edit: OptionEdit; pending: boolean; error: unknown
   save: (options: Catalog['options'], inserted?: () => void, publication?: ColumnPublication) => void; close: () => void; reload: () => void
 }) {
-  const { i18n, primary, t, problem } = useLabels(dark)
+  const { i18n, primary: action, t, problem } = useLabels(dark)
+  const primary = { ...action, size: 'md', fontSize: 'md' } as const
   const b = (key: string) => i18n._('board.' + key)
   const adding = !!edit.side
   const title = adding ? b(edit.side === 'left' ? 'addLeft' : 'addRight') : b('columnSettings') + ' · ' + edit.name

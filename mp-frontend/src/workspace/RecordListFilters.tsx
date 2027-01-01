@@ -1,3 +1,4 @@
+import { Hint } from '../ui/Hint'
 import { Separator } from '../components/ui/separator'
 import { IconPlus, IconSearch, IconSend, IconStar, IconStarFilled, IconTrash, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
@@ -97,9 +98,9 @@ export function SmartFilters(props: Props) {
   }
   function row(id: string, name: string) {
     const current = selected === id
-    return <ButtonControl label={name} title={name} aria-pressed={current} disabled={busy} onClick={() => select(id)}
+    return <Hint onlyOverflow content={name} trigger={<ButtonControl label={name} aria-pressed={current} disabled={busy} onClick={() => select(id)}
       appearance={{ ...action, size: 'md' }}
-      className="min-w-0 flex-1 shrink! justify-start! overflow-hidden" />
+      className="min-w-0 flex-1 shrink! justify-start! overflow-hidden" />} />
   }
   function section(scope: Saved['scope']) {
     return <div className="grid min-w-0 gap-1">

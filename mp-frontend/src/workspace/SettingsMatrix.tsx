@@ -69,23 +69,23 @@ export function SettingsMatrix({ dark, definition, change }: {
         return <Fragment key={id}>
           <TableRow>
             <AccessHeading name={title} dark={dark} open={open} toggle={() => expand({ ...expanded, [id]: !open })} />
-            <TableCell className="border-b">{permission(id, 'read', title)}</TableCell>
-            <TableCell className="border-b">{permission(id, 'update', title)}</TableCell>
+            <TableCell>{permission(id, 'read', title)}</TableCell>
+            <TableCell>{permission(id, 'update', title)}</TableCell>
           </TableRow>
           {open && Object.entries(children).map(([key, text]) => {
             const name = i18n._(text)
             return <TableRow key={key}>
               <TableHead scope="row" className={rowHeading + ' pl-10 font-normal'}>{name}</TableHead>
-              <TableCell className="border-b">{permission(id, 'read', name, key)}</TableCell>
-              <TableCell className="border-b">{permission(id, 'update', name, key)}</TableCell>
+              <TableCell>{permission(id, 'read', name, key)}</TableCell>
+              <TableCell>{permission(id, 'update', name, key)}</TableCell>
             </TableRow>
           })}
         </Fragment>
       })}
       {filters && <TableRow>
         <TableHead scope="row" className={rowHeading}>{i18n._('identity.sharedFilters')}</TableHead>
-        <TableCell className="border-b">{unavailable}</TableCell>
-        <TableCell className="border-b">{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
+        <TableCell>{unavailable}</TableCell>
+        <TableCell>{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
           change?.({ admin: { ...definition.admin, sharedFilters: { ...filters, update } } }))}</TableCell>
       </TableRow>}
     </AccessTable>
@@ -103,8 +103,8 @@ export function SettingsMatrix({ dark, definition, change }: {
         }
         return <TableRow key={key}>
           <TableHead scope="row" className={rowHeading}>{name}</TableHead>
-          <TableCell className="border-b">{transfer(download, 'read')}</TableCell>
-          <TableCell className="border-b">{transfer(upload, 'create')}</TableCell>
+          <TableCell>{transfer(download, 'read')}</TableCell>
+          <TableCell>{transfer(upload, 'create')}</TableCell>
         </TableRow>
       })}
     </AccessTable>

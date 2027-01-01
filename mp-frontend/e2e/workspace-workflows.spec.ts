@@ -1817,6 +1817,7 @@ test('configures a named button for selected records without loading the API inp
     items: [{ key: row.key, version: row.revision, ...settings },
       { key: 'menu', version: 1, ...settings, button: { label: 'More orders', placement: 'menu' } }],
   } }))
+  await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('/crm/Order')
   const table = page.getByRole('table')
   const launch = page.getByRole('button', { name: button.label, exact: true })
@@ -1825,8 +1826,35 @@ test('configures a named button for selected records without loading the API inp
   await expect(launch.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
   await expect(launch).toHaveText('')
   await expect(page.getByRole('button', { name: 'More orders' })).toHaveCount(0)
-  await page.getByRole('group').filter({ has: launch }).last().getByRole('button', { name: 'Actions', exact: true }).click()
+  const bar = page.locator('[data-shell=views]')
+  const options = bar.getByRole('button', { name: 'View options' })
+  const height = (await bar.boundingBox())!.height
+  await options.click()
   await expect(page.getByRole('menuitem', { name: 'More orders' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await bar.evaluate(node => { node.style.width = '268px' })
+  await expect(launch).toBeHidden()
+  await expect(bar.getByRole('button', { name: 'Export' })).toBeHidden()
+  expect((await bar.boundingBox())!.height).toBe(height)
+  await options.click()
+  const action = page.getByRole('menuitem', { name: button.label })
+  await expect(action).toBeVisible()
+  await expect(action.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
+  const shades = await action.evaluate((node, background) => {
+    const canvas = document.createElement('canvas').getContext('2d')!
+    return [background, getComputedStyle(node).color, getComputedStyle(node.querySelector('svg')!).color].map(color => {
+      canvas.fillStyle = color
+      canvas.fillRect(0, 0, 1, 1)
+      return [...canvas.getImageData(0, 0, 1, 1).data]
+    })
+  }, background)
+  expect(shades[1]).toEqual(shades[0])
+  expect(shades[2]).toEqual(shades[0])
+  const items = await page.getByRole('menuitem').allTextContents()
+  expect(items.slice(-3)).toEqual(['Export', button.label, 'More orders'])
+  await page.keyboard.press('Escape')
+  await bar.evaluate(node => { node.style.width = '' })
+  await expect(launch).toBeVisible()
 })
 
 test('a standalone global action appears disabled with a hint until subscribed', async ({ page, iam }) => {
@@ -2112,11 +2140,14 @@ test('the automation list publishes, stops, resumes and deletes the current vers
   await expect(activity).toBeChecked()
   expect(changes).toEqual([{ revision: 1, published: 0, active: true }, { revision: 1, published: 1, active: false },
     { revision: 2, published: 0, active: true, resumeVersion: 1 }])
-  const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
+  const actions = page.getByRole('button', { name: 'Actions · Ship order' })
+  await actions.click()
+  const remove = page.getByRole('menuitem', { name: 'Delete automation' })
   await expectDanger(remove)
   await remove.click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(deleted).toBe(false)
+  await actions.click()
   await remove.click()
   const confirm = page.getByRole('button', { name: 'Delete automation', exact: true })
   await expectDanger(confirm, 'background-color')

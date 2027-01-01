@@ -1,6 +1,7 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { BoardWip } from './BoardWip'
@@ -24,12 +25,15 @@ const schema = { revision, object: 'Order', maxHops: 2, fields: {
 
 afterEach(() => vi.unstubAllGlobals())
 
-function open(stage?: string, current = revision, editable = true) {
+function open(stage?: string, current = revision, editable = true, editStage = false) {
   const member = { ...item, properties: [{ path: '/settings/pipeline', editable }] }
+  const object = editStage ? { ...definition, fields: { ...definition.fields,
+    stage: { type: 'enum', settings: schema.fields.stage.settings } } } : definition
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/schema')) return Response.json(schema)
     if (init.method === 'GET') return Response.json({ revision: current, objects: [member], relationTargets: [], fieldTypes: [] })
     if (url.endsWith('/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [],
+      format: 'mpcrm.configuration', version: 1, objects: { Order: object }, records: [],
     })
     if (url.endsWith('/preview')) return Response.json({ revision, candidate, objects: [member] })
     return Response.json({ revision: candidate })
@@ -37,7 +41,7 @@ function open(stage?: string, current = revision, editable = true) {
   vi.stubGlobal('fetch', fetcher)
   const refresh = vi.fn()
   const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
-    <BoardWip schema={schema} csrfToken="session" dark={false} field="stage" stage={stage}
+    <BoardWip schema={schema} csrfToken="session" dark={false} field="stage" stage={stage} editStage={editStage}
       close={vi.fn()} refresh={refresh} />
   </QueryClientProvider></I18nProvider>)
   return { fetcher, refresh, container }
@@ -66,6 +70,25 @@ it('publishes the reviewed stage limit against the authored definition without c
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce())
   expect(fetcher.mock.calls[3][0]).toBe('/api/web/admin/metadata')
   expect(fetcher.mock.calls[3][1].body).toBe(preview.body)
+})
+
+it('lets the board editor reassign a deleted success stage before preview', async () => {
+  const { fetcher } = open('done', revision, true, true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+  expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Edit stage' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'lost' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Stage type' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Success' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await screen.findByRole('button', { name: 'Publish' })
+  const preview = fetcher.mock.calls.find(([url]) => url.endsWith('/preview'))!
+  expect(JSON.parse(String(preview[1].body)).objects.Order.settings.pipeline).toMatchObject({
+    stages: [{ key: 'todo', kind: 'start' }, { key: 'lost', kind: 'success' }],
+    transitions: [{ from: 'todo', to: 'lost' }],
+  })
 })
 
 it('clears only a board limit and keeps the individual limit', async () => {

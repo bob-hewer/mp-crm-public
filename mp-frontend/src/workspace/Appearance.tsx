@@ -226,7 +226,6 @@ export function Appearance({ general, appearance, accent }: Props) {
   return <>
     {error}
     <section className="grid min-w-0 grid-cols-1 gap-3" inert={saving || !!issue}>
-      <p className="text-sm text-muted">{label('defaults')}</p>
       <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
       <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
         value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}

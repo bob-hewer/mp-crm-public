@@ -25,7 +25,7 @@
   "editComment": "Редактировать комментарий",
   "commentEdited": "Изменено",
   "newComment": "Комментарий к записи",
-  "commentHint": "+ Комментарий",
+  "commentHint": "Комментарий",
   "commentLink": "Ссылка",
   "linkPrompt": "Введите адрес с http:// или https://",
   "attachFiles": "Прикрепить файлы",

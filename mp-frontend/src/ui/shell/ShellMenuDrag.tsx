@@ -13,6 +13,8 @@ const Indicator = createContext<Mark | undefined>(undefined)
 // every wrapper into a second focusable button, including fixed entries.
 const plugins = defaultPreset.plugins.filter(plugin => plugin !== Accessibility)
 class MenuPointer extends GrabbingPointer {
+  protected override grabOnPress = false
+
   constructor(manager: ConstructorParameters<typeof GrabbingPointer>[0]) {
     super(manager, {
       activationConstraints: event => event.pointerType === 'touch'

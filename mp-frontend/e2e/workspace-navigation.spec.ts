@@ -157,7 +157,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await button('More · Sales').click()
   await command('Icon color').hover()
   const rose = page.getByRole('menuitemradio', { name: 'rose', exact: true })
-  const swatch = await rose.locator('span').first().evaluate(element => getComputedStyle(element).backgroundColor)
+  const swatch = await rose.locator('span[style*=background]').evaluate(element => getComputedStyle(element).backgroundColor)
   await rose.click()
   await expect(glyph).toHaveCSS('stroke', swatch)
 
@@ -187,7 +187,7 @@ test('the layout editor moves menu items between sections and folders and keeps 
   await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
   await expect(order).toHaveCSS('cursor', 'pointer')
   await page.mouse.down()
-  await expect(order).toHaveCSS('cursor', 'grabbing')
+  await expect(order).toHaveCSS('cursor', 'pointer')
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
   const preview = page.locator('[data-menu-preview]')
   await expect(preview).toBeVisible()

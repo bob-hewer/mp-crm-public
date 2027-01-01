@@ -65,7 +65,7 @@ export function RelationTableCount({ count, dark, expandLabel, disabled, onExpan
     <span>{count}</span>
     <ButtonControl data-expand-relation="" appearance={{ ...defaultAppearance, ...relationHeadingSize, dark, variant: 'ghost', tone: 'content' }}
       className="relation-heading-action shrink-0"
-      iconOnly leading={<IconArrowsMaximize className="-translate-y-px" />}
+      iconOnly leading={<IconArrowsMaximize className="size-full -translate-y-px" />}
       label={expandLabel} disabled={disabled} onClick={onExpand} />
   </span>
 }
@@ -82,7 +82,7 @@ export function RelationTableActions({ appearance, expanded, pick, create, attac
   const action = expanded ? appearance : { ...appearance, ...relationHeadingSize }
   if (!create) return <ButtonControl className={expanded ? undefined : 'relation-heading-action'}
     appearance={{ ...action, variant: action.variant === 'none' ? 'ghost' : action.variant }}
-    leading={<IconLink />} label={attachLabel} onClick={pick} />
+    leading={<IconLink className="size-full" />} label={attachLabel} onClick={pick} />
   const segment = expanded
     ? { ...action, variant: 'subtle' as const }
     : { ...action, variant: 'ghost' as const, border: { ...action.border, alpha: 0 } }

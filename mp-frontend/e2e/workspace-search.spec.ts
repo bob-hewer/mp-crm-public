@@ -83,6 +83,8 @@ test('local search filters only the live list while sidebar search previews all 
   })
   await trigger.click()
   await expect(box).toBeFocused()
+  await expect(group).toHaveCSS('outline-style', 'solid')
+  await expect(search.locator('.control-frame').first()).toHaveCSS('outline-style', 'none')
   await expect(list).toBeHidden()
   await expect(search).toHaveCSS('width', '256px')
   expect(await motion.jsonValue()).toContain('width')

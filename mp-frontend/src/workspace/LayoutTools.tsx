@@ -153,7 +153,7 @@ export function RelationTableMenu(props: ColumnOptionsProps) {
   const { t, action } = useLabels(props.dark)
   const label = t('relatedTableOptions')
   return <TableDialogHost><ActionMenu label={label} appearance={action} ellipsis trigger={<MoreButton aria-label={label}
-    className={props.expanded ? undefined : 'h-control-sm rounded-md relation-heading-action'} />}
+    compact={!props.expanded} className={props.expanded ? undefined : 'relation-heading-action'} />}
     items={[{ id: 'columns', content: <ColumnOptions {...props} /> }]} /></TableDialogHost>
 }
 
@@ -306,7 +306,7 @@ export function LayoutFieldActions(props: FieldActionsProps) {
       (table && widget.settings?.[name]?.relationView === 'table' ? 'top-control-md' : 'top-0')}>
       <TableDialogHost><DropdownMenu modal={false}>
         <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton data-layout-menu="field" aria-label={t('fieldMenu') + ' · ' + caption}
-          className="h-control-xs w-icon-md" />} />
+          compact />} />
         <DropdownMenuContent container={portal} align="end" expandFrom="vertical" data-layout-tools="field" finalFocus={() => editor.current ?? true}>
           <DropdownMenuItem onClick={start}>
             <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
@@ -429,7 +429,7 @@ export function LayoutTools(props: LayoutToolsProps) {
   return <>
     <TableDialogHost><DropdownMenu modal={false} open={open} onOpenChange={show}>
       <DropdownMenuTrigger data-ellipsis-trigger="" render={<MoreButton aria-label={caption} data-layout-menu={kind}
-        className={'h-control-sm me-1' + (table ? ' rounded-md relation-heading-action' : '')} />} />
+        compact className={'me-1' + (table ? ' relation-heading-action' : '')} />} />
       <DropdownMenuContent container={portal} align="end" expandFrom="vertical" aria-label={caption} data-layout-tools={kind}>
         {!table && (wide || widget.widget === 'fields' || widget.widget === 'relations') && <RelatedVisibleFields dark={dark}
           schema={schema} exclude={wide ? placed : undefined} localOnly={fieldSource.widget === 'relations'}

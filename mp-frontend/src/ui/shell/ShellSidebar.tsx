@@ -145,7 +145,7 @@ export function ShellSidebar({
             {!compact && <MenuSlot group={group} compact={compact} className="group/section mb-1 flex min-h-6 items-center justify-between gap-1"
               preview={<span className={heading}>{group.label}</span>}>
               <h2 tabIndex={group.place && !group.fixed ? 0 : undefined} className={`${heading} ${group.actions
-                ? 'me-6 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.editor ?? group.label}</h2>
+                ? 'me-8 menu-idle:me-0' : ''} ${group.editor ? 'flex-1' : ''}`}>{group.editor ?? group.label}</h2>
               {group.actions && <div data-menu-actions="" className="absolute inset-y-0 end-1 flex items-center menu-idle:opacity-0">
                 {group.actions}
               </div>}
@@ -191,7 +191,7 @@ export function ShellSidebar({
                   ${padding} ${itemSize} ${actions && !compact && !row.layoutId ? 'pe-7!' : ''} ${active || 'hover:bg-(--shell-menu-hover)'}`
                 const content = <>
                   {!compact && <span className={`truncate ${actions && row.layoutId && expanded === undefined
-                    ? 'me-5 menu-idle:me-0' : ''}`}>{label}</span>}
+                    ? 'me-7 menu-idle:me-0' : ''}`}>{label}</span>}
                   {expanded !== undefined && <IconChevronDown aria-hidden
                     className={`shrink-0 motion-safe:transition-transform ${compact ? 'absolute end-0 bottom-0 size-3' : 'ms-auto size-icon-sm'}
                       ${actions && !compact ? 'invisible menu-idle:visible' : ''} ${expanded ? '' : '-rotate-90'}`} />}

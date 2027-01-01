@@ -125,7 +125,6 @@
   "backup.warningGroup.access": "Доступ и данные",
   "backup.warningGroup.settings": "Настройки и поведение",
   "backup.warningGroup.appearance": "Оформление",
-  "backup.warningHint": "Заголовок показывает число причин, счётчик рядом с причиной — число срабатываний. Нажмите на счётчик со стрелкой, чтобы увидеть подробности. Одинаковые строки показаны один раз.",
   "backup.occurrences": "Срабатываний",
   "backup.examples": "Подробности из архива",
   "backup.showMore": "Показать ещё",

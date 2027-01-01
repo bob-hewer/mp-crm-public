@@ -78,7 +78,7 @@ export function usePublishedActions(enabled: boolean) {
 function launchCommand(item: PublishedAction, hint: string, disabled: boolean, run: (label: string) => void) {
   const label = item.button?.label || item.label
   return {
-    id: 'action-' + item.key, label, button: item.button, icon: actionIcon(item.button),
+    id: 'action-' + item.key, label, button: item.button, color: item.button?.color, icon: actionIcon(item.button),
     disabled: disabled || item.disabled, hint: item.disabled ? hint : undefined,
     onClick: () => { if (!disabled && !item.disabled) run(label) },
   }
@@ -259,18 +259,20 @@ export function useListCommands({ dark, checked, matching, ready }: Pick<ListScr
   })
   const excessive = !!checked && checked.size > 200
   const disabled = !!checked && (!ready || !checked.size || excessive)
+  const commands = visible.map(item =>
+    launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy, title => {
+      const ids = checked && Array.from(checked.keys())
+      direct.launch(item, ids ?? [], () => pick({ title, action: item, ids }))
+    }))
   return {
+    commands,
     canSelect: available.some(item => item.scope !== 'object'),
     rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item =>
       launchCommand(item, i18n._('workflows.noSubscribers'), !ready || direct.busy,
         title => direct.launch(item, [id], () => pick({ title, action: item, ids: [id] })))) : undefined,
     buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
       className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
-      <LaunchControls dark={dark} commands={visible.map(item =>
-        launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy, title => {
-          const ids = checked && Array.from(checked.keys())
-          direct.launch(item, ids ?? [], () => pick({ title, action: item, ids }))
-        }))} />
+      <LaunchControls dark={dark} commands={commands} />
     </div>,
     controls: <>
       {direct.feedback}

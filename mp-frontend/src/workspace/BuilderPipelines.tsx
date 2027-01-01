@@ -1,8 +1,8 @@
+import { RowActionMenu } from '../ui/ActionMenu'
 import { IconArrowLeft, IconEdit, IconPlus } from '@tabler/icons-react'
 import { createContext, useContext } from 'react'
 import { createPortal } from 'react-dom'
 import { ButtonControl } from '../ui/ActionControls'
-import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
 import { useBuilderSearch } from './BuilderCatalog'
 import { useBuilderLabels } from './BuilderFields'
@@ -20,7 +20,7 @@ export function PipelineDirectory({ dark, object, rows, open, add, rename }: {
   add?: () => void
   rename?: (row: PipelineRow) => void
 }) {
-  const { b, action, primary } = useBuilderLabels(dark)
+  const { b, primary } = useBuilderLabels(dark)
   const { t, locale } = usePipelineLabels(dark)
   const toolbar = useContext(PipelineToolbar)
   const { query, control } = useBuilderSearch(dark, 'object.' + object + '.pipelines')
@@ -32,17 +32,16 @@ export function PipelineDirectory({ dark, object, rows, open, add, rename }: {
       {add && <ButtonControl label={t('addPipeline')} leading={<IconPlus />} appearance={primary} onClick={add} />}
     </div>
     <RecordTable data={matching} rowId={row => row.key} label={b('pipelineTab')} emptyLabel={t('emptyPipelines')}
+      pagination={{ dark, locale, criteria: pattern }}
+      rowActions={rename ? { label: t('pipelineActions'), floating: true, render: row =>
+        <RowActionMenu label={t('pipelineActions') + ' · ' + row.label} items={[
+          { id: 'rename', label: t('renamePipeline'), icon: <IconEdit />, onClick: () => rename(row) },
+        ]} /> } : undefined}
       onRowOpen={row => open(row.key)} columns={[
         { id: 'name', header: t('pipelineName'), accessorFn: row => row.label },
         { id: 'key', header: t('pipelineKey'), accessorFn: row => row.key },
         { id: 'stages', header: t('stages'), accessorFn: row => row.stages },
         { id: 'transitions', header: t('transitions'), accessorFn: row => row.transitions },
-        ...rename ? [{ id: 'actions', header: t('pipelineActions'), cell: ({ row }: { row: { original: PipelineRow } }) =>
-          <div className="flex justify-end">
-            <Hint content={t('renamePipeline')} trigger={
-              <ButtonControl label={t('renamePipeline') + ' · ' + row.original.label} leading={<IconEdit />} iconOnly
-                appearance={{ ...action, size: 'sm' }} onClick={() => rename(row.original)} />} />
-          </div> }] : [],
       ]} />
   </section>
 }

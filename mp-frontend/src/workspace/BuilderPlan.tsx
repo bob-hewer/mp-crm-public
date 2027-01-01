@@ -3,26 +3,33 @@ import { useCallback, useEffect, useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { indexes } from './BuilderIndexes'
-import { computed, type Definition, type Publication } from './builder-model'
+import type { Definition, Publication } from './builder-model'
 import { run } from './jobs-model'
 import { quiet, useSubject } from './runtime'
 
 const plan = run.extend({ kind: z.literal('schema_plan') })
 
-// Offer the asynchronous option for stored calculations and new indexes
-// on an existing object. Go decides whether the whole transition is safe.
+export function calculationChanged(source: Definition, next: Definition) {
+  const fields = new Set([...Object.keys(source.fields ?? {}), ...Object.keys(next.fields ?? {})])
+  for (const key of fields) {
+    const before = source.fields?.[key]?.settings
+    const after = next.fields?.[key]?.settings
+    if (before === after) continue
+    const keys = ['formula', 'materialized', 'expressionTemplate', 'calculation']
+    if (before?.formula || after?.formula) keys.push('currency')
+    if (keys.some(name => JSON.stringify(before?.[name]) !== JSON.stringify(after?.[name]))) return true
+  }
+  return false
+}
+
+// The background switch belongs to indexes. A calculation edit in the
+// same draft must still finish before the editor accepts another change.
 export function preparationAvailable(source: Definition, next: Definition) {
-  if (source.settings?.archived || next.settings?.archived ||
+  if (source.settings?.archived || next.settings?.archived || calculationChanged(source, next) ||
     JSON.stringify(source.relations) !== JSON.stringify(next.relations)) return false
-  let stored = false
   for (const [key, field] of Object.entries(next.fields ?? {})) {
     const old = source.fields?.[key]
-    if (old && old.type !== field.type || !!old?.settings?.archived !== !!field.settings?.archived) return false
-    if (!old && !computed.has(field.type ?? '')) return false
-    if (computed.has(field.type ?? '') && field.settings?.materialized === true) {
-      const calculation = field.type === 'expression' ? 'expressionTemplate' : 'calculation'
-      if (!old?.settings?.materialized || JSON.stringify(field.settings[calculation]) !== JSON.stringify(old.settings[calculation])) stored = true
-    }
+    if (!old || old.type !== field.type || !!old.settings?.archived !== !!field.settings?.archived) return false
   }
   const previous = indexes.safeParse(source.settings?.indexes ?? {}).data
   const proposed = indexes.safeParse(next.settings?.indexes ?? {}).data
@@ -38,7 +45,7 @@ export function preparationAvailable(source: Definition, next: Definition) {
     if (!old || index.dedup && !old.dedup) added = true
     byField.delete(index.field)
   }
-  return !byField.size && (stored || added)
+  return !byField.size && added
 }
 
 // Remember only the job identity in the submitting tab. The owner endpoint

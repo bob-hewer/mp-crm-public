@@ -121,6 +121,16 @@ it('keeps entry and elapsed time in the clock log only, with no extra fetch', as
   expect(calls).toHaveBeenCalledOnce()
 })
 
+it('omits cancellation on a draft with a single outcome preceding the start', () => {
+  const minimal = { ...graph, failure: undefined, stages: ['won', 'start'], startActions: ['won'] }
+  render(<I18nProvider i18n={createI18n(['en'])}>
+    <DraftPipelineStrip dark={false} schema={schema} graph={minimal} />
+  </I18nProvider>)
+  expect(screen.getByRole('button', { name: 'start' })).toHaveAttribute('aria-current', 'step')
+  expect(screen.getByRole('button', { name: 'Complete' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+})
+
 it('uses the selected pipeline on an unsaved draft without requesting or enabling transitions', () => {
   const calls = vi.fn()
   vi.stubGlobal('fetch', calls)

@@ -5,6 +5,7 @@ import type enPipelines from '../../resources/i18n/en/pipelines.json'
 import { factoryMessages, translatedOverride } from '../i18n'
 import { request, requestRaw, type RecordValues } from '../records'
 import { englishOptionName, optionKey, type CatalogOption } from '../ui/catalog-model'
+import { stagePlan, type StageRoles } from './pipeline-stages'
 import { factoryCaptions, factoryFieldCaption, localizedFieldCaption, localizedObjectCaptions, objectKey, type FieldInfo } from './schema'
 
 const property = z.object({
@@ -349,7 +350,7 @@ export function existingFieldKeys(source: Definition, item?: ObjectSummary) {
 export function newField() {
   return {
     key: '', label: '', type: 'short_text', required: false, when: '', options: [] as CatalogOption[], catalog: '',
-    pipeline: false, reopen: false, moves: new Map<string, string[]>(), target: '', targets: [] as string[],
+    pipeline: false, stageRoles: {} as StageRoles, reopen: false, moves: new Map<string, string[]>(), target: '', targets: [] as string[],
     cascade: false, inverse: '', mode: 'none',
     settings: {} as Settings,
   }
@@ -409,6 +410,10 @@ export function formulaSource(settings: Settings) {
   return typeof source === 'string' ? source : ''
 }
 
+export function missingFormulaCurrency(type: string, settings: Settings) {
+  return type === 'currency' && objectValue(settings.formula).enabled === true && !settings.currency
+}
+
 export function missingFormula(settings: Settings) {
   return objectValue(settings.formula).enabled === true && !formulaSource(settings).trim()
 }
@@ -452,16 +457,16 @@ export function fieldProblem(field: DraftField, fields: DraftField[], existing: 
     if (!options.length || new Set(options.map(item => item.key)).size !== options.length) return 'invalidOptions'
     if (options.some(item => !optionKey.test(item.key))) return 'optionKeyHint'
     if (options.some(item => !item.label || [...item.label].length > 120)) return 'optionLabelHint'
-    if (field.pipeline && options.length < 3) return 'shortPipeline'
-    if (field.pipeline && field.moves.size) {
-      const keys = options.map(option => option.key)
-      const active = new Set(keys.slice(0, -2))
-      const reachable = new Set([keys[0]])
+    if (field.pipeline) {
+      const plan = fieldStagePlan(field)
+      if (!plan) return 'shortPipeline'
+      const keys = plan.stages.map(stage => stage.key)
+      const reachable = new Set([plan.start])
       for (const [from, destinations] of field.moves) {
-        if (!active.has(from) || destinations.some(key => key === from || !keys.includes(key))) return 'invalidMoves'
+        if (!plan.destinations.has(from) || destinations.some(key => key === from || !keys.includes(key))) return 'invalidMoves'
       }
       for (const from of reachable) {
-        if (active.has(from)) for (const to of destinations(field, keys, from)) reachable.add(to)
+        for (const to of plan.destinations.get(from) ?? []) reachable.add(to)
       }
       if (reachable.size !== keys.length) return 'unreachable'
     }
@@ -472,20 +477,9 @@ export function fieldProblem(field: DraftField, fields: DraftField[], existing: 
   return taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
 }
 
-export function destinations(field: DraftField, keys: string[], from: string) {
-  return field.moves.get(from) ?? [keys[keys.indexOf(from) + 1], keys[keys.length - 1]]
-}
-
-function pipeline(field: DraftField, keys: string[]) {
-  const stages = keys.map((key, index) => {
-    const kind = index === 0 ? 'start' : index === keys.length - 1 ? 'failure' :
-      index === keys.length - 2 ? 'success' : 'normal'
-    return { key, kind }
-  })
-  const transitions = stages.slice(0, -2).flatMap(({ key: from }) =>
-    destinations(field, keys, from).map(to => ({ from, to })))
-  if (field.reopen) transitions.push(...keys.slice(-2).map(from => ({ from, to: keys[0] })))
-  return { field: field.key, stages, transitions }
+export function fieldStagePlan(field: DraftField) {
+  const keys = field.options.filter(option => option.active !== false).map(option => option.key)
+  return stagePlan(keys, field.stageRoles, field.moves, field.reopen)
 }
 
 export function compileFields(source: Definition, label: string | undefined, added: DraftField[]) {
@@ -505,7 +499,8 @@ export function compileFields(source: Definition, label: string | undefined, add
       config.options = options
       if (field.pipeline) {
         delete config.allowCustomOptions
-        settings.pipeline = pipeline(field, options.map(option => option.key))
+        const plan = fieldStagePlan(field)
+        if (plan) settings.pipeline = { field: field.key, stages: plan.stages, transitions: plan.transitions }
       }
     }
     if (relationType(field.type)) relations[field.key] = {

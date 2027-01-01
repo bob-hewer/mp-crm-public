@@ -3,7 +3,8 @@ import { IconChevronDown, IconDotsVertical, IconPlus, type Icon } from '@tabler/
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEventHandler, type ReactNode, type Ref } from 'react'
 import { TabsList, TabsTrigger } from '../components/ui/tabs'
 import { ButtonControl } from './ActionControls'
-import { ActionMenu, darkEllipsisSurface, type ActionMenuEntry, type Command } from './ActionMenu'
+import { ActionMenu, commandGroups, darkEllipsisSurface, type ActionMenuEntry, type Command } from './ActionMenu'
+import { pillCapsule, tabCapsule, tabFill, tabSlide } from './tab-appearance'
 import { Hint } from './Hint'
 import { colorTransition } from './button-preview'
 import { defaultAppearance } from './control-appearance'
@@ -68,7 +69,7 @@ export const SortingTabsContext = createContext(false)
 // Maia paints the active trigger. Share its surface with the sliding Base UI
 // indicator so dragging can carry that same fill without leaving a copy behind.
 const fills = {
-  neutral: 'bg-background dark:bg-input/30 inset-ring-(length:--shell-tab-line) inset-ring-(--shell-tab-active)/20 dark:inset-ring-(--shell-tab-active)/60',
+  neutral: tabFill,
   primary: 'bg-primary',
 }
 const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
@@ -139,7 +140,7 @@ export function ViewTabMenu({ menu, dark }: { menu: TabMenu; dark: boolean }) {
 }
 
 export function ViewTabList({
-  ref, barRef, calendarRef, label, add, menu, menuRef, overflow, reveal, tools, endActions, children,
+  ref, barRef, calendarRef, label, add, menu, menuRef, overflow, reveal, tools, endActions, adaptive, children,
   variant = 'subtle-pill', tone = 'neutral', dark = false, ...attributes
 }: {
   ref?: Ref<HTMLDivElement>
@@ -154,10 +155,64 @@ export function ViewTabList({
   menuRef?: Ref<HTMLDivElement>
   overflow?: { label: string; items: readonly Command[] }
   tools?: ReactNode
+  adaptive?: {
+    label: string
+    actions: { command: Command; control?: ReactNode }[]
+    exchange?: { commands: Command[]; control: ReactNode }
+  }
   endActions?: ReactNode
   reveal?: string
   children: ReactNode
 }) {
+  const group = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState({ count: Infinity, exchange: true })
+  const slots = adaptive?.actions.filter(item => item.control) ?? []
+  const slotIds = slots.map(item => item.command.id).join(' ')
+  const hasExchange = !!adaptive?.exchange
+  const responsive = !!adaptive
+  useLayoutEffect(() => {
+    const row = group.current
+    const bar = row?.parentElement
+    if (!row || !bar) return
+    // Keep the tab strip and its menu usable next to a docked card.
+    // Measure hidden controls too so expanding never depends on the last fit.
+    const elements = Array.from(row.children) as HTMLElement[]
+    const fixed = elements.pop()!
+    const exchange = hasExchange ? elements.pop() : undefined
+    const measure = () => {
+      const style = getComputedStyle(bar)
+      const width = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      if (!width) return
+      const gap = parseFloat(getComputedStyle(row).columnGap) || 0
+      let free = width - Math.min(224, width * .65) - (parseFloat(style.columnGap) || 0)
+      if (fixed.offsetWidth) free -= fixed.offsetWidth + gap
+      const showExchange = !!exchange && width >= 320 && exchange.offsetWidth <= free
+      if (exchange && !showExchange) free = 0
+      if (showExchange) free -= exchange.offsetWidth + gap
+      let count = 0
+      for (const item of elements) {
+        if (item.offsetWidth > free) break
+        free -= item.offsetWidth + gap
+        count++
+      }
+      setFit(old => old.count === count && old.exchange === showExchange ? old : { count, exchange: showExchange })
+    }
+    const observer = new ResizeObserver(measure)
+    for (const element of [bar, fixed, ...elements, exchange]) if (element) observer.observe(element)
+    measure()
+    return () => observer.disconnect()
+  }, [slotIds, hasExchange, responsive])
+  if (adaptive) {
+    const collapsed = new Set(slots.slice(fit.count))
+    const items = commandGroups<ActionMenuEntry>([...menu?.items ?? []],
+      !fit.exchange && adaptive.exchange ? adaptive.exchange.commands : [],
+      adaptive.actions.filter(item => !item.control || collapsed.has(item)).map(item => item.command))
+    if (items.length) menu = { ...menu, label: menu?.label ?? adaptive.label, items }
+  }
+  const slot = (key: string, control: ReactNode, hidden: boolean) => <div key={key} inert={hidden}
+    className={'flex w-max shrink-0 items-center gap-1 empty:hidden ' + (hidden ? 'invisible absolute end-0' : '')}>
+    {control}
+  </div>
   const subtle = variant === 'subtle-pill'
   const sorting = useContext(SortingTabsContext)
   const strip = useRef<HTMLDivElement>(null)
@@ -165,7 +220,8 @@ export function ViewTabList({
   useLayoutEffect(() => {
     const list = strip.current
     const tab = list?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.parentElement
-    if (!reveal || !tab || !list) return
+    // An empty string selects All in the relation picker.
+    if (reveal === undefined || !tab || !list) return
     // Reveal the tab without scrolling an ancestor card or page.
     const scroll = () => {
       if (list.scrollWidth <= list.clientWidth) return
@@ -185,7 +241,7 @@ export function ViewTabList({
     ? '@max-[28rem]:h-auto @max-[28rem]:flex-wrap @max-[28rem]:gap-y-0'
     : '@max-[18rem]:h-auto @max-[18rem]:flex-wrap @max-[18rem]:gap-y-0'
   const narrowTabs = [
-    endActions && (subtle
+    endActions && !adaptive && (subtle
       ? '@max-[28rem]:h-(--shell-tab-height) @max-[28rem]:flex-1 @max-[28rem]:min-w-[min(9rem,100%)]'
       : '@max-[18rem]:h-(--shell-tab-height) @max-[18rem]:flex-1 @max-[18rem]:min-w-[min(6rem,45cqw)]'),
     calendarRef && '@max-[62rem]:h-(--shell-tab-height) @max-[62rem]:flex-1 @max-[62rem]:max-w-max',
@@ -194,16 +250,15 @@ export function ViewTabList({
   const appearance = commandAppearance(dark)
   const addButton = add && <ButtonControl label={add.label} iconOnly leading={<IconPlus />} appearance={appearance}
     onClick={'onClick' in add ? add.onClick : undefined} disabled={add.disabled} className={commandSize} />
-  const capsule = 'rounded-full bg-(--pill-fill) p-[3px] [--pill-fill:color-mix(in_srgb,var(--shell-tab-bg),var(--color-content)_6%)]'
   const tabs = (
     <TabsList ref={strip} activateOnFocus aria-label={label}
-      className={`relative isolate flex h-full min-w-0 max-w-full justify-start gap-(--shell-tab-gap) overflow-x-auto text-inherit group-data-horizontal/tabs:h-full
-        ${subtle ? 'w-auto bg-transparent p-0' : narrowTabs}`}>
+      className={`relative isolate flex h-full min-w-0 max-w-full justify-start gap-(--shell-tab-gap) overflow-x-auto [scrollbar-width:none] text-inherit group-data-horizontal/tabs:h-full
+        ${subtle ? 'w-auto bg-transparent p-0' : pillCapsule + ' ' + narrowTabs}`}>
       {/* During a drag dnd-kit positions the tab outside its layout slot. Let
           the tab carry its fill, then measure the indicator in its new slot. */}
       {!sorting && <Tabs.Indicator data-tab-pill="" className={`pointer-events-none absolute top-(--active-tab-top) left-0
         h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full ${fills[tone]}
-        motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out`} />}
+        ${tabSlide}`} />}
       <TabTone value={tone}>{children}</TabTone>
     </TabsList>
   )
@@ -211,14 +266,14 @@ export function ViewTabList({
     <div ref={barRef} {...attributes} className={`flex min-w-0 max-w-full shrink-0 items-center gap-(--shell-tab-gap) text-sm text-(color:--shell-tab-text)
       @max-[36rem]:has-[[data-shell=search]]:flex-wrap @max-[36rem]:has-[[data-shell=search]]:h-auto
       @max-[36rem]:has-[[data-shell=search]]:gap-y-0 @max-[36rem]:has-[[data-shell=search]]:[&>:first-child]:h-(--shell-tab-height)
-      ${endActions ? narrowBar : ''}
+      ${endActions && !adaptive ? narrowBar : ''}
       ${calendarRef ? '@max-[62rem]:h-auto @max-[62rem]:flex-wrap @max-[62rem]:gap-y-0' : ''}
       ${tools ? '@max-2xl:h-auto @max-2xl:flex-wrap @max-2xl:gap-y-0' : ''}
       ${variant === 'pill' ? 'h-control-lg' : 'h-(--shell-tab-height) px-[min(var(--shell-tab-gutter),6cqw)]'}`}>
       {/* Commands are siblings of the capsule and stay visible when names scroll. */}
       {subtle ? (
         <div className={`flex h-full min-w-0 max-w-max items-center gap-1 ${narrowTabs}`}>
-          <div className={`h-[calc(100%-6px)] min-w-0 ${capsule}`}>{tabs}</div>
+          <div className={`h-[calc(100%-6px)] min-w-0 ${tabCapsule}`}>{tabs}</div>
           {overflow && <ActionMenu {...overflow} placement={{ side: 'bottom', align: 'start' }} appearance={appearance}
             trigger={<ButtonControl label={overflow.label} appearance={appearance} iconOnly leading={<IconChevronDown />}
               className={commandSize} />} />}
@@ -237,7 +292,13 @@ export function ViewTabList({
       {tools && <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1 @max-2xl:order-last @max-2xl:basis-full @max-2xl:justify-end @max-2xl:pb-1">
         {tools}
       </div>}
-      {endActions && <div className={`flex shrink-0 items-center gap-1 empty:hidden
+      {adaptive && <div ref={group} role="group" aria-label={adaptive.label}
+        className="relative ms-auto flex shrink-0 items-center gap-1">
+        {slots.map(({ command, control }, i) => slot(command.id, control, i >= fit.count))}
+        {adaptive.exchange && slot('exchange', adaptive.exchange.control, !fit.exchange)}
+        {slot('primary', endActions, false)}
+      </div>}
+      {endActions && !adaptive && <div className={`flex shrink-0 items-center gap-1 empty:hidden
         has-[[data-shell=search]]:shrink has-[[data-shell=search]]:[&>button]:shrink-0
         @max-[36rem]:has-[[data-shell=search]]:basis-full @max-[36rem]:has-[[data-shell=search]]:flex-wrap
         @max-[36rem]:has-[[data-shell=search]]:justify-end @max-[36rem]:has-[[data-shell=search]]:py-1 ${tools ? 'ms-1 @max-2xl:ms-auto' : 'ms-auto'}

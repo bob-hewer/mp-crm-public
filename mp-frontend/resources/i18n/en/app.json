@@ -39,7 +39,7 @@
   "auth.expiredAttempt": "Could not verify this sign-in attempt. Please sign in again.",
   "auth.invitationRequired": "Registration now requires an invitation. Contact your administrator.",
   "auth.unavailable": "Sign-in service unavailable",
-  "auth.retryHint": "Your page is saved. Try connecting again.",
+  "auth.retryHint": "Try refreshing the page.",
   "auth.retry": "Retry",
   "auth.invalidCredentials": "The login or password is incorrect.",
   "auth.invalidInvitation": "This invitation is no longer valid. Request a new invitation.",

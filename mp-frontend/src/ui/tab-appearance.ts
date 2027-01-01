@@ -1,0 +1,6 @@
+const capsule = 'rounded-full p-[3px] bg-(--pill-fill) [--pill-fill:color-mix(in_srgb,var(--pill-base),var(--color-content)_13%)]'
+export const tabCapsule = capsule + ' [--pill-base:var(--shell-tab-bg)] dark:[--pill-fill:color-mix(in_srgb,var(--pill-base),var(--color-content)_6%)]'
+export const pillCapsule = capsule + ' [--pill-base:var(--color-surface)] dark:[--pill-fill:var(--color-maia-muted)]'
+export const choiceCapsule = capsule + ' [--pill-base:var(--choice-track,var(--color-surface))] dark:[--pill-fill:var(--pill-base)]'
+export const tabFill = 'bg-background dark:bg-input/30 inset-ring-(length:--shell-tab-line) inset-ring-(--shell-tab-active)/20 dark:inset-ring-(--shell-tab-active)/60'
+export const tabSlide = 'motion-safe:transition-[translate,width] motion-safe:duration-200 motion-safe:ease-out'

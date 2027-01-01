@@ -1,8 +1,8 @@
 import { PointerSensor, type useDraggable } from '@dnd-kit/react'
 
-// Show the closed hand as soon as the sensor accepts a press, including the
-// interval before activation. Once dragging, dnd-kit captures on document.body.
+// Sortable surfaces grab on press. Menu links remain clickable until activation.
 export class GrabbingPointer extends PointerSensor {
+  protected grabOnPress = true
   private root?: HTMLElement
 
   protected override handlePointerDown(
@@ -12,8 +12,13 @@ export class GrabbingPointer extends PointerSensor {
     super.handlePointerDown(event, source, options)
     if (!this.controller || this.root) return
     this.root = event.target.ownerDocument.documentElement
-    this.root.setAttribute('data-pointer-grabbing', '')
+    if (this.grabOnPress) this.root.setAttribute('data-pointer-grabbing', '')
     this.root.ownerDocument.defaultView?.addEventListener('blur', this.handleCancel)
+  }
+
+  protected override handleStart(source: ReturnType<typeof useDraggable>['draggable'], event: PointerEvent) {
+    super.handleStart(source, event)
+    if (!this.manager.dragOperation.status.idle) this.root?.setAttribute('data-pointer-grabbing', '')
   }
 
   protected override cleanup() {

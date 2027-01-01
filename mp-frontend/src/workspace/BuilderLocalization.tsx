@@ -111,6 +111,7 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
     </ViewTabList>
     <div className="shell-inset shell-inset-top flex items-end gap-2 overflow-x-auto pb-2">
       <div className="min-w-48 max-w-80 flex-1"><Choice dark={dark} label={label('section')} items={sections} value={selected ?? ''}
+        description={!matches && category !== 'objects' ? label('syntax') : undefined}
         display={id => {
           const item = category === 'objects' && data.objects.find(item => item.key === id)
           return item ? caption(item) + ' · ' + id : id
@@ -132,7 +133,6 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
           {row.id} · {text(row)}{row.category === 'objects' && !row.object && ' · ' + row.section}
         </Button>)}
       </div> : <>
-        {category !== 'objects' && <p className="mb-2 text-sm text-muted">{label('syntax')}</p>}
         {rows.length > pageSize && <div className="mb-2 flex items-center gap-2">
           <ButtonControl appearance={action} label={t('back')} disabled={!offset} onClick={() => go(offset / pageSize - 1)} />
           {offset + 1}–{Math.min(offset + pageSize, rows.length)} / {rows.length}

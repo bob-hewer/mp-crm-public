@@ -8,7 +8,7 @@ Send the normal `POST /api/web/admin/metadata` body with `"background": true`. T
 
 A valid request returns **202 Accepted**, the owner's job summary with `kind: "schema_plan"`, and a `Location` header such as `/api/web/jobs/70fad42a-b587-4e88-9baa-690c79cc6407`. Save that URL. An identical submission by the same owner while the job remains active returns the existing job. Poll `GET` on that URL with the owner's session.
 
-In the field manager, **Update all** saves an edited stored calculation and submits that change through this same background plan. The action is available when the edited formula or storage setting qualifies for a rebuild; ordinary field saves retain their existing publication behavior. The editor stays open while the job runs; it shows a non-blocking status, then refreshes automatically on success. It does not show a separate job or publication page or require an acknowledgement. A failed or canceled job is reported in the editor, and the draft is not silently republished synchronously.
+The object manager offers background preparation for supported index additions. It reports job progress in the editor, resumes monitoring after a reload in the same tab and refreshes the catalog on success. A failed or canceled job leaves the draft available and requires another decision before publication. [Field edits](GO_METADATA.md) that change calculations use the ordinary synchronous publication path, even when background preparation is selected for indexes. The API still accepts eligible calculation plans from other clients.
 
 | State | Client action |
 | --- | --- |

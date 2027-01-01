@@ -1,7 +1,7 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordProjection, RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
-import { emptySchedule, localInstant, minutesBefore, taskReminder, zoneIssue, type ScheduleValue } from '../ui/card/schedule'
+import { emptySchedule, localInstant, minutesBefore, reminderKey, taskReminder, zoneIssue, type ScheduleValue, type TaskReminder } from '../ui/card/schedule'
 import { fieldVisible, options, type ScheduleParts, type Schema } from './schema'
 
 type Role = keyof ScheduleParts
@@ -44,8 +44,16 @@ export function taskTimers(source: TimerSource, value: ScheduleValue, zone: stri
   const reminder = editable('reminderMinutes', 'integer')
   const multipleReminders = reminder && editable('reminderOffsets', 'string_array')
   if (reminder) {
-    const extra = multipleReminders && Array.isArray(raw.reminderOffsets) ? raw.reminderOffsets.map(Number) : []
-    value.taskReminders = raw.reminderMinutes == null ? [] : [Number(raw.reminderMinutes), ...extra].map(taskReminder)
+    const extra = multipleReminders && Array.isArray(raw.reminderOffsets) ? raw.reminderOffsets : []
+    const entries = raw.reminderMinutes == null ? extra : [raw.reminderMinutes, ...extra]
+    value.taskReminders = entries.map((entry, id): TaskReminder => {
+      if (typeof entry === 'string' && entry.startsWith('day:')) return { id, kind: 'onDay', date: entry.slice(4) }
+      if (typeof entry === 'string' && entry.startsWith('at:')) {
+        const local = Temporal.Instant.from(entry.slice(3)).toZonedDateTimeISO(zone).toPlainDateTime()
+        return { id, kind: 'at', instant: entry.slice(3), date: local.toString({ smallestUnit: 'minute' }).replace('T', ' ') }
+      }
+      return taskReminder(Number(entry), id)
+    })
   }
   const units = editable('repeat', 'enum') && editable('repeatZone', 'short_text') ? choices('repeat') : []
   const recurrence = units.length ? {
@@ -71,13 +79,22 @@ export function taskTimers(source: TimerSource, value: ScheduleValue, zone: stri
     visible.delete('repeat')
     visible.delete('repeatZone')
   }
+  function reminders(rows: TaskReminder[]) {
+    let first: number | undefined
+    const rest: string[] = []
+    for (const row of rows) {
+      if (first === undefined && !('kind' in row)) first = minutesBefore(row)
+      else rest.push(reminderKey(row, zone))
+    }
+    return { first, rest }
+  }
   function changes(next: ScheduleValue) {
     const patch: RecordValues = {}
     if (reminder && next.taskReminders && value.taskReminders) {
-      const [first, ...rest] = next.taskReminders.map(minutesBefore)
-      const [previous, ...others] = value.taskReminders.map(minutesBefore)
+      const { first, rest } = reminders(next.taskReminders)
+      const { first: previous, rest: others } = reminders(value.taskReminders)
       if (first !== previous) patch.reminderMinutes = first ?? null
-      if (multipleReminders && rest.join() !== others.join()) patch.reminderOffsets = rest.length ? rest.map(String) : null
+      if (multipleReminders && rest.join() !== others.join()) patch.reminderOffsets = rest.length ? rest : null
     }
     const rule = next.recurrence
     const old = value.recurrence

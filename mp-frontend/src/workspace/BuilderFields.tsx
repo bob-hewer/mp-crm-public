@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { componentI18n } from '../i18n'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { FieldCatalog, catalogOptions } from './BuilderOptions'
@@ -13,9 +14,10 @@ import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } 
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { TaskFieldScope } from './TaskFieldScope'
 import {
-  computed, destinations, generated, setting, taskScopeProblem, withSetting,
+  fieldStagePlan, generated, missingFormulaCurrency, objectValue, setting, taskScopeProblem, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
+import { assignStageRole, initialRoles, initialStages, stageRoles, type StageRoles } from './pipeline-stages'
 import { useLabels } from './runtime'
 
 export function useBuilderLabels(dark: boolean) {
@@ -91,8 +93,26 @@ export function DraftRequired({ dark, field, conditions, update }: {
     <Toggle dark={dark} label={b('required')} checked={field.required} change={required => update({ required })} />
 }
 
+export function StageRoleFields({ dark, options, roles, change }: {
+  dark: boolean
+  options: { key: string; label: string }[]
+  roles: StageRoles
+  change: (roles: StageRoles) => void
+}) {
+  const { i18n } = useBuilderLabels(dark)
+  const labels = componentI18n(i18n.locale, 'pipelines')
+  const names = new Map(options.map(item => [item.key, item.label]))
+  return <div className="grid gap-2.5 @min-[34rem]:grid-cols-3">
+    {stageRoles.map(role => <Choice key={role} dark={dark} label={labels._(role)}
+      items={role === 'failure' ? ['$none', ...names.keys()] : [...names.keys()]}
+      display={key => key === '$none' ? labels._('none') : names.get(key) ?? key}
+      value={roles[role] ?? (role === 'failure' ? '$none' : '')}
+      change={key => change(assignStageRole(roles, role, key === '$none' ? undefined : key))} />)}
+  </div>
+}
+
 export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, maxHops, fieldTypes,
-  drafts, local, prepareBackground, canUpdateAll, allowPipeline, problem, conditions, apply, close, title }: {
+  drafts, local, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
   initial: DraftField
@@ -105,8 +125,6 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   drafts?: DraftField[]
   local: string[]
   catalogs: Manager['optionCatalogs']
-  prepareBackground?: () => void
-  canUpdateAll?: (field: DraftField, changed?: CatalogOption[]) => boolean
   allowPipeline: boolean
   problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
@@ -115,6 +133,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
 }) {
   const { action, b, i18n } = useBuilderLabels(dark)
   const [field, setField] = useState(initial)
+  const [catalogVersion, resetCatalog] = useState(0)
   const [changed, setChanged] = useState<CatalogOption[]>()
   const [blocked, setBlocked] = useState(false)
   const [checked, check] = useState(false)
@@ -122,37 +141,48 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const scoped = setting(objects.find(item => item.key === object), 'taskFieldScopes')?.editable
   const scopeIssue = taskScopeProblem(field.taskScope, field.settings, field.required || !!field.when)
   function update(patch: Partial<DraftField>) {
+    if ((field.pipeline || patch.pipeline) && (patch.options || patch.stageRoles)) {
+      const keys = new Set((patch.options ?? field.options).filter(o => o.active !== false).map(o => o.key))
+      const roles = { ...(patch.stageRoles ?? field.stageRoles) }
+      for (const role of stageRoles) if (!keys.has(roles[role] ?? '')) delete roles[role]
+      patch.stageRoles = roles
+      patch.moves = new Map([...field.moves]
+        .filter(([from]) => keys.has(from) && from !== roles.success && from !== roles.failure)
+        .map(([from, targets]) => [from, targets.filter(to => keys.has(to))]))
+    }
     setField({ ...field, ...patch, ...patch.settings?.hidden === true && { taskScope: undefined } })
+  }
+  function togglePipeline(pipeline: boolean) {
+    const labels = componentI18n(i18n.locale, 'pipelines')
+    const seed = pipeline && !field.options.length && !blocked
+    // CatalogChoices owns the unsaved entry. Only remount an empty editor.
+    if (seed) resetCatalog(previous => previous + 1)
+    const start = field.settings.defaultValue
+    const roles = typeof start === 'string' ? assignStageRole(field.stageRoles, 'start', start) : field.stageRoles
+    update({ pipeline, reopen: false, required: false, when: '',
+      ...seed ? { options: initialStages({ start: labels._('new'), normal: labels._('work'),
+        success: labels._('won'), failure: labels._('lost') }), stageRoles: initialRoles } :
+        { stageRoles: roles },
+      settings: withSetting(withSetting(field.settings, 'defaultValue', undefined), 'allowCustomOptions', undefined) })
   }
   const descriptor = fieldTypes.find(type => type.key === field.type)
   const configurable = descriptor?.properties?.find(p => p.path === '/settings/options')?.editable
   const options = configurable ?? (field.type === 'enum' || field.type === 'multi_enum')
   const entries = field.catalog ? changed ?? catalogOptions(catalogs[field.catalog]?.options ?? []) : field.options
-  const stages = field.pipeline ? entries : []
+  const stages = field.pipeline ? entries.filter(item => item.active !== false) : []
   const keys = stages.map(option => option.key)
-  const captions = Object.fromEntries(stages.map(item => [item.key, item.label]))
+  const captions = Object.fromEntries(stages.map(item => [item.key, optionLabel(item, i18n.locale)]))
+  const plan = field.pipeline && fieldStagePlan(field)
   const optionValues = options ? entries.map(item => ({ ...item, label: optionLabel(item, i18n.locale) })) : undefined
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
-  const calculationSetting = field.type === 'expression' ? 'expressionTemplate' : 'calculation'
-  const updateAllChanged = computed.has(field.type) && field.settings.materialized === true &&
-    (initial.type !== field.type || initial.settings.materialized !== true ||
-      JSON.stringify(field.settings[calculationSetting]) !== JSON.stringify(initial.settings[calculationSetting]))
-  const updateAllAllowed = updateAllChanged && !blocked && !scopeIssue && !issue &&
-    canUpdateAll?.(field, changed) === true
   const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings,
-    updateAll: computed.has(field.type) ? { disabled: !updateAllAllowed, onClick: () => {
-      check(true)
-      if (!updateAllAllowed) return
-      prepareBackground?.()
-      apply(field, changed)
-    } } : undefined,
-    update: settings => update({ settings }), object, objects, maxHops, fieldTypes, drafts, local, creating: true,
-    stage: field.pipeline, required: field.required || !!field.when }
+    update: settings => update({ settings, ...(objectValue(settings.formula).enabled === true && { required: false, when: '' }) }),
+    object, objects, maxHops, fieldTypes, drafts, local, creating: true, stage: field.pipeline }
   const catalog = catalogs[field.catalog]
   const requiredControl = !generated.has(field.type) && field.type !== 'image' && setting(summary, 'required')?.editable !== false &&
     <DraftRequired dark={dark} field={field} conditions={conditions} update={update} />
   return <FieldDialogFrame dark={dark} title={title} close={close} dirty={field !== initial || !!changed || blocked}
-    blocked={blocked || !!scopeIssue} save={() => {
+    blocked={blocked || !!scopeIssue || missingFormulaCurrency(field.type, field.settings)} save={() => {
       check(true)
       if (!issue && !blocked) apply(field, changed)
     }}>
@@ -166,7 +196,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
         setBlocked(false)
         const target = { ...summary, properties: fieldTypes.find(item => item.key === type)?.properties }
         const required = !generated.has(type) && type !== 'image' && setting(target, 'required')?.editable !== false
-        update({ type, options: [], settings: commonSettings(field.settings, target), catalog: '', pipeline: false, reopen: false, moves: new Map(),
+        update({ type, options: [], settings: commonSettings(field.settings, target), catalog: '', pipeline: false, stageRoles: {}, reopen: false, moves: new Map(),
           when: required ? field.when : '', required: required && field.required })
       }} />
     </FieldBasics>
@@ -174,7 +204,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
       change={taskScope => update({ taskScope })} />}
     {field.type === 'image' && <Choice dark={dark} label={b('imageMode')} items={['none', 'avatar', 'cover']}
       display={key => b(key === 'none' ? 'plainImage' : key)} value={field.mode} change={mode => update({ mode })} />}
-    {options && <FieldCatalog dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}
+    {options && <FieldCatalog key={catalogVersion} dark={dark} catalogs={catalogs} objects={objects} id={field.catalog}
       options={entries} onBlocked={setBlocked} select={field.pipeline || !setting(summary, 'optionSource')?.editable && field.type !== 'enum' && field.type !== 'multi_enum' ? undefined : catalog => {
         setChanged(undefined)
         const settings = withSetting(field.settings, 'defaultValue', undefined)
@@ -187,18 +217,17 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
           checked={field.settings.allowCustomOptions === true}
           change={value => update({ settings: withSetting(field.settings, 'allowCustomOptions', value) })} />}
       {field.type === 'enum' && allowPipeline && !field.catalog && <Toggle dark={dark} label={b('pipeline')} checked={field.pipeline}
-        change={pipeline => update({ pipeline, reopen: false, required: false, when: '',
-          settings: withSetting(withSetting(field.settings, 'defaultValue', undefined), 'allowCustomOptions', undefined) })} />}
+        change={togglePipeline} />}
       {field.pipeline && <Toggle dark={dark} label={b('reopen')} checked={field.reopen} change={reopen => update({ reopen })} />}
     </div>
-    {field.pipeline && <p className="text-sm text-muted">{b('pipelineHint')}</p>}
-    {field.pipeline && <CardSection dark={dark} title={b('editMoves')}>
+    {field.pipeline && <StageRoleFields dark={dark} roles={field.stageRoles} change={stageRoles => update({ stageRoles })}
+      options={keys.map(key => ({ key, label: captions[key] }))} />}
+    {plan && <CardSection dark={dark} title={b('editMoves')}>
       <div className="grid gap-3 pt-2">
-        {keys.length >= 3 && keys.every(Boolean) && new Set(keys).size === keys.length &&
-          keys.slice(0, -2).map(from => <CrmField key={from} standalone dark={dark} widthUnits="full"
+        {[...plan.destinations].map(([from, targets]) => <CrmField key={from} standalone dark={dark} widthUnits="full"
             fieldType="multi_enum" label={b('movesFrom') + ' ' + captions[from]}>
             {control => <MultiChoiceControl {...control} items={keys.filter(to => to !== from)} itemLabels={captions}
-              value={destinations(field, keys, from)} emptyLabel={b('noMoves')} removeLabel={b('remove')}
+              value={targets} emptyLabel={b('noMoves')} removeLabel={b('remove')}
               onValueChange={next => update({ moves: new Map(field.moves).set(from, next) })} />}
           </CrmField>)}
         <ButtonControl label={b('resetMoves')} appearance={action} disabled={!field.moves.size}
@@ -208,7 +237,7 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
     {descriptor && <BuilderParameters {...parameters} />}
     {descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={object} name={field.key} descriptor={descriptor}
       settings={{ ...field.settings, label: field.label, required: field.required || field.pipeline,
-        ...(optionValues && { options: optionValues }), ...(field.pipeline && keys.length && { defaultValue: keys[0] }) }} />}
+        ...(optionValues && { options: optionValues }), ...(field.pipeline && { defaultValue: field.stageRoles.start }) }} />}
     {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
   </FieldDialogFrame>
 }

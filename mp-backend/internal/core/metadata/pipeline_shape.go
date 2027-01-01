@@ -31,8 +31,8 @@ func pipelineShape() SettingShape {
 	graph := members{
 		"key": key, "assignee": key, "wip": limit, "perAssignee": limit,
 		"completeLabel": label, "cancelLabel": label,
-		"stages":      keyedArrayShape(stage, 3, 200, "key"),
-		"transitions": arrayShape(transition, 2, 2000),
+		"stages":      keyedArrayShape(stage, 2, 200, "key"),
+		"transitions": arrayShape(transition, 1, 2000),
 	}
 	alternative := objectShape(graph, "key", "stages", "transitions")
 	return objectShape(members{

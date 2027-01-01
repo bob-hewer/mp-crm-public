@@ -90,7 +90,7 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
     else onClose()
   }
   // Keep the body scrollable and the heading and actions in place.
-  const size = fullScreen ? 'h-full w-full' : wide ? 'w-[970px]' : 'w-[630px]'
+  const size = fullScreen ? 'h-full w-full' : wide ? 'w-[960px]' : 'w-[640px]'
   const panel = `@container flex min-h-0 max-h-full max-w-full flex-col ${fullScreen ? 'gap-2.5 p-1.25' : 'gap-6'} ${size}`
   const content = <>
     <DialogHeader className="shrink-0 flex-row items-center justify-between">

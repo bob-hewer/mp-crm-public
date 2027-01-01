@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
@@ -55,8 +56,25 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
 			}
 			if q.Scope == "digest" {
+				// A custom digest date can include a task without a deadline.
+				// Do not reveal hidden reminder settings through list membership.
 				required = append(required, "deadline")
-				plan.from += " AND o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
+				match := "o." + attr("deadline") + "<=" + addArg(&plan.args, t.evaluationTime) + "::timestamptz+interval '24 hours'"
+				for _, a := range t.cat.Attributes("Task") {
+					if a.Key != "reminderOffsets" {
+						continue
+					}
+					guard, err := t.visibleAt("Task", a, plan.mask, &plan.args)
+					if err != nil {
+						if errors.Is(err, records.ErrInvalid) {
+							break
+						}
+						return err
+					}
+					day := "day:" + t.evaluationTime.UTC().Format(time.DateOnly)
+					match += " OR (" + guard + " AND o." + attr(a.Key) + " ? " + addArg(&plan.args, day) + ")"
+				}
+				plan.from += " AND (" + match + ")"
 			}
 		case "overdue":
 			required = []string{"status", "deadline", "end"}

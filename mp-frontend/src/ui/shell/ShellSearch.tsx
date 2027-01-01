@@ -84,7 +84,7 @@ export function SearchDialog({ dark, locale, title, close, actions, children }: 
 }) {
   const t = useSearchLabels(locale)
   return <Modal open onClose={close} title={title}>
-    <div className="flex h-[min(var(--shell-search-max-height,30rem),85dvh)] w-[min(48rem,92vw)] flex-col gap-3 p-3">
+    <div className="flex h-[min(var(--shell-search-max-height,30rem),85dvh)] w-[min(48rem,92vw)] max-w-full flex-col gap-3">
       {/* Let the dialog focus the first interactive result or search field before the header buttons. */}
       {children}
       <div className="order-first flex items-center justify-between gap-2">

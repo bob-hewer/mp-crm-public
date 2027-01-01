@@ -19,9 +19,8 @@ export type FieldParameters = {
   dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   maxHops?: number
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
-  updateAll?: { disabled: boolean; onClick: () => void }
   optionValues?: Settings[string][]
-  object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean; required?: boolean
+  object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean
 }
 
 export function declaredMembers(field: FieldSummary, key: string) {
@@ -172,6 +171,7 @@ export function BuilderParameters(props: FieldParameters) {
   const regions = phoneRegions[i18n.locale === 'en' ? 'en' : 'ru']
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
+  const fixedCurrency = type === 'currency' && objectValue(settings.formula).enabled === true
   const flags = ['nullable', 'relativeDisplay', 'preserveEmpty'].filter(can)
   const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
@@ -193,10 +193,10 @@ export function BuilderParameters(props: FieldParameters) {
         return <TextEntry key={key} dark={dark} label={b(key)} required={false} value={String(value ?? '')}
           issue={invalid ? b('invalidLimit') : conflict ? b('fileLimits') : undefined} change={v => write(key, integer ? exactInteger(v) : v)} />
       })}
-      {can('currency') && <LocaleChoice dark={dark} label={b('fixedCurrency')} fallback={b('noFixedCurrency')}
+      {can('currency') && <LocaleChoice dark={dark} required={fixedCurrency} label={b('fixedCurrency')} fallback={b('noFixedCurrency')}
         items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
         value={typeof settings.currency === 'string' ? settings.currency : undefined} change={code => write('currency', code)} />}
-      {!settings.currency && can('defaultCurrency') && <LocaleChoice dark={dark}
+      {!fixedCurrency && !settings.currency && can('defaultCurrency') && <LocaleChoice dark={dark}
         label={i18n._('settings.defaultCurrency')} fallback={b('inheritLocale')}
         items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
         value={typeof settings.defaultCurrency === 'string' ? settings.defaultCurrency : undefined}

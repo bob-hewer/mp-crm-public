@@ -126,7 +126,6 @@ export function BackupWarnings({ warnings, dark, automatic = false }: { warnings
   return <section className="grid min-w-0 gap-3">
     <header>
       <h2 className="font-semibold">{automatic ? b('previousColumns') : b('warnings') + ' · ' + warnings.length}</h2>
-      {!automatic && warnings.some(item => item.count) && <p className="text-sm text-muted">{b('warningHint')}</p>}
     </header>
     {Object.entries(groups).map(([group, items]) => {
       if (!items.length) return null

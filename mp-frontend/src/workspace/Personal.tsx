@@ -263,7 +263,9 @@ function Inbox({ dark, csrfToken, close }: Panel) {
           {item => <>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap gap-2 text-xs">
-                <strong>{t(item.category)}</strong>
+                <strong>{item.category === 'task_digest'
+                  ? <Link to="/crm/tasks/digest" className="underline" onClick={close}>{t(item.category)}</Link>
+                  : t(item.category)}</strong>
                 <span className={item.readAt ? 'text-muted' : 'font-semibold text-content'}>{t(item.readAt ? 'readStatus' : 'newStatus')}</span>
                 <time className="text-muted" dateTime={item.createdAt}>{stamp.format(new Date(item.createdAt))}</time>
               </div>

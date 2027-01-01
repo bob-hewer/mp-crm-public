@@ -49,7 +49,6 @@ export function BookingBacklog({ dark, backlog, open }: {
   }, [])
   return <aside ref={panel} aria-label={t('bookingBacklog')} className="flex max-h-52 min-h-0 shrink-0 flex-col gap-2 md:max-h-none md:w-72">
     <h3 className="font-semibold">{t('bookingBacklog')}</h3>
-    {!!tasks.length && <p className="text-sm text-muted">{t('queueHint')}</p>}
     {backlog.isError ? <Alert dark={dark} tone="error" title={problem(backlog.error)} /> :
       backlog.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
         <RecordList readOnly label={t('bookingBacklog')} emptyLabel={t('queueEmpty')} data={tasks}

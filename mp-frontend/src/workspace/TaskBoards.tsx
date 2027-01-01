@@ -206,12 +206,26 @@ function ListBoards(props: Props) {
   const task = catalog.find(row => row.object === 'Task')
   const schema = taskFieldSchema(props.schema, taskFieldContext(scope, id))
   return <FieldSet usage="admin" locale={i18n.locale}>
-    {!!readable && (canCreate || id || visible.length > 0) && <div className="mb-2 flex flex-wrap items-end gap-2">
-      <div role="group" aria-label={b('taskBoard')} className="flex flex-wrap items-center gap-1">
+    {!!readable && (canCreate || id || visible.length > 0) && <div className="mb-2 flex min-w-0 items-center gap-2 overflow-x-auto">
+      <div role="group" aria-label={b('taskBoard')} className="flex shrink-0 items-center gap-1">
         {[undefined, ...visible].map(row => {
           const selected = row?.id === id
           const name = row ? String(row.values.name ?? t('record')) : b('allBoards')
-          return <div key={row?.id ?? 'all'} className="flex min-w-0 items-center">
+          return <div key={row?.id ?? 'all'} className="flex shrink-0 items-center"
+            ref={selected ? element => {
+              const strip = element?.parentElement?.parentElement
+              if (!element || !strip) return
+              const reveal = () => {
+                const rect = element.getBoundingClientRect()
+                const bounds = strip.getBoundingClientRect()
+                if (rect.left < bounds.left) strip.scrollLeft += rect.left - bounds.left
+                else if (rect.right > bounds.right) strip.scrollLeft += rect.right - bounds.right
+              }
+              const observer = new ResizeObserver(reveal)
+              observer.observe(strip)
+              reveal()
+              return () => observer.disconnect()
+            } : undefined}>
             <ButtonControl label={name} appearance={{ ...action, variant: selected ? 'subtle' : 'ghost', tone: 'content' }}
               ref={row && drag?.placement({ listId: byList ? scope : undefined, boardId: row.id }, selected ? undefined : () => select(row.id))}
               aria-pressed={selected} onClick={() => select(row?.id ?? 'all')} />

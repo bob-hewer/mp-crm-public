@@ -1,3 +1,5 @@
+import { RowActionMenu } from '../ui/ActionMenu'
+import { IconListDetails } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
@@ -8,9 +10,10 @@ import { CrmValue } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
+import { tablePageSize } from '../ui/records/TablePagination'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
-import { Navigation, projectedText, useOperations, type OperationsProps } from './Operations'
+import { projectedText, useCursorPages, useOperations, type OperationsProps } from './Operations'
 import { quiet, useSubject } from './runtime'
 import { objectKey } from './schema'
 
@@ -29,29 +32,30 @@ export function Audit({ dark }: OperationsProps) {
   const [detail, open] = useState<z.infer<typeof entry>>()
   const [draft, set] = useState(initial)
   const [filter, apply] = useState(initial)
-  const [pages, go] = useState<number[]>([])
+  const pages = useCursorPages()
+  const [size, setSize] = useState<number>(tablePageSize)
   const objectError = draft.object && !objectKey.safeParse(draft.object).success
   const invalid = (value: string) => !!value && !z.guid().lowercase().safeParse(value).success
-  const params = new URLSearchParams({ limit: '50' })
+  const params = new URLSearchParams({ limit: String(size) })
   if (filter.object) params.set('object', filter.object)
   if (filter.recordId) params.set('recordId', filter.recordId)
   if (filter.actorId) params.set('actorId', filter.actorId)
   if (filter.action !== 'all') params.set('action', filter.action)
-  if (pages.length) params.set('before', String(pages.at(-1)))
+  if (pages.cursor) params.set('before', String(pages.cursor))
   const query = useQuery({
     ...quiet, queryKey: ['crm', 'audit', subject, params.toString()],
     queryFn: async ({ signal }) => page.parse(await request('admin/audit?' + params, { method: 'GET' }, signal)),
   })
-  const next = query.data?.nextBefore
+  const rows = query.isSuccess ? query.data.items : []
   const blocked = query.isFetching || !!objectError || invalid(draft.recordId) || invalid(draft.actorId)
   function submit(value: typeof initial) {
-    if (JSON.stringify(value) === JSON.stringify(filter) && !pages.length) void query.refetch()
+    if (JSON.stringify(value) === JSON.stringify(filter) && !pages.cursor) void query.refetch()
     apply(value)
-    go([])
+    pages.reset()
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="@container shell-page" aria-label={op('audit')}>
-      <div className="grid max-w-7xl grid-cols-1 gap-3">
+    <section className="@container shell-page flex flex-col" aria-label={op('audit')}>
+      <div className="flex min-h-0 max-w-7xl flex-col gap-3">
         <form className="grid gap-2 @2xl:grid-cols-2 @6xl:grid-cols-4"
           onSubmit={event => { event.preventDefault(); if (!blocked) submit(draft) }}>
           <TextEntry dark={dark} label={op('object')} value={draft.object} required={false}
@@ -66,20 +70,22 @@ export function Audit({ dark }: OperationsProps) {
             <ButtonControl type="button" label={t('clear')} appearance={action} onClick={() => { set(initial); submit(initial) }} />
           </div>
         </form>
-        {query.isError ? <Alert dark={dark} tone="error" title={problem(query.error)} /> :
-          query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-          <RecordTable label={op('audit')} emptyLabel={op('noEvents')} data={query.data.items} rowId={row => String(row.eventId)}
+        {query.isError && <Alert dark={dark} tone="error" title={problem(query.error)} />}
+        {query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+          <RecordTable label={op('audit')} emptyLabel={query.isSuccess ? op('noEvents') : ''} data={rows} rowId={row => String(row.eventId)}
+            rowActions={{ label: t('recordActions'), floating: true, render: row =>
+              <RowActionMenu label={t('recordActions') + ' · ' + row.eventId} items={[
+                { id: 'details', label: t('details'), icon: <IconListDetails />, onClick: () => open(row) },
+              ]} /> }}
+            busy={query.isFetching} pagination={{ dark, size, maxSize: 100, onSizeChange: value => { setSize(value); pages.reset() },
+              page: pages.page(rows.length, query.isSuccess ? query.data.nextBefore : undefined) }}
             columns={[
               { id: 'time', header: op('time'), cell: ({ row }) => <time dateTime={row.original.at}>{date(row.original.at)}</time> },
               { id: 'event', header: op('event'), cell: ({ row }) => op(row.original.action) },
               { id: 'object', header: op('object'), cell: ({ row }) => row.original.object },
               { id: 'record', header: op('recordId'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.id}</span> },
               { id: 'actor', header: op('actor'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.actorId}</span> },
-              { id: 'details', header: '', cell: ({ row }) =>
-                <ButtonControl label={t('details')} appearance={action} onClick={() => open(row.original)} /> },
             ]} />}
-        <Navigation dark={dark} busy={query.isFetching} previous={pages.length ? () => go(pages.slice(0, -1)) : undefined}
-          next={next ? () => go([...pages, next]) : undefined} />
       </div>
       {detail && <SettingsDialog dark={dark} title={t('details')} onClose={() => open(undefined)}>
         <div className="grid min-w-0 gap-2 sm:grid-cols-2">
@@ -92,7 +98,7 @@ export function Audit({ dark }: OperationsProps) {
           <CrmValue fieldType="integer" widthUnits="full" label={op('version')} value={String(detail.version)} />
           {detail.actorId && <CrmValue fieldType="text" widthUnits="full" label={op('actor')} value={detail.actorId} />}
         </div>
-        <RecordTable label={op('changes')} emptyLabel={t('noFields')} rowId={row => row.key}
+        <RecordTable label={op('changes')} emptyLabel={t('noFields')} rowId={row => row.key} pagination={{ dark }}
           data={Array.from(new Set([...Object.keys(detail.before), ...Object.keys(detail.after)]), key => ({
             key, before: projectedText(Object.hasOwn(detail.before, key) ? detail.before[key] : undefined, i18n),
             after: projectedText(Object.hasOwn(detail.after, key) ? detail.after[key] : undefined, i18n),

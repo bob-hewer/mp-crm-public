@@ -143,7 +143,7 @@ export function RecordTable<T extends object>({
   if (start.offset !== offset) go(0)
   const rows = local ? ordered.slice(offset, offset + size) : ordered
   const page = pagination?.page ?? {
-    total: ordered.length, offset, go,
+    total: pagination?.incomplete ? undefined : ordered.length, reachable: ordered.length, offset, go,
     previous: offset ? () => go(offset - size) : undefined,
     next: offset + rows.length < ordered.length ? () => go(offset + rows.length) : undefined,
   }
@@ -227,7 +227,7 @@ export function RecordTable<T extends object>({
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
   const framed = !!pagination || virtual?.pageOnly
   // Separate borders stay visible under sticky cells. Paint each rule once.
-  const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-0' : 'border-record-divider'
+  const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-transparent' : 'border-record-divider'
   const actionHeader = rowActions && <TableHead scope="col" rowSpan={groups.length} aria-label={rowActions.label}
     aria-colindex={actionIndex} className="sticky z-3 bg-inherit p-0" style={actionPosition}>{rowActions.header}</TableHead>
   const navigation = pagination && <TablePagination {...pagination} labels={labels} page={page} count={rows.length} busy={busy}
@@ -235,7 +235,7 @@ export function RecordTable<T extends object>({
 
   const content = (
     <div ref={view.mount} className={`min-h-0 w-full min-w-0 overflow-auto ${framed ? 'bg-transparent' : 'bg-surface'}`}
-      tabIndex={virtual ? 0 : undefined} style={virtual && !framed ? { height: virtual.height } : undefined}
+      tabIndex={virtual || framed ? 0 : undefined} style={virtual && !framed ? { height: virtual.height } : undefined}
       onScroll={editable ? () => {
         const current = gesture.current
         if (current) track(current, current.x, current.y)
@@ -246,7 +246,7 @@ export function RecordTable<T extends object>({
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
         className={`min-w-full whitespace-nowrap bg-record-row text-record-ink ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${view.width ? 'table-fixed' : ''}`}>
         <TableHeader ref={virtual ? view.header : undefined}
-          className={`bg-[var(--table-header,var(--color-record-row))] ${virtual || local ? 'sticky top-0 z-10' : ''}`}>
+          className={`bg-[var(--table-header,var(--color-record-row))] ${virtual || framed ? 'sticky top-0 z-10' : ''}`}>
           {groups.map((group, depth) => (
             <TableRow key={group.id} className={`border-record-divider bg-inherit hover:bg-inherit [&>th]:text-[color:var(--table-header-ink,var(--foreground))]
               ${framed ? '[&>th]:border-b [&>th]:border-record-divider' : ''}`}>
@@ -375,7 +375,7 @@ export function RecordTable<T extends object>({
               if (typeof col !== 'number') return <TableCell key={'gap-' + index} className="p-0" aria-hidden />
               const id = leaves[col].id
               const text = footer.cells.get(id)
-              return <TableCell key={id} aria-colindex={view.width ? col + 1 + leading : undefined} title={text} style={cellStyle(col)}
+              return <TableCell key={id} aria-colindex={view.width ? col + 1 + leading : undefined} style={cellStyle(col)}
                 className={`truncate tabular-nums`}>{text}</TableCell>
             })}
             {floating && <TableCell aria-colindex={actionIndex} className="p-0" />}

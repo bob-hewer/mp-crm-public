@@ -18,7 +18,7 @@ export function SearchDialog({ dark, value, close, apply }: Props & { value?: st
   const [term, change] = useState(value ?? '')
   return <Modal open onClose={close} title={t('search')}>
     <FieldSet usage="admin">
-      <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => { event.preventDefault(); apply(term.trim() || undefined) }}>
+      <form className="grid w-96 max-w-full gap-3" onSubmit={event => { event.preventDefault(); apply(term.trim() || undefined) }}>
         <TextEntry dark={dark} label={t('search')} required={false} value={term} change={change} />
         <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} type="submit" />
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
@@ -49,7 +49,7 @@ export function SortDialog({ dark, schema, order, available, apply, close, focus
   }
   return <Modal open onClose={close} title={t('sortOrder')} initialFocus={focusDialog ? "dialog" : undefined}>
     <FieldSet usage="admin">
-      <div className="grid w-[34rem] max-w-full grid-cols-1 gap-3 p-3">
+      <div className="grid w-[34rem] max-w-full grid-cols-1 gap-3">
         <h2 className="font-semibold">{t('sortOrder')}</h2>
         {sort.map(({ field, desc }, index) => {
           const caption = attrs.get(field) ?? field

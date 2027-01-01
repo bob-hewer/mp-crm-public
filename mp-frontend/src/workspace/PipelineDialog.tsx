@@ -111,7 +111,8 @@ function Settings(props: Props) {
     apply={valid && !issue && !tooLong(complete) && !tooLong(cancel) ? apply : undefined}>
     <div className="grid gap-3 sm:grid-cols-2">
       <TextEntry dark={dark} label={t('completeLabel')} required={false} value={complete} change={setComplete} issue={tooLong(complete)} />
-      <TextEntry dark={dark} label={t('cancelLabel')} required={false} value={cancel} change={setCancel} issue={tooLong(cancel)} />
+      {graph.stages.some(stage => stage.kind === 'failure') &&
+        <TextEntry dark={dark} label={t('cancelLabel')} required={false} value={cancel} change={setCancel} issue={tooLong(cancel)} />}
     </div>
     {available.length > 0 && <Choice dark={dark} label={t('assignee')} value={assignee ?? '$none'} items={['$none', ...available]}
       display={key => key === '$none' ? t('none') : names[key] ?? key} change={key => select(key === '$none' ? undefined : key)} />}
@@ -136,7 +137,7 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
   const [chosen, select] = useState('$new')
   const [name, rename] = useState(before?.label ?? stageKey ?? '')
   const [color, recolor] = useState(before?.color ?? '')
-  const [position, move] = useState(editing.position ?? (existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2)))
+  const [position, move] = useState(editing.position ?? (existing ? graph.stages.indexOf(existing) : graph.stages.length))
   const fixed = !existing && chosen === '$new' ? !canAppend : locked(existing?.key ?? chosen)
   const assignee = graph.assignee ?? defaultAssignee(definition)
   const { controls, values, valid, dirty } = useLimits(dark, stage, assignee)
@@ -156,7 +157,7 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
   }
   return <Editor {...props} close={editing.cancel ?? close} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
     dirty={useDialogChanges(stage, chosen, name, color, position) || dirty}
-    remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
+    remove={existing ? remove : undefined} detail={t('keepOption')}>
     {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={!canAppend && chosen === '$new' ? '' : chosen}
       items={[...(canAppend ? ['$new'] : []), ...available.map(option => option.key)]}
       display={key => available.find(option => option.key === key)?.label ?? t('newOption')}
@@ -171,7 +172,7 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
       <TextEntry dark={dark} label={t('name')} value={name} change={rename} disabled={fixed} />
       <TextEntry dark={dark} label={t('key')} value={stage.key} disabled={!canAppend || !!existing || chosen !== '$new'}
         change={key => update({ ...stage, key })} issue={!unique ? t('invalidStage') : key && !validKey ? t('invalidPipelineKey') : undefined} />
-      <Choice dark={dark} label={t('kind')} items={kinds.filter(kind => kind !== 'normal' || !existing || existing.kind === 'normal')}
+      <Choice dark={dark} label={t('kind')} items={kinds}
         display={kind => t(kind as Stage['kind'])} value={stage.kind}
         change={kind => update({ ...stage, kind: z.enum(kinds).parse(kind) })} />
       <Choice dark={dark} label={t('position')} items={Array.from({ length: graph.stages.length + Number(!existing) }, (_, i) => String(i + 1))}

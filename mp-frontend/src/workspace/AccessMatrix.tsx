@@ -13,13 +13,13 @@ import { accessLevel, caption, setting, type FieldSummary, type Grant, type Obje
 import { factoryFieldCaption } from './schema'
 import { identityObjects } from './settings-navigation'
 
-const columnHeading = 'sticky top-0 border-b bg-surface wrap-anywhere'
-export const rowHeading = 'sticky left-0 z-1 border-r border-b bg-surface wrap-anywhere'
+const columnHeading = 'sticky top-0 bg-surface wrap-anywhere'
+export const rowHeading = 'sticky left-0 z-1 bg-surface wrap-anywhere'
 
 // Size every matrix against the full set of record permissions. Shorter
 // matrices use its leading columns, even when a row expands inside them.
 const nameWidth = 'min(14rem, 48cqi)'
-const choiceWidth = `clamp(8.5rem, (100cqi - ${nameWidth} - 2px) / ${roleActions.length}, 11rem)`
+const choiceWidth = `clamp(8.5rem, (100cqi - ${nameWidth}) / ${roleActions.length}, 11rem)`
 const matrixWidth = (count: number) => `calc(${nameWidth} + ${count} * ${choiceWidth})`
 const fieldActions = ['read', 'update', 'read_feed']
 
@@ -30,11 +30,11 @@ function showsFieldAction(field: FieldSummary, action: string) {
 export function AccessTable({ label, heading, columns, children }: {
   label: string; heading: string; columns: string[]; children: ReactNode
 }) {
-  return <div className="max-h-[max(10rem,calc(100dvh-18rem))] w-fit max-w-full min-w-0 overflow-auto rounded-md border border-divider">
-    <Table aria-label={label} className="table-fixed border-separate border-spacing-0"
+  return <div className="max-h-[max(10rem,calc(100dvh-18rem))] w-fit max-w-full min-w-0 overflow-auto rounded-lg bg-surface">
+    <Table aria-label={label} className="choice-matrix table-fixed"
       style={{ width: matrixWidth(columns.length) }}>
       <TableHeader><TableRow>
-        <TableHead scope="col" style={{ width: nameWidth }} className={columnHeading + ' left-0 z-10 border-r'}>{heading}</TableHead>
+        <TableHead scope="col" style={{ width: nameWidth }} className={columnHeading + ' left-0 z-10'}>{heading}</TableHead>
         {columns.map(title => <TableHead key={title} scope="col" className={columnHeading + ' z-1'}>{title}</TableHead>)}
       </TableRow></TableHeader>
       <TableBody>{children}</TableBody>
@@ -99,7 +99,7 @@ export function AccessChoice({ dark, label, value, binary, options, inherited, s
       ? dark ? 'text-emerald-300' : 'text-emerald-700' : 'text-content'
     return <span className={color}>{text(key)}</span>
   }
-  if (!change) return <div className="px-2.5">{display(value === 'inherit' && inherited ? inherited : value)}</div>
+  if (!change) return <div className="px-3.5">{display(value === 'inherit' && inherited ? inherited : value)}</div>
   return <SelectControl label={label} appearance={{ ...input, size: 'sm', fontSize: 'sm' }}
     width="full" items={options} value={value} emptyLabel={label} renderItem={display}
     valueHint={value === 'inherit' && inherited ? text(inherited) : undefined}
@@ -152,13 +152,13 @@ export function AccessMatrix({ rows, dark, heading, field, emptyLabel, managemen
   const columns = field ? fieldActions.filter(action => showsFieldAction(field, action)) :
     rows.every(row => identityObjects.has(row.object)) ? ['read', 'protected_fields'] : roleActions
   function cells(row: AccessRow, field?: FieldSummary) {
-    return columns.map(action => <TableCell key={action} className="border-b">
+    return columns.map(action => <TableCell key={action}>
       {(!field || showsFieldAction(field, action)) && <AccessLevel dark={dark} row={row} field={field} action={action} />}
     </TableCell>)
   }
   const find = i18n._('identity.search')
   return <section className="@container grid min-w-0 grid-cols-1 gap-2">
-    <div className="max-w-full" style={{ width: `calc(${matrixWidth(1)} + 2px)` }}>
+    <div className="max-w-full" style={{ width: matrixWidth(1) }}>
       <InputControl appearance={input} label={find} leading={<IconSearch />} placeholder={find} value={query}
         onValueChange={value => { search(value); expand({}) }} />
     </div>
@@ -185,7 +185,7 @@ export function AccessMatrix({ rows, dark, heading, field, emptyLabel, managemen
       {services.map(row => <Fragment key={row.key}><TableRow>
         <AccessHeading name={row.name} dark={dark} open={!!expanded[row.key]}
           toggle={row.details ? () => expand({ ...expanded, [row.key]: !expanded[row.key] }) : undefined} />
-        <TableCell className="border-b">
+        <TableCell>
           <AccessChoice dark={dark} binary label={manage + ' · ' + row.name} options={['none', 'all']}
             value={row.enabled ? 'all' : 'none'} change={row.change && (next => row.change?.(next === 'all'))} />
         </TableCell>

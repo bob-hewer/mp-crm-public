@@ -32,6 +32,7 @@
   "0": "At start",
   "15": "15 minutes before start",
   "60": "1 hour before start",
+  "onDay": "On a specific day",
   "at": "At a specific time",
   "offset": "Reminder offset",
   "offsetUnit": "Offset unit",
@@ -56,7 +57,6 @@
   "invalidNth": "Use 1–5 or −1 for the last occurrence and choose one weekday.",
   "weeks": "Weeks",
   "invalidOffset": "Enter a whole number up to the equivalent of 365 days.",
-  "duplicateReminder": "A reminder already exists for this time.",
   "invalidZone": "Enter a valid IANA time zone, for example Europe/Berlin.",
   "needTimerDate": "Choose a date or deadline."
 }

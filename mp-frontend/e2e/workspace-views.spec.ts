@@ -364,12 +364,12 @@ test('a second live edit restarts the table highlight and clears it without a pa
 })
 
 test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
-  const { table, input, writes, capabilities, deny } = await editableTable(page)
+  const { table, input, writes, capabilities, deny, publish } = await editableTable(page)
   const memo = table.getByRole('cell', { name: 'Original' })
   await table.getByRole('cell', { name: 'new', exact: true }).dblclick()
   await memo.click()
   await expect(input).toHaveCount(0)
-  expect(capabilities()).toBe(0)
+  await expect.poll(capabilities).toBe(1)
   await expect(page).toHaveURL('/crm/Order')
   const metrics = (node: Locator) => node.evaluate(element => {
     const style = getComputedStyle(element)
@@ -403,9 +403,11 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await expect(table.getByRole('cell', { name: '123' })).toBeVisible()
   expect(writes[1]).toEqual({ version: 2, values: { unitsValue: 123 } })
   await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
-  deny()
-  await table.getByRole('cell', { name: 'Updated' }).dblclick()
   await expect.poll(capabilities).toBe(3)
+  deny()
+  publish({ memo: 'Restricted' })
+  await table.getByRole('cell', { name: 'Restricted' }).dblclick()
+  await expect.poll(capabilities).toBe(4)
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(input).toHaveCount(0)
   expect(writes).toHaveLength(2)
@@ -2019,7 +2021,7 @@ test('a pending search cannot select records from the previous table result', as
   await expect(all).not.toBeChecked()
 })
 
-test('table actions check each version once on demand and target one record independently of selection', async ({ page, iam }) => {
+test('table actions prefetch each displayed version once and target one record independently of selection', async ({ page, iam }) => {
   iam.preferences = { mode: 'dark', locale: 'en' }
   const second = 'c7361842-725b-4871-9e03-bcffb9e188ef'
   const run = '4efac0b4-a9bf-4c2b-9e5e-838bb27d3771'
@@ -2151,7 +2153,7 @@ test('table actions check each version once on demand and target one record inde
     const style = getComputedStyle(node)
     return style.backgroundColor === style.getPropertyValue('--muted').trim()
   })).toBe(true)
-  expect(checks).toEqual([])
+  expect(checks).toEqual([{ ids: [id, second] }])
   await otherMenu.press('ArrowDown')
   const remove = page.getByRole('menuitem', { name: 'Move to trash' })
   await expect(page.getByRole('menuitem', { name: /The data has changed/ })).toBeDisabled()
@@ -2162,7 +2164,7 @@ test('table actions check each version once on demand and target one record inde
   await page.mouse.move(0, 0)
   await expect(firstMenu).toHaveCSS('opacity', '1')
   const trigger = (await firstMenu.boundingBox())!
-  const surface = page.locator('[data-expanding-menu]')
+  const surface = page.locator('[data-expanding-menu][aria-label="Record actions · First"]')
   const expanded = (await surface.boundingBox())!
   expect(expanded.x + expanded.width).toBeCloseTo(trigger.x + trigger.width / 2 + 18, 0)
   expect(expanded.y).toBeCloseTo(trigger.y + trigger.height / 2 - 18, 0)
@@ -2235,7 +2237,7 @@ test('table actions check each version once on demand and target one record inde
   await expect(firstMenu).toHaveCount(0)
   await expect(checked).toBeChecked()
   await expect(page).toHaveURL('/crm/Order')
-  expect(checks).toEqual([{ ids: [second] }, { ids: [id] }])
+  expect(checks).toEqual([{ ids: [id, second] }])
 })
 
 test('opens authorized views in parallel with a slow schema and keeps the shell mounted on return', async ({ page }) => {
@@ -2283,6 +2285,10 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
   await page.route('**/api/web/records/Client/views', route => route.fulfill({ json: {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
   } }))
+  await page.route('**/api/web/records/Client/capabilities', route => {
+    expect(route.request().postDataJSON()).toEqual({ ids: [id] })
+    return route.fulfill({ json: { revision: 'r', items: [{ id, version: 1, actions }] } })
+  })
   let sendRows: (() => void) | undefined
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
@@ -2328,7 +2334,7 @@ for (const width of [1280, 360]) test('switches objects without dropping the vie
     expect(await bar.boundingBox()).toEqual(bounds)
     await expect(area.getByRole('status').filter({ hasText: 'Loading' })).toHaveCSS('clip-path', 'inset(50%)')
     expect(await exchange.boundingBox()).toEqual(exchangeBounds)
-    await expect(exchange.locator('button:visible')).toHaveCount(2)
+    await expect(exchange.locator('button:visible')).toHaveCount(width === 360 ? 0 : 2)
     const pendingHeader = page.locator('[data-table-backdrop] + div')
     await expect(pendingHeader).toHaveCSS('border-top-left-radius', '10px')
     await expect(pendingHeader).toHaveCSS('border-top-right-radius', '10px')
@@ -2438,8 +2444,9 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
   await expect(menu).toBeInViewport({ ratio: 1 })
   const trigger = (await options.boundingBox())!
   const popup = (await menu.boundingBox())!
-  expect(popup.x).toBeCloseTo(trigger.x, 0)
-  expect(popup.y).toBeGreaterThanOrEqual(trigger.y + trigger.height)
+  expect(Math.abs(popup.x - trigger.x)).toBeLessThanOrEqual(1)
+  expect(Math.abs(popup.y - trigger.y)).toBeLessThanOrEqual(1)
+  expect(popup.height).toBeGreaterThan(trigger.height)
   await menu.getByRole('menuitem', { name: 'Configure' }).click()
   const dialog = page.getByRole('dialog', { name: 'Configure' })
   await expect(dialog).toBeInViewport({ ratio: 1 })
@@ -2850,7 +2857,7 @@ test('an inline editor keeps a concurrent draft on cancellation and reconciles o
   await dialog.getByRole('button', { name: 'Replace with mine' }).click()
   await expect(table.getByRole('cell', { name: 'My memo' })).toBeVisible()
   expect(writes).toEqual([{ version: 2, values: { memo: 'My memo' } }])
-  expect(capabilities()).toBe(1)
+  await expect.poll(capabilities).toBe(3)
 })
 
 for (const early of [true, false]) test('a table cell receives a minimal receipt with revocation first: ' + early, async ({ page }) => {
@@ -2869,12 +2876,13 @@ for (const early of [true, false]) test('a table cell receives a minimal receipt
   })
   await table.getByRole('cell', { name: 'Original' }).dblclick()
   await input.fill('Confirmed')
+  expect(capabilities()).toBe(1)
   await input.press('Enter')
   await expect(page.getByText(/Changes saved/)).toBeVisible()
   if (!early) revoke()
   await expect(input).toHaveCount(0)
   await expect(table.getByRole('cell', { name: 'Original' })).toHaveCount(0)
   await expect(page.getByText(/data has changed/i)).toHaveCount(0)
-  expect(capabilities()).toBe(1)
+  await expect.poll(capabilities).toBe(2)
   expect(writes).toEqual([{ key: expect.any(String), body: { version: 1, values: { memo: 'Confirmed' } } }, writes[0]])
 })

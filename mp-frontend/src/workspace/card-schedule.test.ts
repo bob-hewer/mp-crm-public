@@ -111,6 +111,22 @@ function repeating(values: RecordValues = {}) {
   return source
 }
 
+it('keeps day reminders independent of the time zone and preserves both instants in a repeated hour', () => {
+  const reminderOffsets = ['day:2026-11-01', 'at:2026-11-01T05:30:00Z', 'at:2026-11-01T06:30:00Z']
+  const dates = cardSchedule(repeating({ deadline: null, reminderOffsets }), 'America/New_York')!
+  const draft = editSchedule(dates.value)
+  expect(draft.taskReminders).toMatchObject([
+    { kind: 'onDay', date: '2026-11-01' },
+    { kind: 'at', date: '2026-11-01 01:30' },
+    { kind: 'at', date: '2026-11-01 01:30' },
+  ])
+  expect(dates.changes(readSchedule(draft)!)).toEqual({})
+  const rows = draft.taskReminders!
+  expect(readSchedule({ ...draft, taskReminders: [...rows, { id: 3, kind: 'at', date: '2026-03-08 02:30' }] })).toBeUndefined()
+  draft.taskReminders = [...rows, { id: 4, kind: 'onDay', date: '2026-11-01' }, { id: 5, kind: 'at', date: '2026-11-01 10:15' }]
+  expect(dates.changes(readSchedule(draft)!)).toEqual({ reminderOffsets: [...reminderOffsets, 'at:2026-11-01T15:15:00Z'] })
+})
+
 it('round-trips a weekly series, an inclusive end date and a zero offset without overwriting them on date changes', () => {
   const dates = cardSchedule(repeating(), 'Europe/Berlin')!
   const series = { ...dates.value, taskReminders: [taskReminder(0, 0), taskReminder(60, 1)], recurrence: {

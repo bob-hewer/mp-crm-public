@@ -113,7 +113,7 @@ export function NavigationActions({ dark, rows, items, id, change, edit, reset, 
       show(next)
     }} finalFocus={() => !editing.current} items={open ? entry ? commands(entry) : additions() : []}
       ellipsis={!root} trigger={root ? <ButtonControl label={label} disabled={disabled} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} /> :
-        <MoreButton aria-label={label} disabled={disabled} className="h-control-xs w-5" />} />
+        <MoreButton aria-label={label} disabled={disabled} compact />} />
     {confirm && <MessageDialog open dark={dark} title={text('resetConfirm')} tone="warning"
       cancelLabel={t('cancel')} onClose={() => ask(false)}
       confirm={{ label: text('reset'), onClick: () => { ask(false); reset() } }} />}

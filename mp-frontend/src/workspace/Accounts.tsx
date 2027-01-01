@@ -151,7 +151,6 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount, resetOn
         <CrmValue widthUnits="full" fieldType="text" label={a('person')} value={target.name} />
         <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={login} />
       </>}
-      <p className="text-sm text-muted">{a(mode + 'Hint')}</p>
       {send.isError && <Alert tone="error" dark={dark} title={message} />}
     </>}
   </SettingsDialog>

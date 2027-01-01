@@ -125,7 +125,6 @@
   "backup.warningGroup.access": "Access and data",
   "backup.warningGroup.settings": "Settings and behavior",
   "backup.warningGroup.appearance": "Appearance",
-  "backup.warningHint": "Headings count distinct warnings. Each counter shows how often a warning occurred during conversion. Expand a counter to see the details. Identical entries appear once.",
   "backup.occurrences": "Occurrences",
   "backup.examples": "Archive details",
   "backup.showMore": "Show more",

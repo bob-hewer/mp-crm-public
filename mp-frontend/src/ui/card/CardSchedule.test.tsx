@@ -210,6 +210,50 @@ it('lets the first click select one day and the second extend the range', async 
   expect(date).toHaveValue('03/11/2026 – 03/18/2026')
 })
 
+it('undoes the automatic reminder when the first date is erased and respects explicit removal', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(<CardSchedule locale="en" dark={false} onChange={change}
+    available={{ interval: false, deadline: true, reminder: true, multipleReminders: true }}
+    value={{ ...emptySchedule, taskReminders: [] }} />)
+  const toggle = screen.getByRole('button', { name: 'Dates and reminders' })
+  await user.click(toggle)
+  const date = await screen.findByRole('textbox', { name: 'Deadline' })
+  await user.type(date, '030320261000')
+  await user.clear(date)
+  expect(screen.queryByRole('combobox', { name: 'Reminder' })).toBeNull()
+  await user.type(date, '030320261000')
+  await user.click(screen.getByRole('button', { name: 'Remove reminder' }))
+  await user.clear(date)
+  await user.type(date, '030420261000')
+  await user.click(toggle)
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ deadline: '2026-03-04 10:00', taskReminders: [] }))
+})
+
+it('keeps the first equivalent reminder and the other schedule edits on dismissal', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(<CardSchedule locale="en" dark={false} onChange={change}
+    available={{ interval: false, deadline: true, reminder: true, multipleReminders: true }}
+    value={{ ...emptySchedule, taskReminders: [] }} />)
+  const toggle = screen.getByRole('button', { name: 'Dates and reminders' })
+  await user.click(toggle)
+  await user.type(await screen.findByRole('textbox', { name: 'Deadline' }), '030320261000')
+  expect(screen.getByRole('combobox', { name: 'Reminder' })).toHaveTextContent('At start')
+  const add = screen.getByRole('button', { name: 'Add reminder' })
+  await user.click(add)
+  await user.click(add)
+  const first = screen.getAllByRole('textbox', { name: 'Reminder offset' })[0]
+  await user.clear(first)
+  await user.type(first, '60')
+  await user.click(toggle)
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    deadline: '2026-03-03 10:00', taskReminders: [
+      expect.objectContaining({ amount: '0' }), expect.objectContaining({ amount: '60', unit: 'minutes' }),
+    ],
+  }))
+})
+
 it('supports monthly ordinal recurrence and independent reminder rows on a task deadline', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
@@ -231,20 +275,21 @@ it('supports monthly ordinal recurrence and independent reminder rows on a task 
   const add = screen.getByRole('button', { name: 'Add reminder' })
   await user.click(add)
   await user.click(add)
+  await user.click(add)
   const [first, second] = screen.getAllByRole('textbox', { name: 'Reminder offset' })
   await user.clear(first)
-  await user.type(first, '60{Enter}')
+  await user.type(first, '525601{Enter}')
   expect(change).not.toHaveBeenCalled()
   await user.clear(first)
   await user.type(first, '30')
   expect(second).toHaveValue('1')
   await user.click(add)
-  await user.click(screen.getAllByRole('button', { name: 'Remove reminder' })[2])
+  await user.click(screen.getAllByRole('button', { name: 'Remove reminder' })[3])
   await user.click(second)
   await user.keyboard('{Enter}')
   expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     recurrence: expect.objectContaining({ unit: 'month', weekdays: ['mon'], nth: '-1' }), taskReminders: [
-      { id: 1, amount: '30', unit: 'minutes' }, { id: 2, amount: '1', unit: 'hours' },
+      { id: 1, amount: '0', unit: 'minutes' }, { id: 2, amount: '30', unit: 'minutes' }, { id: 3, amount: '1', unit: 'hours' },
     ],
   }))
 })

@@ -29,6 +29,27 @@ func TestPipelineGraphPublication(t *testing.T) {
 		models, err := Compile(c, c.Definitions())
 		return models["Proposal"], err
 	}
+	const minimal = `{"fields":{"phase":{"type":"enum","settings":{"options":["done","open"]}}},
+		"settings":{"pipeline":{"field":"phase","cancelLabel":"Decline",
+		"stages":[{"key":"done","kind":"success"},{"key":"open","kind":"start"}],
+		"transitions":[{"from":"open","to":"done"}]}}}`
+	two, err := check(minimal)
+	if err != nil || two.Start != "open" || two.Success != "done" || two.Failure != "" || two.CancelLabel != "" ||
+		two.Transitions[0].Kind != "complete" || two.StageOrder[0] != "done" {
+		t.Fatal(two, err)
+	}
+	for _, kind := range []string{"start", "success"} {
+		if _, err := check(strings.Replace(minimal, kind, "normal", 1)); err == nil {
+			t.Fatalf("accepted a pipeline without %s", kind)
+		}
+	}
+	const duplicateFailure = `{"fields":{"phase":{"type":"enum","settings":{"options":["a","b","c","d"]}}},
+		"settings":{"pipeline":{"field":"phase","stages":[
+			{"key":"a","kind":"start"},{"key":"b","kind":"success"},{"key":"c","kind":"failure"},{"key":"d","kind":"failure"}],
+			"transitions":[{"from":"a","to":"b"},{"from":"a","to":"c"},{"from":"a","to":"d"}]}}}`
+	if _, err := check(duplicateFailure); err == nil {
+		t.Fatal("accepted two cancellation outcomes")
+	}
 	m, err := check(definition)
 	if err != nil {
 		t.Fatal(err)

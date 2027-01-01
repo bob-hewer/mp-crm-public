@@ -1,3 +1,4 @@
+import { RowActionMenu } from '../ui/ActionMenu'
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArchive, IconArchiveRestore, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useLayoutEffect, type ReactNode } from 'react'
@@ -5,7 +6,6 @@ import { useSettingRequest, useSettingTarget } from './setting-target'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { ButtonControl } from '../ui/ActionControls'
-import { Hint } from '../ui/Hint'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { RecordTable } from '../ui/records/RecordTable'
 import { LocalSearch } from '../ui/shell/ShellSearch'
@@ -60,8 +60,8 @@ export function BuilderDirectory({ dark, label, controls, tab, select, children 
       {tab ? objectTabs.options.map(id => <ViewTab key={id} ref={target(id)} value={id} name={b(id)} active={tab === id} />) :
         <ViewTab value={current} name={label} active />}
     </ViewTabList>
-    <Tabs.Panel value={current} className="shell-inset shell-inset-top min-h-0 flex-1 overflow-auto">
-      <div className="grid min-w-0 gap-3">{children}</div>
+    <Tabs.Panel value={current} className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      {children}
     </Tabs.Panel>
   </Tabs.Root>
 }
@@ -72,7 +72,7 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
   archive?: (key: string) => void
   remove?: (key: string) => void
 }) {
-  const { b, t, i18n, primary, action } = useBuilderLabels(dark)
+  const { b, t, i18n, primary } = useBuilderLabels(dark)
   const [tab, selectTab] = useWorkspaceState('settings.objects', objectTabs, 'active')
   const request = useSettingRequest()
   useLayoutEffect(() => {
@@ -82,17 +82,16 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
   const { query, control } = useBuilderSearch(dark, 'objects.' + tab)
   const rows = filterCatalog(objects, query, tab === 'archived', i18n.locale, pluralCaption)
   const command = b(tab === 'archived' ? 'restoreObject' : 'archiveObject')
-  const appearance = { ...action, variant: 'ghost', size: 'sm' } as const
   const showActions = archive && rows.some(canArchive) || remove && rows.some(canDelete)
   function actions(row: ObjectSummary) {
-    return <div className="flex min-h-control-sm justify-end gap-1">
-      {archive && canArchive(row) && <Hint content={command} trigger={
-        <ButtonControl label={command + ' · ' + caption(row)} iconOnly appearance={appearance}
-          leading={tab === 'archived' ? <IconArchiveRestore /> : <IconArchive />} onClick={() => archive(row.key)} />} />}
-      {remove && canDelete(row) && <Hint content={b('deleteObject')} trigger={
-        <ButtonControl label={b('deleteObject') + ' · ' + caption(row)} iconOnly appearance={{ ...appearance, tone: 'danger' }}
-          leading={<IconTrash />} onClick={() => remove(row.key)} />} />}
-    </div>
+    const items = []
+    if (archive && canArchive(row)) items.push({
+      id: 'archive', label: command, icon: tab === 'archived' ? <IconArchiveRestore /> : <IconArchive />, onClick: () => archive(row.key),
+    })
+    if (remove && canDelete(row)) items.push({
+      id: 'delete', label: b('deleteObject'), icon: <IconTrash />, tone: 'danger' as const, onClick: () => remove(row.key),
+    })
+    return items.length ? <RowActionMenu label={b('objectActions') + ' · ' + caption(row)} items={items} /> : null
   }
   return <BuilderDirectory dark={dark} label={b('catalog')} tab={tab} select={selectTab} controls={<>
     {control}
@@ -100,6 +99,8 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
     {canManage && <ButtonControl label={b('newObject')} appearance={primary} leading={<IconPlus />} onClick={() => select('new')} />}
   </>}>
     <RecordTable label={b('catalog')} emptyLabel={t('empty')} data={rows} rowId={row => row.key}
+      pagination={{ dark, locale: i18n.locale, criteria: query }}
+      rowActions={showActions ? { label: b('objectActions'), floating: true, render: actions } : undefined}
       onRowOpen={row => select(row.key)} columns={[
         { id: 'name', header: b('name'), accessorFn: row => pluralCaption(row) },
         { id: 'key', header: b('key'), accessorFn: row => row.key },
@@ -111,8 +112,6 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
         { id: 'count', header: b('count'), accessorFn: row =>
           row.fields?.filter(f => !setting(f, 'archived')?.value && !setting(f, 'deleted')?.value).length ?? 0 },
         { id: 'origin', header: b('origin'), accessorFn: row => b(row.instance === false ? 'factory' : 'instance') },
-        ...(showActions ? [{ id: 'actions', header: b('objectActions'),
-          cell: ({ row }: { row: { original: ObjectSummary } }) => actions(row.original) }] : []),
       ]} />
   </BuilderDirectory>
 }

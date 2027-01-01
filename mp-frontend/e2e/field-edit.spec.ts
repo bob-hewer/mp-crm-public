@@ -3,6 +3,25 @@ import { record } from './record'
 
 test.skip(!!process.env.PLAYWRIGHT_BASE_URL, 'The isolated field fixture is only served by Vite.')
 
+test('an empty tiled caption animates on first focus and blur', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/e2e/relations.html?schema&linear')
+  const field = page.locator('[data-field-type=multi_email]')
+  const caption = field.locator('[data-field-caption] label')
+  await expect(caption).not.toHaveCSS('translate', 'none')
+  await caption.evaluate(label => {
+    label.addEventListener('transitionrun', event => {
+      if (event instanceof TransitionEvent && event.propertyName === 'translate') label.dataset.moves = (label.dataset.moves ?? '') + '+'
+    })
+  })
+  const input = field.getByRole('textbox').first()
+  await input.focus()
+  await expect(caption).toHaveAttribute('data-moves', '+')
+  await expect(caption).toHaveCSS('translate', 'none')
+  await input.blur()
+  await expect(caption).toHaveAttribute('data-moves', '++')
+})
+
 test('field captions float for tiled collections and stay beside focused linear values', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/e2e/relations.html?schema&linear')

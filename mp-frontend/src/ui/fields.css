@@ -56,7 +56,12 @@
      This keeps the layout, help icon and validation anchors stationary. */
   & > [data-field-caption] > label {
     line-height: 1.125rem;
-    @media (prefers-reduced-motion: no-preference) {
+  }
+
+  /* Mounted controls publish their initial value after layout. Animate only
+     once the user enters this field, including the return on blur. */
+  @media (prefers-reduced-motion: no-preference) {
+    &:has(> [data-field-entry]:focus-within, > [data-field-engaged]) > [data-field-caption] > label {
       transition: translate 140ms ease-out, font-size 140ms ease-out;
     }
   }

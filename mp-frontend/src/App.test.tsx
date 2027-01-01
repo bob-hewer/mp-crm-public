@@ -413,6 +413,19 @@ it('localizes a limit in Russian without applying the new password rule at sign-
   expect(await screen.findByRole('alert')).toHaveTextContent('Слишком много попыток входа.')
 })
 
+it('names every entry preference and shows the caption only on the current option', async () => {
+  mount('/login', () => json({ state: 'login_required' }))
+  await screen.findByLabelText('Login')
+  const dark = screen.getByRole('radio', { name: 'Dark theme' })
+  expect(dark).toHaveTextContent(/^$/)
+  expect(screen.getByRole('radio', { name: 'English' })).toHaveTextContent('English')
+  await userEvent.click(dark)
+  expect(dark).toHaveTextContent('Dark theme')
+  await userEvent.keyboard('{ArrowLeft}')
+  expect(dark).toHaveTextContent(/^$/)
+  expect(screen.getByRole('radio', { name: 'Light theme' })).toHaveTextContent('Light theme')
+})
+
 it('does not resubmit, roll back the selection or fail sign-in on a preferences conflict', async () => {
   let authenticated = false
   const fetcher = mount('/login', url => {

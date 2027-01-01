@@ -49,6 +49,7 @@ it('offers a full transfer by default and submits the same ZIP, even for more th
     Response.json({ ...restored, revision: 'v2' }), Response.json({ revision: 'v2' }))
   expect(await screen.findByRole('checkbox', { name: restore })).toBeChecked()
   expect(screen.getByText(/keeps its administrator credentials/)).toBeVisible()
+  expect(screen.getByRole('button', { name: /Choose an MP_CRM v1 ZIP/ })).toBeVisible()
   expect(screen.queryByText('External references')).toBeNull()
   expect(screen.queryByText(/Excluded sections/)).toBeNull()
   const sections = screen.getByRole('table', { name: 'Sections to transfer' })

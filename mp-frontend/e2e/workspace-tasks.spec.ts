@@ -97,7 +97,8 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
     await trash.click()
     await expect(page).toHaveURL('/crm/trash')
     await expect(trash).toHaveAttribute('aria-current', 'page')
-    await expect(page.getByTestId('work-area').getByRole('link', { name: /Tasks/ })).toBeVisible()
+    await expect(area.getByRole('table', { name: 'Trash' }).getByRole('link', { name: /Tasks/ })).toBeVisible()
+    await expect(area.getByRole('navigation', { name: 'Record pages' })).toContainText('Total records 1')
   }
   await expect(rail.getByRole('button', { name: 'Search' })).toHaveCount(0)
   await expect(empty).toHaveCount(0)
@@ -109,6 +110,7 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await expect(page).toHaveURL('/crm/trash/Task')
   await page.reload()
   await expect(search).toBeVisible()
+  await expect(area.getByRole('navigation', { name: 'Record pages' })).toContainText('Total records 3')
   await expect(empty).toBeVisible()
   const position = (await search.boundingBox())!
   const purge = (await empty.boundingBox())!
@@ -118,7 +120,8 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await expect(area.getByText('Deleted task 0')).toHaveCount(0)
   await expect(area.getByText('Deleted task 1')).toHaveCount(0)
   const restored = page.getByRole('row', { name: /Deleted task 2/ })
-  const restore = restored.getByRole('button', { name: 'Restore' })
+  await restored.getByRole('button', { name: 'Record actions · Deleted task 2' }).click()
+  const restore = page.getByRole('menuitem', { name: 'Restore' })
   await expectNonDestructive(restore)
   await restore.click()
   await expectNonDestructive(page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }))
@@ -127,14 +130,18 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await area.getByRole('button', { name: 'Clear search' }).click()
   expect(iam.requests.some(request => new URL(request.url()).pathname === '/api/web/search')).toBe(false)
   const row = page.getByRole('row', { name: /Deleted task 0/ })
-  await expect(row.getByRole('button', { name: 'Restore' })).toHaveCount(0)
-  const remove = row.getByRole('button', { name: 'Delete permanently' })
+  const rowMenu = row.getByRole('button', { name: 'Record actions · Deleted task 0' })
+  await rowMenu.click()
+  const remove = page.getByRole('menuitem', { name: 'Delete permanently' })
+  await expect(remove).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Restore' })).toHaveCount(0)
   await expectDanger(remove)
   await expectDanger(empty)
   const dialog = page.getByRole('alertdialog')
   await remove.click()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(purges).toEqual([])
+  await rowMenu.click()
   await remove.click()
   await dialog.getByRole('button', { name: 'Confirm' }).click()
   await expect(row).toHaveCount(0)
@@ -987,7 +994,7 @@ for (const compact of [false, true]) test(`quick entry opens downward before its
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const add = header.querySelector<HTMLButtonElement>('button[type="submit"]')!
       const dates = header.querySelector<HTMLButtonElement>('[data-card-schedule]')!
-      const priority = header.querySelector<HTMLButtonElement>('[data-task-actions] [role=combobox]')
+      const priority = header.querySelector<HTMLButtonElement>('[data-entry-actions] [role=combobox]')
       const animations = header.getAnimations({ subtree: true })
       const center = (node: Element) => {
         const rect = node.getBoundingClientRect()
@@ -2839,7 +2846,7 @@ test('shared lists and folders move by keyboard, menu and drag with no access ch
   await research.hover()
   await expect(research).toHaveCSS('cursor', 'pointer')
   await page.mouse.down()
-  await expect(research).toHaveCSS('cursor', 'grabbing')
+  await expect(research).toHaveCSS('cursor', 'pointer')
   const box = (await research.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 8, { steps: 4 })
   await expect(page.locator('[data-menu-preview]')).toBeVisible()
@@ -6346,9 +6353,32 @@ test('a named task board remembers quick entry per column independently of its m
   await expect(entry('Review')).toBeVisible()
 })
 
+test('the daily task digest opens every matching task from one notification', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await columnWorkspace(page)
+  const rows = [task, previous].map((id, i) => ({ id, version: 1, values: { name: 'Appointment ' + (i + 1), status: 'open' } }))
+  await liveTaskCard(page, rows[0], schema.fields)
+  await page.route('**/api/web/records/Task/' + task + '?includeAvatar=false&includeCover=false', route => route.fulfill({ json: rows[0] }))
+  await page.route('**/api/web/notifications**', route => route.fulfill({ json: { unread: 1, items: [
+    { id: member, category: 'task_digest', createdAt: '2027-05-09T08:00:00Z', object: 'Task', recordId: task },
+  ] } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: {
+    items: route.request().postDataJSON().scope === 'digest' ? rows : [],
+  } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions: ['read'] })),
+  } }))
+  await page.goto('/crm/tasks/all')
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await page.getByRole('link', { name: 'Task summaries' }).click()
+  await expect(page).toHaveURL(/tasks\/digest$/)
+  for (const row of rows) await expect(page.locator('li[data-record="' + row.id + '"]')).toContainText(row.values.name)
+})
+
 for (const ru of [true, false]) test('list timing writes one weekly rule, checks row access and shares values with the reopened card in ' + (ru ? 'ru' : 'en'), async ({ page, iam }) => {
   iam.state = 'authenticated'
   if (ru) iam.preferences = { locale: 'ru' }
+  await columnWorkspace(page, { timeZone: 'UTC' })
   const fields = {
     ...schema.fields, deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
     reminderOffsets: { ...field('reminderOffsets', 'string_array'), multiple: true },
@@ -6394,13 +6424,26 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
   await popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday' }).click()
   const add = popup.getByRole('button', { name: ru ? 'Добавить напоминание' : 'Add reminder' })
   await add.click()
+  const reminders = popup.getByRole('combobox', { name: ru ? 'Напоминание' : 'Reminder', exact: true })
+  await expect(reminders.first()).toContainText(ru ? 'В момент начала' : 'At start')
+  await add.click()
   await add.click()
   const offsets = popup.getByRole('textbox', { name: ru ? 'За сколько напомнить' : 'Reminder offset' })
   const minutes = offsets.first()
   await offsets.last().fill('2')
+  const datesOfReminders = popup.getByRole('textbox', { name: ru ? 'Дата' : 'Date', exact: true })
+  for (const [mode, date] of [
+    [ru ? 'В указанный день' : 'On a specific day', ru ? '09052027' : '05092027'],
+    [ru ? 'В указанное время' : 'At a specific time', ru ? '100520271530' : '051020271530'],
+  ]) {
+    await add.click()
+    await reminders.last().click()
+    await page.getByRole('option', { name: mode }).click()
+    await datesOfReminders.last().pressSequentially(date)
+  }
   await minutes.press('Enter')
   await expect.poll(() => writes).toEqual([{ repeat: 'week', repeatEvery: 1, repeatWeekdays: ['mon', 'wed'],
-    repeatZone: expect.any(String), reminderMinutes: 15, reminderOffsets: ['120'] }])
+    repeatZone: 'UTC', reminderMinutes: 0, reminderOffsets: ['15', '120', 'day:2027-05-09', 'at:2027-05-10T15:30:00Z'] }])
   await line.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' }).click()
   await page.getByRole('option', { name: ru ? 'Срочный' : 'Urgent' }).click()
   await expect.poll(() => writes.length).toBe(2)
@@ -6410,6 +6453,8 @@ for (const ru of [true, false]) test('list timing writes one weekly rule, checks
   const timing = page.locator('[data-card-timing]')
   await expect(timing.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' })).toContainText(ru ? 'Срочный' : 'Urgent')
   await dates(timing).click()
+  await expect(datesOfReminders.first()).toHaveValue(ru ? '09.05.2027' : '05/09/2027')
+  await expect(datesOfReminders.last()).toHaveValue(ru ? '10.05.2027, 15:30' : '05/10/2027, 15:30')
   await expect(minutes).toHaveValue('15')
   await expect(offsets.last()).toHaveValue('2')
   await expect(popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday', pressed: true })).toBeVisible()

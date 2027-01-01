@@ -142,6 +142,11 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       const widths = await tables.nth(index).getByRole('columnheader').evaluateAll(headers =>
         headers.map(header => header.getBoundingClientRect().width))
       expect(widths).toEqual([224, ...Array(count - 1).fill(176)])
+      await expect(tables.nth(index).getByRole('cell').first()).toHaveCSS('border-bottom-width', '0px')
+      await expect(tables.nth(index).getByRole('rowheader').first()).toHaveCSS('border-right-width', '0px')
+      if (index === 0 && tab === 'Settings') {
+        await expect(tables.first().getByRole('combobox').first()).toHaveCSS('padding-inline-start', '14px')
+      }
     }
   }
   await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(page.viewportSize()!.width)
@@ -151,8 +156,8 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await page.setViewportSize({ width: 390, height: 420 })
   const more = card.getByRole('button', { name: 'Record actions', exact: true })
   await expect(more).toBeInViewport({ ratio: 1 })
-  await more.click()
-  await page.getByRole('menuitem', { name: 'Configure', exact: true }).click()
+  await expect(permissions).toBeInViewport({ ratio: 1 })
+  await permissions.click()
   const matrix = dialog.getByRole('table', { name: 'Settings' })
   await expect(matrix.getByRole('columnheader')).toHaveText(['Section', 'View', 'Edit'])
   await matrix.getByRole('rowheader', { name: 'Integrations' }).click()
@@ -353,7 +358,7 @@ const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
 const groupId = '14aa0023-3b4d-46c0-90bb-005a25065ec3'
 const roleId = '78db8740-e59d-477d-870c-03a574281976'
 
-async function directories(page: Page, live = false) {
+async function directories(page: Page, live = false, cardWidth = 640) {
   let revision = '4'.repeat(64)
   const sockets = new Set<WebSocketRoute>()
   const actions = ['read']
@@ -374,7 +379,7 @@ async function directories(page: Page, live = false) {
       'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
       'recordViews.User': { tabs: { table: { sort: [{ field: 'login', desc: true }] } } },
     } }, canManage: true, aclRevision: live ? Number(revision[0]) : undefined,
-    personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
+    personal: { revision: 1, values: { cardWidth, 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision, items: Object.keys(rows).map(object => ({ object, navigation: false, actions })),
@@ -645,7 +650,7 @@ test('an administrator copies a role from its row and edits the copy after a key
 test('user card groups authorized commands and restores keyboard launches after a resize', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.subjectId = selfId
-  await directories(page)
+  await directories(page, false, 880)
   const action = { object: 'User', scope: 'record', placements: ['button'], version: 1 }
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
     { ...action, key: 'check', label: 'Validate user details', button: { position: -100 } },

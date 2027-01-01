@@ -61,10 +61,9 @@
   "role.neutral": "Neutral",
   "role.primary": "Primary",
   "role.secondary": "Secondary",
-  "usage.neutral": "Surfaces, text and borders",
-  "usage.primary": "Main accent",
-  "usage.secondary": "Additional accent",
-  "bindingHint": "Pick a theme and three palettes. Open a group below and choose a role and shade for each element. Higher numbers mean darker shades.",
+  "usage.neutral": "Background, text and field borders",
+  "usage.primary": "Logo, links and record selection",
+  "usage.secondary": "Selected menu item and search matches",
   "source": "Color source",
   "roles": "Roles",
   "fixedNeutrals": "Fixed neutrals",
@@ -99,9 +98,5 @@
   "color.recordDivider": "Row dividers",
   "color.recordSelection": "Selection and drag",
   "color.recordSort": "Sorting",
-  "color.recordLink": "Link hover",
-  "roleHelp": "How to use palettes",
-  "bindingExample": "Try Primary 600 for the logo and Primary 500 for the current page. Switch Primary to teal. Both elements turn teal and keep their different shades.",
-  "bindingFixed": "Choose a palette by name, such as slate, to pin a color. White and black stay the same across palettes.",
-  "bindingScope": "Light and dark modes are independent."
+  "color.recordLink": "Link hover"
 }

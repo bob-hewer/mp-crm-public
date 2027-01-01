@@ -172,7 +172,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardModel = fixedGroup ? scoped : selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
   const boardGroup = fixedGroup ?? (boardSelection?.custom ? 'stage' : summary && boardSettings.groupBy || 'status')
   const filterSchema = boardModel || scoped
-  const canFilter = filterKey && filterSchema && !unavailable && !catalogViews.isError &&
+  const canFilter = scope !== 'digest' && filterKey && filterSchema && !unavailable && !catalogViews.isError &&
     (filterView ? filterView.editable : catalogViews.data?.canCreatePersonal)
   const viewFilter = canFilter && <ViewFilterButton dark={dark} schema={filterSchema} csrfToken={csrfToken}
     busy={!!pending || catalogViews.isFetching || scopeChange.isPending || !!preferences && (personal.busy || !!personal.failure)}
@@ -200,7 +200,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline, criteria], initialPageParam: 0,
     enabled: !filters.blocked && (selected === 'list' && (!item || !filterBlock) || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending,
     queryFn: async ({ pageParam: offset, signal }) => {
-      if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
+      if (!source && !byList && scope !== 'digest' && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
       const body = { ...selection, ...dates, ...criteria, ...projection, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
@@ -476,7 +476,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
                 })} onOpen={() => openTask(row)} />
               {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
                 ellipsis trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
-                reserveMenu && <span aria-hidden className="aspect-[1/2] h-control-sm shrink-0" />}
+                reserveMenu && <span aria-hidden className="size-8 shrink-0" />}
             </>
           }}
         </RecordList>}

@@ -95,6 +95,15 @@ function useButtonPresentation({
   const spinner = <Spinner />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing
+  const group = useContext(GroupSegment)
+  if (!iconOnly && (!group || group.detached) && appearance.variant !== 'link' &&
+      (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')) {
+    const size = appearance.size ?? defaultButtonSize
+    const radius = `var(--spacing-control-${size}) / 2 - ${frame.recipe ? 1 : 0}px`
+    const inset = (icon: ReactNode) => icon
+      ? `calc(${radius} - var(--spacing-icon-${iconSize}) / 2)` : `calc(${radius})`
+    frame.style = { ...frame.style, paddingInlineStart: inset(left), paddingInlineEnd: inset(right) }
+  }
   return {
     'aria-label': label,
     'aria-busy': loading ? true : undefined,

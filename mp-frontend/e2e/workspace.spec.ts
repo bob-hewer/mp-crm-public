@@ -3439,7 +3439,9 @@ test('the docked composer grows upwards for files and text even on a full card',
   const form = panel.locator('form')
   const editor = form.getByRole('textbox', { name: 'Record comment' })
   const send = form.getByRole('button', { name: 'Send', exact: true })
-  const bounds = () => form.evaluate(node => {
+  const bounds = () => form.evaluate(async node => {
+    // Measure the expanded form after the editor and action buttons settle.
+    await Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished))
     const { top, bottom } = node.getBoundingClientRect()
     return { top, bottom }
   })
@@ -4202,7 +4204,8 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
-  const unlink = table.getByRole('button', { name: 'Unlink Bob' })
+  await table.getByRole('button', { name: 'More relation actions · Bob' }).click()
+  const unlink = page.getByRole('menuitem', { name: 'Unlink' })
   await expectNonDestructive(unlink)
   await unlink.click()
   await expect.poll(() => version).toBe(3)
@@ -5630,7 +5633,8 @@ test('a related draft node can be edited after reload and unlinked before commit
   await modal.getByRole('textbox', { name: 'Subject' }).fill('Edited member')
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Edited member')).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Edited member' }).click()
+  await table.getByRole('button', { name: 'More relation actions · Edited member' }).click()
+  await page.getByRole('menuitem', { name: 'Unlink' }).click()
   await rejectOrderSave(page, card, 4)
   await expect.poll(() => removed).toBe(true)
   await expect(table.getByText('Edited member')).toHaveCount(0)
@@ -6710,7 +6714,8 @@ test('a retained incompatible selection in a nested draft blocks creation until 
   await expect(table.getByText('Retained member')).toBeVisible()
   await expect(save).toBeDisabled()
   await expect(card.getByRole('alert').first()).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Retained member' }).click()
+  await table.getByRole('button', { name: 'More relation actions · Retained member' }).click()
+  await page.getByRole('menuitem', { name: 'Unlink' }).click()
   await expect(save).toBeEnabled()
   await expect(card.getByRole('alert')).toHaveCount(0)
 })

@@ -450,7 +450,8 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 	archived := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Archived"})
 	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Check", tagField: selected, "deadline": due.Format(time.RFC3339), "assigneeId": f.admin.SubjectID,
 		"priority": "high", "allDay": true,
-		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5, "reminderOffsets": []any{"15"}})
+		"repeat": "day", "repeatZone": "UTC", "repeatUntil": now.Format(time.RFC3339), "reminderMinutes": 5,
+		"reminderOffsets": []any{"15", "day:2099-03-02", "at:2099-03-02T11:00:00Z"}})
 	catalog.Items = catalog.Items[:2]
 	if _, err := f.SaveTagCatalog(ctx, f.admin, catalog); err != nil {
 		t.Fatal(err)
@@ -514,6 +515,9 @@ func TestTaskRecurrenceReminderAndRecovery(t *testing.T) {
 		}
 		if row.ID != base.ID && row.Values["deadline"] != due.Add(24*time.Hour).Format(time.RFC3339) {
 			t.Fatal(row)
+		}
+		if offsets, _ := row.Values["reminderOffsets"].([]any); row.ID != base.ID && !slices.Equal(offsets, []any{"15"}) {
+			t.Fatal("only relative reminders carry forward", offsets)
 		}
 	}
 	page, err := restarted.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "context", Object: "Note", ID: note.ID})
@@ -1170,5 +1174,73 @@ func TestTaskWeeklyRecurrenceProducesOneSuccessorAfterReplay(t *testing.T) {
 	}
 	if _, err = f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
 		t.Fatal("series should have ended", err)
+	}
+}
+
+func TestTaskDatedReminders(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	day := "day:" + now.Format(time.DateOnly)
+	exactTime := now.Truncate(24 * time.Hour).Add(10*time.Hour + 15*time.Minute)
+	at := "at:" + exactTime.Format(time.RFC3339)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Appointment", "assigneeId": f.admin.SubjectID, "reminderOffsets": []any{day, at},
+	})
+	for _, invalid := range [][]any{{day, day}, {at, at}, {"day:2030-02-29"}, {"at:2030-03-03T09:00"}, {"at:2030-03-03T09:00:01Z"}} {
+		if _, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{"reminderOffsets": invalid}}); err == nil {
+			t.Fatal("accepted malformed or repeated reminder", invalid)
+		}
+	}
+	page, err := f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "digest"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID {
+		t.Fatal("missing calendar day in digest", page, err)
+	}
+	for i := 0; i < 2; i++ {
+		// Claim the same durable cursor twice without waiting for the morning.
+		if _, err := f.pool.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET due=now() WHERE kind=$1 AND state='queued'", TaskJobKind); err != nil {
+			t.Fatal(err)
+		}
+		job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed || step.Done != (i == 1) || i == 0 && !step.NotBefore.Equal(exactTime) {
+			t.Fatal(step, err)
+		}
+	}
+	var exact, digest int
+	if err := f.pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE category='task_reminder'), count(*) FILTER (WHERE category='task_digest') FROM "+recordInbox+" WHERE record_id=$1", row.ID).Scan(&exact, &digest); err != nil || exact != 1 || digest != 1 {
+		t.Fatal(exact, digest, err)
+	}
+}
+
+func TestTaskRemindersCoincideAndMove(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	stamp := start.Format(time.RFC3339)
+	row := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Call", "start": stamp, "assigneeId": f.admin.SubjectID,
+		"reminderMinutes": 0, "reminderOffsets": []any{"at:" + stamp},
+	})
+	job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step, err := f.RunTaskJob(ctx, job); err != nil || !step.Committed || !step.Done {
+		t.Fatal(step, err)
+	}
+	// Moving an event to an even earlier time must never re-arm the
+	// already delivered fixed instant when the worker advances again.
+	if _, err := f.Update(ctx, f.admin, "Task", row.ID, records.Change{Version: row.Version, Values: map[string]any{
+		"start": start.Add(-time.Hour).Format(time.RFC3339),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	var next *time.Time
+	var delivered int
+	if err := f.pool.QueryRow(ctx, "SELECT reminder_at,(SELECT count(*) FROM "+recordInbox+" WHERE record_id=$1 AND category='task_reminder') FROM "+taskState+" WHERE id=$1", row.ID).Scan(&next, &delivered); err != nil || delivered != 1 || next != nil {
+		t.Fatal(delivered, next, err)
 	}
 }

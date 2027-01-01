@@ -99,6 +99,7 @@ export function SelectControl({
   renderValue?: (value: string) => ReactNode
   finalFocus?: Select.Popup.Props['finalFocus']
 }) {
+  const group = useContext(GroupSegment)
   const standard = useStandardChoice(appearance, arrow)
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
@@ -112,9 +113,16 @@ export function SelectControl({
   const description = valueHint ?? (renderValue !== renderItem ? valueLabel : undefined)
   const { className, style } = standard && !action ? { className: 'control-frame', style: undefined } : controlProps(appearance)
   const Trigger = standard && !action ? SelectTrigger : Select.Trigger
+  const rounded = !group && !action && appearance.variant !== 'none' &&
+    (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')
+  const radius = `var(--spacing-control-${appearance.size}) / 2`
+  const inset = rounded ? {
+    paddingInlineStart: `calc(${radius})`,
+    paddingInlineEnd: arrow === 'none' ? `calc(${radius})` : `calc(${radius} - var(--spacing-icon-${arrow}) / 2)`,
+  } : undefined
   const frame = action ? 'flex h-full flex-1 items-center bg-transparent text-start focus-visible:outline-1 focus-visible:-outline-offset-1' : `${className} ${sizing.className}`
   const trigger = <Hint content={showValueHint ? description ?? valueLabel : undefined} onlyOverflow={!description} trigger={
-    <Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : style}
+    <Trigger ref={ref} aria-label={label} aria-description={description} style={action ? undefined : { ...style, ...inset }}
       {...(standard && !action ? { size: 'sm' as const } : {})}
       className={`${frame} min-w-0 cursor-pointer justify-between ${triggerClassName}`}>
       <ChoiceContent auto={sizing.auto} items={items} fallback={placeholder ?? emptyLabel} renderItem={display}>

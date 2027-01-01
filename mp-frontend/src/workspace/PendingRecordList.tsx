@@ -19,8 +19,7 @@ export function ListDimensionsProvider({ children }: { children: ReactNode }) {
   return <ListDimensions value={dimensions}>{children}</ListDimensions>
 }
 
-// On narrow panes the actions can wrap onto a second line. Reserve that
-// space until the next object supplies its own actions.
+// Reserve the previous bar height until the next object supplies its actions.
 export function useViewBarHeight(pending = false) {
   const dimensions = useContext(ListDimensions)
   return useCallback((bar: HTMLDivElement | null) => {
@@ -64,15 +63,15 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
   const view = useWorkspaceStorage().read('records.' + item.object + '.view', z.string()) ?? 'table'
   const exchange = item.object !== 'User' && !view.startsWith('pipeline:') && !['calendar', 'board', 'analytics'].includes(view)
   const canImport = item.actions.includes('create') && (!schema || admin || Object.values(schema.fields).some(field => field.create))
-  const actions = <>
-    {exchange && <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />}
-    {createAction}
-  </>
+
   const barRef = useViewBarHeight(true)
   const directory = useContext(DirectoryToolbar)
   return <>
     {!directory && <Tabs.Root value="table" inert aria-hidden className="@container shrink-0">
-      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={actions}>
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={createAction}
+        adaptive={{ label: i18n._('workflows.actions'), actions: [], exchange: exchange ? {
+          commands: [], control: <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />,
+        } : undefined }}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
       <ViewQueryToolbar dark={dark} />

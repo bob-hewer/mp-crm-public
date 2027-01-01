@@ -40,7 +40,6 @@ type Props = {
   task?: RecordRow
   moreResources?: { busy: boolean; load: () => void }
   missingResources?: boolean
-  skippedWip?: boolean
   refresh?: () => void
   bookingId?: string
   close: () => void
@@ -110,7 +109,7 @@ function Existing(props: Props & { bookingId: string }) {
   const error = booking.error ?? write.error ?? edit.error
   if (edit.data) return <Editor {...props} existing={edit.data} />
   return <Modal open onClose={() => { if (!write.isPending) close() }} title={t(confirm ? 'release' : 'bookingDetails')}>
-    <div className="grid w-96 max-w-full gap-3 p-4">
+    <div className="grid w-96 max-w-full gap-3">
       <h2 className="font-semibold">{t(confirm ? 'confirmRelease' : 'bookingDetails')}</h2>
       {mismatch && <Alert dark={dark} tone="warning" title={t('missing')} />}
       {data && <>
@@ -120,7 +119,6 @@ function Existing(props: Props & { bookingId: string }) {
         {!confirm && <Slots booking={data.row} csrfToken={props.csrfToken} dark={dark} />}
       </>}
       {performer && <p>{t('performer')} · {resourceName(performer, props.sections)}</p>}
-      {confirm && data?.task && <p>{t(closed ? 'releaseClosedTask' : 'releaseTask')}</p>}
       {!confirm && canEdit && <ButtonControl label={t('changeBooking')} appearance={dialogSecondary(dark)} disabled={write.isPending || edit.isPending}
         onClick={() => edit.mutate({ ...data, range })} />}
       {!!error && <Alert dark={dark} tone="error" title={write.error instanceof RecordRequestError && write.error.status === 403
@@ -310,7 +308,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   // A preselected task adds keyboard help to the first input. Leave it
   // closed until Tab enters the field so Escape can dismiss the dialog.
   return <Modal open title={title} initialFocus={props.task ? 'dialog' : 'first'} onClose={() => { if (!write.isPending) close() }}>
-    <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-4" inert={write.isPending}>
+    <div className="grid w-xl max-w-full grid-cols-1 gap-3" inert={write.isPending}>
       <h2 className="font-semibold">{title} · {timeZone}</h2>
       {chooseTask && (source || Object.keys(sources).length > 0) && <CrmField label={t('source')} fieldType="enum" dark={dark} widthUnits="full">
         {control => <SelectControl {...control} items={['', ...Object.keys(sources)]} value={source} emptyLabel={t('sourceAll')}
@@ -350,7 +348,6 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
           }} />}
       </CrmField>
       {(props.missingResources || !board.loading && (board.incomplete || incompatible)) && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
-      {props.skippedWip && <p className="text-sm text-muted">{t('skippedWip')}</p>}
       {props.moreResources && <ButtonControl label={t('loadResources')} appearance={dialogSecondary(dark)}
         disabled={props.moreResources.busy} onClick={props.moreResources.load} />}
       {drafts.map((draft, index) => {

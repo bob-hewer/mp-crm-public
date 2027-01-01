@@ -84,8 +84,8 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
     {control}
     {canManage && <ButtonControl label={b('addCatalog')} appearance={primary} leading={<IconPlus />} onClick={() => open('new')} />}
   </>}>
-    <p className="text-sm text-muted">{b(canManage ? 'optionCatalogHint' : 'readOnly')}</p>
     <RecordTable data={rows} label={b('optionCatalogs')} emptyLabel={t('empty')} rowId={row => row.id}
+      pagination={{ dark, locale: i18n.locale, criteria: pattern }}
       onRowOpen={row => open(row.id)} columns={[
         { id: 'name', header: b('listName'), accessorFn: row => row.label },
         { id: 'values', header: b('values'), accessorFn: row => row.names },
@@ -215,7 +215,6 @@ export function FieldCatalog({ dark, catalogs, objects, id, options, select, upd
       sourcePicker={<Choice dark={dark} label={b('optionSource')} disabled={!select}
         value={id || '$local'} items={['$local', ...lists.keys()]} display={key => lists.get(key) ?? b('localOptions')}
         change={key => select?.(key === '$local' ? '' : key)} />} />
-    {list?.readOnly && <p className="text-sm text-muted">{b('catalogReadOnly')}</p>}
     {!list?.readOnly && list?.pipelineBound && <p className="text-sm text-muted">{b('catalogPipeline')}</p>}
   </>
 }

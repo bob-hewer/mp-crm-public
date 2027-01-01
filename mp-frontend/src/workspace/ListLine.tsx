@@ -13,7 +13,7 @@ import { listGrouping } from './list-model'
 import type { ViewSettings } from './record-view-settings'
 import { useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
-import { catalogOnly, label, options, type FieldInfo, type Schema } from './schema'
+import { catalogOnly, options, type FieldInfo, type Schema } from './schema'
 import { useCardDisplay } from './useCardRelations'
 
 type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion' | 'notice'> & {
@@ -65,7 +65,6 @@ export function useListGrouping(dark: boolean, schema: Schema | undefined,
   const groups = listGrouping(schema, listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'),
     listGroupSum ? { field: listGroupSum, locale: i18n.locale } : undefined)
   if (!groups) return
-  const caption = groups.summary && listGroupSum ? label(listGroupSum, schema.fields[listGroupSum]) : undefined
   return {
     ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups'),
     heading: (row: RecordRow) => listBadge(dark, groups.heading(row), groups.color(row)),
@@ -73,7 +72,7 @@ export function useListGrouping(dark: boolean, schema: Schema | undefined,
       const sum = groups.summary?.(rows)
       return <>
         {partial && <span className="text-xs font-normal whitespace-normal text-muted">{t('listLoadedOnly')}</span>}
-        {sum && <span className="truncate" title={caption}>{sum}</span>}
+        {sum && <span className="truncate">{sum}</span>}
       </>
     },
   }

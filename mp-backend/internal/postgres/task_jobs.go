@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,47 +52,91 @@ func (s taskSchedule) base() *time.Time {
 	return s.end
 }
 
-// Keep the user's order on the record. The durable cursor is the next
-// undelivered instant, independent of which row is first in the editor.
-func (s taskSchedule) nextReminder(after time.Time) (*time.Time, error) {
-	if s.reminder == nil {
-		if len(s.offsets) != 0 {
-			return nil, &records.FieldError{Object: "Task", Field: "reminderMinutes", Code: "required"}
-		}
-		return nil, nil
-	}
+func fixedReminder(raw string) bool {
+	return strings.HasPrefix(raw, "at:") || strings.HasPrefix(raw, "day:")
+}
+
+type taskAlarms struct {
+	next           *time.Time
+	notify, digest bool
+}
+
+// The durable cursor represents one instant, even if a relative and a
+// fixed alarm happen to coincide after rescheduling. A digest at that
+// instant still has its own delivery channel.
+func (s taskSchedule) alarms(after time.Time) (taskAlarms, error) {
+	var result taskAlarms
 	base := s.base()
-	seen := make(map[int]bool, len(s.offsets)+1)
-	var next *time.Time
-	consider := func(minutes int) {
-		seen[minutes] = true
-		if base != nil {
-			due := base.Add(-time.Duration(minutes) * time.Minute)
-			if due.After(after) && (next == nil || due.Before(*next)) {
-				next = &due
+	seen := make(map[string]bool, len(s.offsets)+1)
+	consider := func(due time.Time, digest bool) {
+		if due.Equal(after) {
+			if digest {
+				result.digest = true
+			} else {
+				result.notify = true
 			}
 		}
-	}
-	consider(*s.reminder)
-	for i, raw := range s.offsets {
-		minutes, err := strconv.Atoi(raw)
-		if err != nil || minutes < 0 || minutes > 525600 || strconv.Itoa(minutes) != raw || seen[minutes] {
-			return nil, &records.FieldError{Object: "Task", Field: "reminderOffsets", Path: "/reminderOffsets/" + strconv.Itoa(i), Code: "invalid_value"}
+		if due.After(after) && (result.next == nil || due.Before(*result.next)) {
+			result.next = &due
 		}
-		consider(minutes)
 	}
-	return next, nil
+	if s.reminder != nil {
+		seen[strconv.Itoa(*s.reminder)] = true
+		if base != nil {
+			consider(base.Add(-time.Duration(*s.reminder)*time.Minute), false)
+		}
+	}
+	for i, raw := range s.offsets {
+		invalid := func() error {
+			return &records.FieldError{Object: "Task", Field: "reminderOffsets", Path: "/reminderOffsets/" + strconv.Itoa(i), Code: "invalid_value"}
+		}
+		if seen[raw] {
+			return result, invalid()
+		}
+		seen[raw] = true
+		if day, ok := strings.CutPrefix(raw, "day:"); ok {
+			date, err := time.Parse(time.DateOnly, day)
+			if err != nil || date.Year() < 1 {
+				return result, invalid()
+			}
+			consider(date.Add(8*time.Hour), true)
+			continue
+		}
+		if stamp, ok := strings.CutPrefix(raw, "at:"); ok {
+			const layout = "2006-01-02T15:04:00Z"
+			at, err := time.Parse(layout, stamp)
+			if err != nil || at.Year() < 1 || at.Format(layout) != stamp {
+				return result, invalid()
+			}
+			consider(at, false)
+			continue
+		}
+		minutes, err := strconv.Atoi(raw)
+		if err != nil || minutes < 0 || minutes > 525600 || strconv.Itoa(minutes) != raw {
+			return result, invalid()
+		}
+		if s.reminder == nil {
+			return result, &records.FieldError{Object: "Task", Field: "reminderMinutes", Code: "required"}
+		}
+		if base != nil {
+			consider(base.Add(-time.Duration(minutes)*time.Minute), false)
+		}
+	}
+	return result, nil
 }
 
 // Editing an active schedule should neither replay delivered reminders nor
-// lose the queue's overdue next step. A new assignee or anchor starts afresh.
+// lose the queue's overdue next step. Relative-only schedules restart
+// with a new anchor or assignee. When fixed dates share the cursor, never
+// wind it back via a moved offset and replay a delivered fixed instant.
 func (s taskSchedule) reminderCutoff(c *pendingChange, now time.Time) time.Time {
 	if s.restoring {
 		return now
 	}
 	old, edited := c.Before.Columns["reminderMinutes"]
-	if c.Action != "update" || edited && len(old) == 0 || matchesTaskEvent(c, []string{"task_assigned", "task_reopened"}) ||
-		c.affects("start") || s.start == nil && (c.affects("deadline") || s.deadline == nil && c.affects("end")) {
+	restart := edited && len(old) == 0 || matchesTaskEvent(c, []string{"task_assigned", "task_reopened"}) ||
+		c.affects("start") || s.start == nil && (c.affects("deadline") || s.deadline == nil && c.affects("end"))
+	if c.Action != "update" || restart && !slices.ContainsFunc(s.offsets, fixedReminder) {
 		return time.Time{}
 	}
 	if s.pendingReminder != nil && !s.pendingReminder.After(now) {
@@ -146,7 +191,8 @@ func (t *recordTx) scheduleTaskChanges(preview bool, restoredActors map[string]s
 
 func (t *recordTx) setTaskSchedule(s taskSchedule, c *pendingChange, preview bool) error {
 	var next time.Time
-	remind, err := s.nextReminder(s.reminderCutoff(c, t.evaluationTime))
+	alarms, err := s.alarms(s.reminderCutoff(c, t.evaluationTime))
+	remind := alarms.next
 	if err != nil {
 		return err
 	}
@@ -312,7 +358,8 @@ func (t *recordTx) runTaskTicket(ticket taskTicket, step *jobs.Step) error {
 			Scan(&s.start, &s.deadline, &s.end, &s.reminder, &s.offsets); err != nil {
 			return err
 		}
-		due, err := s.nextReminder(*reminder)
+		alarms, err := s.alarms(*reminder)
+		due := alarms.next
 		if err != nil {
 			return err
 		}
@@ -322,7 +369,15 @@ func (t *recordTx) runTaskTicket(ticket taskTicket, step *jobs.Step) error {
 		if _, err = t.Exec(t.ctx, "UPDATE "+taskState+" SET reminder_at=$2 WHERE id=$1", ref.ID, due); err != nil {
 			return err
 		}
-		return t.deliverNotification(ref, recipient, "", records.TaskReminder)
+		if alarms.notify {
+			if err := t.deliverNotification(ref, recipient, "", records.TaskReminder); err != nil {
+				return err
+			}
+		}
+		if !alarms.digest {
+			return nil
+		}
+		fallthrough
 	case "digest":
 		if recipient == "" {
 			return nil
@@ -448,8 +503,17 @@ func (t *recordTx) repeatTemplate(row records.Row) (map[string]any, error) {
 	if offsets, visible := row.Values["reminderOffsets"].([]any); !visible {
 		column := attr("reminderOffsets")
 		empty = append(empty, "("+column+" IS NULL OR "+column+"='[]'::jsonb)")
-	} else if len(offsets) > 0 {
-		values["reminderOffsets"] = offsets
+	} else {
+		// A fixed day or instant belongs to this occurrence only.
+		var relative []any
+		for _, value := range offsets {
+			if raw, ok := value.(string); ok && !fixedReminder(raw) {
+				relative = append(relative, raw)
+			}
+		}
+		if len(relative) != 0 {
+			values["reminderOffsets"] = relative
+		}
 	}
 	// A new occurrence uses the default if the old priority was retired.
 	if priority, ok := values["priority"].(string); ok {

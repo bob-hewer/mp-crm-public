@@ -44,7 +44,7 @@ import { AccountDialog, Accounts } from './Accounts'
 import { PreferencesContext, useWorkspacePreferences } from './preferences'
 import { ListDimensionsProvider, PendingRecordList } from './PendingRecordList'
 import { Profile, useProfileAvatar } from './Profile'
-import { NotificationBell } from './Personal'
+import { NotificationBell, usePersonalLabels } from './Personal'
 import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
 import { LayoutSettings, LayoutToolbar, WorkspaceLayouts } from './layout-commands'
@@ -162,6 +162,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const [switching, switchPage] = useTransition()
   const client = useQueryClient()
   const { i18n, t, action, problem } = useLabels(dark)
+  const personalLabels = usePersonalLabels(dark)
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
   const versioned = preferences.read.data?.aclRevision !== undefined
@@ -234,7 +235,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const trashItems = trash ? items.filter(canBrowseTrash) : []
   const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
-  const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
+  const taskScope = section ?? 'inbox'
   // A direct assignment link remains available to its recipient even when
   // the task workspace is disabled. It never opens the workspace itself.
   const inInbox = object === 'tasks' && taskScope === 'inbox' && (tasksEnabled || !!section)
@@ -545,7 +546,8 @@ function WorkspaceContent({ session, appearance }: Props) {
   const sectionTabs = activeSetting && ['integrations', 'system', 'dataTransfer', 'access'].includes(activeSetting.id) ? activeSetting : undefined
   const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
-      ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
+      ? taskScope === 'digest' ? personalLabels.t('task_digest') : lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks')
+      : labels(trash ? 'trash' : selected))
   const canCreate = !trash && canCreateManually(createItem)
   function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
     leaveCard(() => void create(preset, source))

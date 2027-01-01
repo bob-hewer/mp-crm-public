@@ -5,10 +5,12 @@ import { z } from 'zod'
 import { useSettingRequest } from './setting-target'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError } from '../records'
+import { componentI18n } from '../i18n'
 import { describeIssue, feedbackLabels, messages } from '../ui/feedback/messages'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
+import { FieldHelp } from '../ui/FieldActions'
 import { ModalActivity } from '../ui/Modal'
 import { ChangesDialog, SettingsDialog } from '../ui/SettingsDialog'
 import { Alert, MessageDialog, NotificationProvider, SaveFeedback, useNotification } from '../ui/feedback/Feedback'
@@ -24,7 +26,7 @@ import { mergeSettings, type SettingConflict } from './merge-settings'
 import { BuilderSettings } from './BuilderSettings'
 import { BuilderOverview } from './BuilderOverview'
 import { BuilderIndexes } from './BuilderIndexes'
-import { preparationAvailable, useBuilderPlan } from './BuilderPlan'
+import { calculationChanged, preparationAvailable, useBuilderPlan } from './BuilderPlan'
 import { CatalogDirectory, SharedOptions, TagOptions, catalogOptions, serializeOptions } from './BuilderOptions'
 import { PublishedFields } from './BuilderPublished'
 import { BuilderRelationDialog } from './BuilderRelationDialog'
@@ -35,7 +37,7 @@ import { BuilderTransfer } from './BuilderTransfer'
 import { PipelineToolbar } from './BuilderPipelines'
 import { PipelineSettings } from './PipelineSettings'
 import { defaultPipelineLabel } from './pipeline'
-import { defaultAssignee } from './pipeline-editor'
+import { defaultAssignee, pipelineIssue, readGraph } from './pipeline-editor'
 import { FieldEditor, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
@@ -405,6 +407,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     }
   }
   const pipeline = objectValue(settings.pipeline)
+  const graphProblem = useMemo(() => pipelineIssue(readGraph(draft)), [draft])
   const stageFields = new Set([pipeline.field, pipeline.selector])
   for (const bound of stageFields) {
     if (typeof bound !== 'string') continue
@@ -513,11 +516,11 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const conflict = publish.error instanceof RecordRequestError && publish.error.status === 409
   const canRetry = publish.isError && (dismissed === publish.error || !(publish.error instanceof RecordRequestError) || publish.error.status >= 500)
   const [prepare, setPrepare] = useState(false)
-  const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id &&
+  const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id && !graphProblem &&
     !(planFailure && failedPlanSnapshot === snapshot) &&
     !tablesPublication.isError && !conflict && !confirm
-  const { attempted, isCurrent, sending } = useAutosave(snapshot, waiting, () => submit(prepare && !!background))
-  const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean)
+  const { attempted, isCurrent, sending } = useAutosave(snapshot, waiting, () => submit(!!background))
+  const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean) || !!graphProblem
   const needsInput = !!queuedReview || invalid || !!editingField || dialogs > 0 || paused ||
     !!planFailure && failedPlanSnapshot === snapshot ||
     publish.isError && (!conflict || review) || tablesPublication.isError || plan.start.isError
@@ -556,9 +559,9 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const pendingFields = fields.map((field, index) => ({ field, index }))
     .filter(({ field }) => !archived && !primaryCardFields.some(({ key }) => field.automaticName === key) &&
       relationType(field.type) === relations && [field.key, field.label].some(value => value.toLocaleLowerCase(locale).includes(pattern)))
-  function definitionWithPipeline(document = draft, pendingFields = drafts) {
-    const doc = compileFields(document, name, pendingFields)
-    if (pendingFields.some(field => field.pipeline)) {
+  function definitionWithPipeline() {
+    const doc = compileFields(draft, name, drafts)
+    if (drafts.some(field => field.pipeline)) {
       const assignee = defaultAssignee(doc)
       doc.settings.pipeline = { ...objectValue(doc.settings.pipeline), key: 'main', label: defaultPipelineLabel(locale),
         ...assignee && { assignee } }
@@ -676,21 +679,8 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     setTables(changes)
     setDraft(next)
   }
-  const background = item && definitionDirty && !peerDirty && !placements.size && !Object.keys(changes).length &&
-    !problems.some(Boolean) && preparationAvailable(source, definitionWithPipeline())
-  function canUpdateAllDraft(field: DraftField, options?: CatalogOption[]) {
-    if (!item || !editingField || options || peerDirty || placements.size || Object.keys(changes).length || problems.some(Boolean)) return false
-    const pendingFields = fields.slice()
-    pendingFields[editingField.index] = field
-    return preparationAvailable(source, definitionWithPipeline(draft, pendingFields))
-  }
-  function canUpdateAllPublished(field: string, settings: Settings) {
-    if (!item || peerDirty || placements.size || Object.keys(changes).length || problems.some(Boolean)) return false
-    const current = draft.fields?.[field]
-    if (!current) return false
-    const document = { ...draft, fields: { ...draft.fields, [field]: { ...current, settings } } }
-    return preparationAvailable(source, definitionWithPipeline(document))
-  }
+  const background = prepare && item && definitionDirty && !peerDirty && !placements.size && !Object.keys(changes).length &&
+    !problems.some(Boolean)
   function publication(): Publication {
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
@@ -753,7 +743,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     setQueuedReview(undefined)
     lastWrite.current = { draft: local, body, snapshot }
     setRebase(undefined)
-    if (inBackground) {
+    if (inBackground && preparationAvailable(source, body.objects[key])) {
       setPlanFailure(undefined)
       setFailedPlanSnapshot(undefined)
       setPrepare(false)
@@ -771,18 +761,24 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   const relationProps = { dark, csrfToken, admin, object: key, name, draft, drafts, data: { ...data, optionCatalogs: catalogs },
     targets, edits: relationEdits, tables: canEditLayouts ? tables : undefined }
-  // The job preference must be available before applying the field or index.
+  // Choose background preparation before applying an index.
   // It belongs to this editor session and never enters the object definition.
-  const indexBackgroundControl = item && <div className="grid gap-1">
+  const indexBackgroundControl = item && <div className="flex w-fit max-w-full items-center gap-1">
     <Toggle dark={dark} label={b('planStart')} checked={prepare} change={value => {
       if (value) prepareInBackground()
       else setPrepare(false)
     }} />
-    {prepare && <p className="text-sm text-muted">{b('planHint')}</p>}
+    {prepare && <FieldHelp description={b('planHint')} focusable />}
   </div>
-  const typing = item && publish.isPending && !approved.length
-  const content = <fieldset disabled={busy && !typing} className="@container grid min-w-0 gap-4">
+  // The synchronous receipt includes the rebuild. Keep the object locked
+  // through the catalog refresh, including retries and approved migrations.
+  const recalculating = publish.isPending && !!submitted && calculationChanged(source, submitted.objects[key])
+  const typing = item && publish.isPending && !approved.length && !recalculating
+  const content = <fieldset disabled={busy && !typing} inert={recalculating} aria-busy={recalculating || undefined}
+    className="@container grid min-w-0 gap-4">
     {confirmed && !dirty && !busy && !sending && <SaveFeedback dark={dark} tone="success" title={b('saved')} />}
+    {graphProblem && tab !== 'pipelineTab' && <Alert dark={dark} tone="warning"
+      title={b('pipelineTab') + ' · ' + graphProblem.key} description={componentI18n(locale, 'pipelines')._(graphProblem.issue)} />}
     {item && tab === 'indexes' && <>
       {indexBackgroundControl}
       <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />
@@ -800,8 +796,8 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
         <ButtonControl appearance={primary} leading={<IconPlus />} label={b(relations ? 'addRelation' : 'add')}
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
-      {item && <PublishedFields query={query} archived={archived} prepareBackground={prepareInBackground}
-        canUpdateAll={canUpdateAllPublished} maxHops={data.maxHops} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+      {item && <PublishedFields query={query} archived={archived}
+        maxHops={data.maxHops} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
         access={admin && current ? { item: current, revision: incoming.revision, onPublished } : undefined}
         paired={paired} renderRelation={relations ? (published, close) => <BuilderRelationDialog {...relationProps}
           published={published} close={close} apply={applyRelation} /> : undefined}
@@ -822,8 +818,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       </RecordList>}
       {editingField && relations && <BuilderRelationDialog {...relationProps} initial={fields[editingField.index]}
         apply={(field, relation) => replacePending(editingField.index, field, relation)} close={() => edit(undefined)} />}
-      {editingField && !relations && <FieldEditor prepareBackground={prepareInBackground} canUpdateAll={canUpdateAllDraft}
-        dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
+      {editingField && !relations && <FieldEditor dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
         title={b(editingField.index < fields.length ? 'editField' : 'add')}
         object={key} objects={data.objects} maxHops={data.maxHops} fieldTypes={data.fieldTypes} drafts={drafts}
         local={[...Object.keys(draft.fields ?? {}), ...drafts.map(f => f.key)]}
@@ -840,7 +835,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     {checked && (tab !== 'settings' && (!!keyIssue || !!titleIssue || !name.trim()) || problems.some(Boolean)) &&
       <Alert dark={dark} tone="error" title={b('checkFields')} />}
     {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts} value={pending(publication()).value}
-      reload={reload} retry={body => submit(prepare && !!background, body)?.catch(() => {})} /> :
+      reload={reload} retry={body => submit(!!background, body)?.catch(() => {})} /> :
       confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => dismiss(publish.error)}
@@ -859,11 +854,12 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       <ButtonControl label={b('planForeground')} appearance={action} disabled={busy} onClick={() => submit()?.catch(() => {})} />
     </div>}
     {!item && <div className="flex justify-end">
-      <ButtonControl label={b('save')} leading={<IconCheck />} appearance={primary} onClick={() => submit()} disabled={busy} />
+      <ButtonControl label={b('save')} leading={<IconCheck />} appearance={primary} onClick={() => submit()} disabled={busy || !!graphProblem} />
     </div>}
   </fieldset>
   if (item) return <ModalActivity.Provider value={register}>
     <div className="grid gap-3">
+      {recalculating && <ShellLoading foreground>{t('loading')}</ShellLoading>}
       {plan.id && <Alert dark={dark} tone="info" title={b('planPending')} />}
       {plan.id && plan.status.error && <Failure error={plan.status.error} dark={dark} persistent
         reload={() => { void plan.status.refetch() }} />}

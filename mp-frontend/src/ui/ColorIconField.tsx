@@ -238,7 +238,12 @@ export function ColorIconField({ dark, label, colors, icons, color = 'neutral', 
     tinted: <span aria-hidden />,
   }[marker]
   return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
-    segmentClasses={[wide ? 'w-[calc(2*var(--spacing-control-md))]' : 'w-control-md', 'w-control-md']}>
+    segmentClasses={only ? ['w-control-md', 'w-control-md'] : [
+      // Extend the two outer caps without moving either glyph away from the divider.
+      (wide ? 'w-[calc(2.5*var(--spacing-control-md))]' : 'w-[calc(1.5*var(--spacing-control-md))]') +
+        ' [&_button>span]:ms-[calc(var(--spacing-control-md)/2)]',
+      'w-[calc(1.5*var(--spacing-control-md))] [&_button>span]:me-[calc(var(--spacing-control-md)/2)]',
+    ]}>
     {only !== 'icon' && <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
       select={color => onChange({ color, icon })} />}
     {only !== 'color' && <Segment {...props} kind="icon" icons={icons} content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}

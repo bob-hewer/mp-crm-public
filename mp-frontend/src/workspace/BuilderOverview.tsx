@@ -21,7 +21,7 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
   const { b, i18n, t } = useBuilderLabels(dark)
   const object = 'addFields' in item
   return <div className="grid gap-3 sm:grid-cols-2">
-    {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} framed />}
+    {object && <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={item.key} />}
     {object && item.instance !== true && primaryCardFields.map(({ key }) => item.fields?.some(field => field.key === key) &&
       <CrmValue key={key} fieldType="text" widthUnits="full" label={b(key)} value={b('enabled')} framed />)}
     {item.properties?.map(({ path, value }) => {
@@ -38,8 +38,9 @@ export function PublishedProperties({ dark, item, catalogs }: { dark: boolean; i
         }
       }
       if (typeof value === 'object') return <CardSection key={path} title={label} dark={dark}>
-        <div className="max-h-60 min-w-0 overflow-auto">
+        <div className="flex max-h-60 min-w-0 flex-col">
           <RecordTable label={label} emptyLabel={Array.isArray(value) ? i18n._('operations.emptyList') : i18n._('operations.emptyObject')}
+            pagination={{ dark }}
             data={Object.entries(value).map(([name, item]) => ({
               name: Array.isArray(value) ? String(Number(name) + 1) : name, item: projectedText(item, i18n),
             }))} rowId={row => row.name} columns={[
@@ -73,7 +74,7 @@ export function BuilderOverview({ dark, item, catalogs, tab, query }: Props & { 
     const data = indexes.safeParse(setting(item, tab)?.value).data
     if (!data) return <Alert dark={dark} tone="info" title={b('noIndexes')} />
     const rows = [...(data.fields ?? []), ...(data.groups ?? []).map(group => ({ ...group, field: group.fields.join(', ') }))]
-    return <RecordTable data={rows} rowId={row => row.field} label={b(tab)} emptyLabel={t('empty')} columns={[
+    return <RecordTable data={rows} rowId={row => row.field} label={b(tab)} emptyLabel={t('empty')} pagination={{ dark }} columns={[
       { id: 'key', header: b('fieldKey'), accessorFn: row => row.field },
       { id: 'unique', header: b('unique'), accessorFn: row => flag(row.unique) },
       { id: 'dedup', header: b('dedup'), accessorFn: row => flag(row.dedup) },
@@ -110,7 +111,7 @@ function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
   return <>
     <PipelineHeading dark={dark} row={row} back={() => select(undefined)} />
     <CrmValue fieldType="text" widthUnits="full" label={p('field')} value={field ? caption(field) : graph.field} framed />
-    <RecordTable data={graph.stages} rowId={row => row.key} label={p('stages')} emptyLabel={t('empty')} columns={[
+    <RecordTable data={graph.stages} rowId={row => row.key} label={p('stages')} emptyLabel={t('empty')} pagination={{ dark }} columns={[
       { id: 'stage', header: p('stage'), accessorFn: row => label(row.key) },
       { id: 'kind', header: p('kind'), accessorFn: row => p(row.kind) },
       { id: 'wip', header: p('wip'), accessorFn: row => row.wip ?? graph.wip ?? '—' },
@@ -120,7 +121,7 @@ function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
       { id: 'exit', header: p('exit'), accessorFn: row => list(row.exit) },
     ]} />
     <RecordTable data={graph.transitions} rowId={row => JSON.stringify([row.from, row.to])} label={p('transitions')}
-      emptyLabel={t('empty')} columns={[
+      emptyLabel={t('empty')} pagination={{ dark }} columns={[
         { id: 'from', header: p('from'), accessorFn: row => label(row.from) },
         { id: 'to', header: p('to'), accessorFn: row => label(row.to) },
         { id: 'roles', header: p('roles'), accessorFn: row => row.roles?.length ? list(row.roles) : p('allRoles') },

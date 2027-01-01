@@ -472,6 +472,12 @@ function loadTasks(other: Parameters<typeof taskRequests>[0], scope = 'all', sch
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
 
+it('loads the digest opened from a notification without adding a task menu section', async () => {
+  const requests = loadTasks(() => Response.json({ items: [] }), 'digest')
+  await waitFor(() => expect(requests.mock.calls.some(([url, init]) =>
+    url.endsWith('tasks/query') && JSON.parse(String(init.body)).scope === 'digest')).toBe(true))
+})
+
 it('keeps the list, assignee, week and board tabs fixed and groups the same list without selecting a board', async () => {
   const { wrapper, fetch } = setup()
   const reads: unknown[] = []
@@ -597,7 +603,8 @@ it('opens an inline quick task without a server draft, cancels outside and submi
   await userEvent.click(entry())
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(entry()).toHaveValue(''))
-  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String), duration: expect.any(Number) }])
+  expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String),
+    duration: expect.any(Number), reminderMinutes: 0 }])
 })
 
 it('focuses quick entry for a subtask and preserves its parent, list, board and column', async () => {
@@ -1574,7 +1581,7 @@ it('opens the prompt immediately while a slow draft resolves and never discloses
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.queryByRole('textbox', { name: 'Result' })).toBeNull()
   release(Response.json({ id: first, revision: 1, values: {}, ruleStates: { outcome: { visible: false } } }))
-  await screen.findByText(/Access denied/)
+  await screen.findByText('The transition requires fields you cannot edit.')
   expect(screen.queryByRole('textbox', { name: 'Result' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(entry).toHaveValue('Plan')

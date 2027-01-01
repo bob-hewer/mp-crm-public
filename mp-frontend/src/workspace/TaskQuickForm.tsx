@@ -1,5 +1,5 @@
 import { IconArrowDown, IconCalendarShare, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Temporal } from 'temporal-polyfill'
 import type { RecordValues } from '../records'
@@ -9,7 +9,7 @@ import { CardPriority } from '../ui/card/CardPriority'
 import { CardSchedule, emptySchedule, type ScheduleValue } from '../ui/card/CardSchedule'
 import { TagEntry } from '../ui/card/CardTags'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
-import { localInstant } from '../ui/card/schedule'
+import { localInstant, withInitialReminder } from '../ui/card/schedule'
 import { ControlPortalContext } from '../ui/control-portal'
 import { Hint } from '../ui/Hint'
 import { localDateTime } from './field-display'
@@ -42,63 +42,6 @@ type Props = {
 }
 
 const shortcuts = [['today', IconSun], ['tomorrow', IconSunrise], ['nextWeek', IconCalendarShare]] as const
-
-// Keep this frame mounted across draft resets so cancelling or saving also
-// animates back to the single row. Only measure the unanimated inner content.
-export function TaskEntryFrame({ children }: { children: ReactNode }) {
-  const frame = useRef<HTMLDivElement>(null)
-  const body = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const host = frame.current!
-    const content = body.current!
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-    let height = content.getBoundingClientRect().height
-    let resize: Animation | undefined
-    let buttons: Animation[] = []
-    let current: Element | null = null
-    const stop = () => {
-      resize?.cancel()
-      for (const button of buttons) button.cancel()
-      buttons = []
-    }
-    // Measure after a row mounts or wraps, before paint. Adjusting height in
-    // a ResizeObserver would invalidate the adjacent virtual card viewport.
-    const observer = new MutationObserver(() => {
-      const next = content.getBoundingClientRect().height
-      if (next === height) return
-      const previous = resize?.playState === 'running' ? host.getBoundingClientRect().height : height
-      const row = content.querySelector('[data-task-actions]')
-      const opening = row && row !== current
-      current = row
-      height = next
-      stop()
-      if (reduced.matches || !previous || !next) return
-      resize = host.animate([{ height: previous + 'px' }, { height: next + 'px' }],
-        { duration: 150, easing: 'cubic-bezier(.22,.75,.25,1)' })
-      if (!opening) return
-      const bounds = row.getBoundingClientRect()
-      const center = bounds.left + bounds.width / 2
-      // Measure the final positions even when the schedule wraps. Fade via
-      // filter so the disabled submit button retains its own opacity throughout.
-      for (const button of row.querySelectorAll('button')) {
-        const rect = button.getBoundingClientRect()
-        const offset = center - rect.left - rect.width / 2
-        buttons.push(button.animate([
-          { transform: 'translateX(' + offset + 'px) scale(.2)', filter: 'opacity(0)' },
-          { transform: 'translateX(0) scale(1)', filter: 'opacity(1)' },
-        ], { duration: 205, delay: 150, easing: 'cubic-bezier(.2,.85,.25,1.08)', fill: 'backwards' }))
-      }
-    })
-    observer.observe(content, { childList: true, subtree: true })
-    reduced.addEventListener('change', stop)
-    return () => {
-      observer.disconnect()
-      reduced.removeEventListener('change', stop)
-      stop()
-    }
-  }, [])
-  return <div ref={frame} data-quick-entry="" className="min-w-0 overflow-clip rounded-b-lg"><div ref={body}>{children}</div></div>
-}
 
 // Card ranges include the last day. A task stores an exclusive end instant
 // and real elapsed seconds, even across a daylight-saving transition.
@@ -201,7 +144,7 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
     const today = Temporal.Now.plainDateISO(timeZone)
     const date = (day === 'nextWeek' ? startOfCalendarWeek(today, firstDayOfWeek).add({ weeks: 1 }) :
       today.add({ days: day === 'today' ? 0 : 1 })).toString()
-    applyDates({ ...dates, allDay: true, range: date + rangeSeparator + date })
+    applyDates(withInitialReminder(dates, { ...dates, allDay: true, range: date + rangeSeparator + date }))
   }
   const surface = compact ? `rounded-b-lg motion-safe:transition-colors motion-safe:duration-150 ${expanded ? 'bg-surface' : 'bg-elevated'}`
     : 'rounded-lg bg-elevated/50'
@@ -231,7 +174,7 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
           {!compact && priorityChoice}
         </div>
         {expanded && !compact && available('stage') && stage}
-        {expanded && <div data-task-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
+        {expanded && <div data-entry-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
             available={{ interval, deadline, allDay, reminder: timers.reminder, multipleReminders: timers.multipleReminders, recurrence: timers.recurrence }} />}
           {allDay && shortcuts.map(([day, Icon]) =>

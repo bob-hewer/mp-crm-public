@@ -1,12 +1,13 @@
 import type { Menu } from '@base-ui/react/menu'
 import { Button } from '../components/ui/button'
-import { IconChevronDown, IconDots, IconDotsVertical } from '@tabler/icons-react'
+import { IconChevronDown, IconDots, IconDotsVertical, IconLoader2 } from '@tabler/icons-react'
 import { Fragment, useContext, type ReactElement, type ReactNode } from 'react'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub,
   DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
 import { ButtonControl } from './ActionControls'
+import { colorAccent } from './catalog-colors'
 import { Hint } from './Hint'
 import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -16,6 +17,7 @@ export type Command = {
   label: string
   icon?: ReactNode
   tone?: 'danger'
+  color?: string
   separatorBefore?: boolean
   disabled?: boolean
   hint?: string
@@ -40,6 +42,7 @@ function Entries({ items }: { items: readonly ActionMenuEntry[] }) {
 
 function CommandItem({ item }: { item: Command }) {
   const entry = <DropdownMenuItem disabled={item.disabled} onClick={item.onClick}
+    style={item.color ? { color: colorAccent(item.color) } : undefined} className={item.color ? '[&_svg]:text-current!' : undefined}
     variant={item.tone === 'danger' ? 'destructive' : 'default'}>
     {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
     <span className="truncate">{item.label}</span>
@@ -91,10 +94,11 @@ export function RowActionMenu({ label, items, disabled, pendingLabel, onOpenChan
   const Dots = horizontal ? IconDots : IconDotsVertical
   return <DropdownMenu modal={false} {...menuLifetime(onOpenChange)}>
     <Hint hoverable={false} content={label} placement={{ side: 'bottom' }} closeOnClick trigger={
-      <DropdownMenuTrigger data-ellipsis-trigger="" render={<Button type="button" size="icon-sm" variant="outline" disabled={disabled}
+      <DropdownMenuTrigger data-ellipsis-trigger={pendingLabel ? undefined : ''} render={<Button type="button" size="icon-sm" variant="outline" disabled={disabled}
         aria-label={label} className={`cursor-pointer bg-popover hover:bg-popover aria-expanded:bg-popover text-popover-foreground shadow-sm
           focus-visible:ring-0 focus-visible:border-muted-foreground ${darkEllipsisSurface}`}>
-        <Dots aria-hidden stroke={1.75} className="size-4" />
+        <Dots aria-hidden stroke={1.75} className={pendingLabel ? 'size-4 group-aria-expanded/button:hidden' : 'size-4'} />
+        {pendingLabel && <IconLoader2 aria-hidden className="hidden size-4 group-aria-expanded/button:block motion-safe:animate-spin" />}
       </Button>} />
     } />
     <DropdownMenuContent container={portal} align="end" aria-label={label}

@@ -9,7 +9,7 @@ import { SettingsDialog } from '../ui/SettingsDialog'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBoardSourceGuard } from './BoardSettings'
-import { useBuilderLabels } from './BuilderFields'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import type { PipelineColumn } from './Boards'
 import { manager, objectValue, setting, sourceFor, type Definition, type Publication } from './builder-model'
 import { previewColumn, publishColumn, type ColumnPublication } from './column-publication'
@@ -180,9 +180,12 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
         {!preview.data && <ButtonControl label={pipe.t('editStage')} appearance={pipe.action} disabled={busy}
           onClick={() => edit({ type: 'stage', key: current.key, editCatalog })} />}
       </> : <p>{pipe.t('keepOption')}</p>}
+      {issue === 'missingKind' && !preview.data && <Choice dark={dark} label={pipe.t('editStage')} value=""
+        disabled={busy} items={[...amended.stages.map(item => item.key), ...!current ? ['$add'] : []]}
+        display={key => key === '$add' ? pipe.t('addStage') : name(key)}
+        change={key => edit({ type: 'stage', key: key === '$add' ? undefined : key, editCatalog })} />}
     </> : <>
       {active && <h3 className="font-semibold">{t('laneLimit')}</h3>}
-      <p className="text-sm text-muted">{t('limitScope')}</p>
       {!active && <p>{t('countedStages')} · {graph.stages.filter(item => !terminal(item)).map(item => option(item.key)).join(', ')}</p>}
       {assignee && <p>{pipe.t('assignee')} · {schema.fields[assignee] ? label(assignee, schema.fields[assignee]) : assignee}</p>}
       {preview.data ? <>
@@ -195,13 +198,13 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
       <h3 className="font-semibold">{pipe.t('transitions')}</h3>
       <div className="grid min-w-0 grid-cols-1 gap-1 @lg:grid-cols-2">
         {amended.transitions.map(({ from, to, disabled }, index) => {
-          if (stage && !route && from !== current?.key && to !== current?.key) return null
+          if (stage && current && !route && !issue && from !== current.key && to !== current.key) return null
           const caption = name(from) + ' → ' + name(to) + (disabled ? ' · ' + pipe.t('disabledEdge') : '')
           return preview.data ? <p key={index}>{caption}</p> : <ButtonControl key={index} label={caption}
             appearance={pipe.action} disabled={busy} onClick={() => edit({ type: 'edge', index })} />
         })}
         {!preview.data && <ButtonControl label={pipe.t('addEdge')} leading={<IconPlus />} appearance={pipe.action}
-          disabled={busy || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
+          disabled={busy || amended.stages.length < 2 || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
             { type: 'edge', from: start, to: current.key } : { type: 'edge', from: current?.key })} />}
       </div>
       {issue && <Alert tone="warning" dark={dark} title={pipe.t(issue)} />}

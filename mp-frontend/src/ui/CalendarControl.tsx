@@ -164,8 +164,8 @@ export function CalendarAction({ singleDay, kind, locale, t, value, label, appea
             size: smallerSize(appearance.size), border: { line: appearance.border.line } }} />
       } />
       <Popover.Portal container={portal}>
-        <Popover.Positioner align="end" sideOffset={4} className="z-20">
-          <PopoverContent aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto p-2`}>
+        <Popover.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-20">
+          <PopoverContent aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto p-3`}>
             <FieldSet usage="admin">
               <Picker singleDay={singleDay} kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
                 apply={text => { onValueChange(text); setOpen(false) }} />

@@ -13,17 +13,18 @@ import { FieldSet } from '../ui/field-presentation'
 import { optionKey, optionLabel } from '../ui/catalog-model'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { Choice, TextEntry } from './BuilderFields'
+import { Choice, StageRoleFields, TextEntry } from './BuilderFields'
 import { catalogOptions } from './BuilderOptions'
 import { PipelineDirectory, PipelineHeading } from './BuilderPipelines'
 import { definitionFieldCaption, type Definition } from './builder-model'
 import { PipelineDialog, type Selection } from './PipelineDialog'
 import { defaultPipelineLabel, paint } from './pipeline'
 import {
-  activatePipeline, addPipeline, eligibleFields, graphIssue, pipelineOptions, pipelineRows, readGraph, renamePipeline,
+  activatePipeline, addPipeline, eligibleFields, graphIssue, pipelineIssue, pipelineOptions, pipelineRows, readGraph, renamePipeline,
   stageOptions, terminal, type Catalogs, type Graph, type PipelineRow,
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
+import { stagePlan, type StageRoles } from './pipeline-stages'
 
 export type PipelineProps = {
   dark: boolean
@@ -56,9 +57,12 @@ export function PipelineSettings(props: PipelineProps) {
   const names = new Map(options.map(option => [option.key, optionLabel(option, locale)]))
   const unused = options.filter(option => option.active !== false && !used.has(option.key)).map(option => option.key)
   const canAppend = selector?.canAppend ?? allowNewField
-  const canAdd = root ? rows.length < 30 && !graphIssue(root) && (canAppend || unused.length > 0) :
+  const problem = pipelineIssue(root)
+  const canAdd = root ? rows.length < 30 && !problem && (canAppend || unused.length > 0) :
     allowNewField || eligibleFields(definition, catalogs).length > 0
   return <FieldSet usage="admin" locale={locale}>
+    {problem && row?.key !== problem.key && <Alert dark={dark} tone="warning"
+      title={rows.find(row => row.key === problem.key)?.label ?? problem.key} description={t(problem.issue)} />}
     {row && graph ? <div className="grid min-w-0 gap-3">
       <PipelineHeading dark={dark} row={row} back={() => select(undefined)} />
       {graph.selector && <Alert dark={dark} tone="info" title={t('sharedStages')} />}
@@ -82,6 +86,11 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
   const { t, locale, primary, input } = usePipelineLabels(dark)
   const choices = root ? [] : eligibleFields(definition, catalogs)
   const [field, setField] = useState(choices[0] ?? '$new')
+  const [assigned, assign] = useState<StageRoles>()
+  const options = !root && field !== '$new' ? stageOptions(definition, field, catalogs, locale).filter(item => item.active) : []
+  const defaultValue = definition.fields?.[field]?.settings?.defaultValue
+  const roles = assigned ?? (typeof defaultValue === 'string' && options.some(item => item.key === defaultValue)
+    ? { start: defaultValue } : {})
   const [name, rename] = useState(item?.label ?? (root ? '' : defaultPipelineLabel(locale)))
   const [key, setKey] = useState(item?.key ?? (root ? '' : 'main'))
   const [selected, select] = useState(!root || canAppend ? '$new' : unused[0])
@@ -89,7 +98,8 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
   const validKey = optionKey.test(key) && !names.has(key) && !used.has(key)
   const label = name.trim()
   const validName = !!label && [...label].length <= 120 && !label.includes('\0')
-  const validField = !!root || field === '$new' && allowNewField || choices.includes(field)
+  const validField = !!root || field === '$new' && allowNewField ||
+    choices.includes(field) && !!stagePlan(options.map(option => option.key), roles)
   const valid = item ? validName && label !== item.label :
     adding ? validKey && validName && validField : unused.includes(selected)
   const title = t(item ? 'renamePipeline' : 'addPipeline')
@@ -101,12 +111,12 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
     else {
       onChange(root ? addPipeline(definition, next, label, t('title'), catalogs) :
         activatePipeline(definition, field === '$new' ? undefined : field,
-          { ...labels, pipeline: { key, label } }, false, catalogs))
+          { ...labels, pipeline: { key, label } }, { available: catalogs, roles }))
       choose(next)
     }
     close()
   }
-  const dirty = useDialogChanges(field, name, key, selected)
+  const dirty = useDialogChanges(field, name, key, selected, assigned)
   return <SettingsDialog dark={dark} title={title} onClose={close} dirty={dirty} cancelLabel={t('cancel')}
     onSave={apply} saveDisabled={!valid}
     actions={<ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={apply} />}>
@@ -121,13 +131,13 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
     </>}
     {!root && <>
       <Choice label={t('field')} items={allowNewField ? ['$new', ...choices] : choices}
-        dark={dark} value={field} change={setField} display={key =>
+        dark={dark} value={field} change={next => { setField(next); assign(undefined) }} display={key =>
           key === '$new' ? t('newField') : definitionFieldCaption(object, definition, key, locale)} />
-      <p className="text-sm text-muted">{t('intro')}</p>
+      {field !== '$new' && <StageRoleFields dark={dark} options={options} roles={roles} change={assign} />}
       <p className="text-sm text-muted">{t('existing')}</p>
       {allowNewField && field === '$new' && <div>
         <ButtonControl label={t('fieldOnly')} appearance={input} onClick={() => {
-          onChange(activatePipeline(definition, undefined, labels, true))
+          onChange(activatePipeline(definition, undefined, labels, { fieldOnly: true }))
           close()
         }} />
       </div>}
@@ -165,7 +175,7 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
       <ButtonControl label={t('addStage')} appearance={input} leading={<IconPlus />}
         disabled={!canAdd || graph.stages.length >= 200} onClick={() => stage()} />
       <ButtonControl label={t('addEdge')} appearance={primary} leading={<IconPlus />}
-        disabled={graph.transitions.length >= 2000} onClick={() => edge()} />
+        disabled={graph.stages.length < 2 || graph.transitions.length >= 2000} onClick={() => edge()} />
     </header>
     {issue && <Alert tone="warning" dark={dark} title={t(issue)} />}
     {linked && <Alert tone="info" dark={dark} title={t('shared')} />}

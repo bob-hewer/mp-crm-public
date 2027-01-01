@@ -1,4 +1,5 @@
-import { IconPlus, IconRefresh } from '@tabler/icons-react'
+import { RowActionMenu } from '../ui/ActionMenu'
+import { IconClock, IconEdit, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { request } from '../records'
@@ -101,6 +102,7 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
     </div> : <p>{t('empty')}</p>)}
     <h2 className="mt-2 font-semibold">{op('diagnostics')}</h2>
     {!stats.isError && stats.data && <RecordTable label={op('diagnostics')} emptyLabel={t('empty')}
+      pagination={{ dark }}
       data={stats.data} rowId={row => row.group} columns={[
         { id: 'group', header: op('group'), cell: ({ row }) => groupLabel(row.original.group, op) },
         ...states.map(state => ({ accessorKey: state, header: op(state), enableSorting: false })),
@@ -109,6 +111,7 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
       ]} />}
     <h2 className="mt-2 font-semibold">{op('queueAssignments')}</h2>
     {!available.isError && available.data && <RecordTable label={op('queues')} emptyLabel={t('empty')}
+      pagination={{ dark }}
       data={available.data} rowId={row => row.id} columns={[
         { id: 'group', header: op('group'), cell: ({ row }) => groupLabel(row.original.group, op) },
         { id: 'queue', header: op('queue'), cell: ({ row }) => <span className="font-mono text-xs">{row.original.id}</span> },
@@ -181,7 +184,15 @@ export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsPro
     {canRead && error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {!canRead ? <p className="text-sm text-muted">{op('noScheduleRead')}</p> :
       list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : list.isSuccess &&
-      <RecordTable data={list.data} rowId={row => row.id} label={op('schedules')} emptyLabel={op('noSchedules')} columns={[
+      <RecordTable data={list.data} rowId={row => row.id} label={op('schedules')} emptyLabel={op('noSchedules')} pagination={{ dark }}
+        rowActions={canManage ? { label: t('recordActions'), floating: true, render: job => job.subjectId &&
+          <RowActionMenu label={t('recordActions') + ' · ' + job.id} disabled={remove.isPending} items={[
+            ...job.subjectId === subject && job.kind === 'record_export' && job.group === 'bulk' ? [
+              { id: 'timing', label: op('editTiming'), icon: <IconClock />, onClick: () => select(job) },
+              { id: 'edit', label: op('editSchedule'), icon: <IconEdit />, onClick: () => open(job) },
+            ] : [],
+            { id: 'remove', label: op('removeSchedule'), icon: <IconTrash />, tone: 'danger', onClick: () => confirm(job.id) },
+          ]} /> } : undefined} columns={[
         { id: 'handler', header: op('handler'), cell: ({ row }) =>
           <>{handler(row.original.kind, op)}<p className="font-mono text-xs">{row.original.group} · {row.original.id}</p></> },
         { id: 'owner', header: op('owner'), cell: ({ row }) => row.original.subjectId || op('system') },
@@ -189,14 +200,6 @@ export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsPro
         { id: 'cron', header: op('cron'), cell: ({ row }) => row.original.cron },
         { id: 'zone', header: op('zone'), cell: ({ row }) => row.original.timezone },
         { id: 'nextRun', header: op('nextRun'), cell: ({ row }) => row.original.nextRun ? date(row.original.nextRun) : op('none') },
-        { id: 'actions', header: '', cell: ({ row: { original: job } }) => canManage && job.subjectId &&
-          <div className="flex flex-wrap justify-end gap-1">
-            {job.subjectId === subject && job.kind === 'record_export' && job.group === 'bulk' && <>
-              <ButtonControl label={op('editTiming')} appearance={action} disabled={remove.isPending} onClick={() => select(job)} />
-              <ButtonControl label={op('editSchedule')} appearance={action} disabled={remove.isPending} onClick={() => open(job)} />
-            </>}
-            <ButtonControl label={op('removeSchedule')} appearance={{ ...action, tone: 'danger' }} disabled={remove.isPending} onClick={() => confirm(job.id)} />
-          </div> },
       ]} />}
     {canManage && selected && (canRead || selected === 'new') && <ExportEditor dark={dark} csrfToken={csrfToken} close={() => open(undefined)}
       existing={selected === 'new' ? undefined : selected} />}

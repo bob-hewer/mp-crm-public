@@ -20,7 +20,8 @@ import { stageOutcome, useTaskStages, useTaskColumnRules } from './task-stages'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
-import { QuickTaskForm, TaskEntryFrame } from './TaskQuickForm'
+import { EntryFrame } from '../ui/EntryFrame'
+import { QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
@@ -83,7 +84,7 @@ export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry)
       reset(n => n + 1)
       entry.onClose?.()
     }} />
-  return <TaskEntryFrame>{form}</TaskEntryFrame>
+  return <EntryFrame data-quick-entry="" className="rounded-b-lg">{form}</EntryFrame>
 }
 
 function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {

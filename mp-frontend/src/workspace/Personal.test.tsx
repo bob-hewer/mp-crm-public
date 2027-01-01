@@ -162,6 +162,15 @@ it('reports the full inbox count without replaying old, muted or acknowledged no
   expect(screen.getAllByText('Task assignments')).toHaveLength(1)
 })
 
+it('links a daily summary to the complete digest and retains the individual task link', async () => {
+  mount(() => Response.json({ unread: 1, items: [
+    { ...ref, object: 'Task', id: other, category: 'task_digest' },
+  ] }))
+  await click('Notifications')
+  expect(await screen.findByRole('link', { name: 'Task summaries' })).toHaveAttribute('href', '/crm/tasks/digest')
+  expect(screen.getAllByRole('link').some(link => link.getAttribute('href') === '/crm/Task/record/' + id)).toBe(true)
+})
+
 it('opens a disabled webhook from the administrator bell without requesting a CRM record', async () => {
   const requests = mount(() => Response.json({
     unread: 1, items: [{ id: other, createdAt: ref.createdAt, category: 'webhook_disabled', webhookId: id, webhookLabel: 'Dispatch' }],

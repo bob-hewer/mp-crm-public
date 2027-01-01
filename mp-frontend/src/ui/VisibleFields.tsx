@@ -1,8 +1,6 @@
-import { PopoverContent } from '../components/ui/popover'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuTrigger, menuRow,
 } from '../components/ui/dropdown-menu'
-import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { IconChevronRight, IconEye, IconEyeOff, IconSearch } from '@tabler/icons-react'
 import { useContext, useRef, useState, type KeyboardEvent } from 'react'
@@ -35,12 +33,11 @@ type Props = {
 
 const className = 'flex max-h-[min(22rem,var(--available-height))] w-64 min-w-0 max-w-(--available-width) flex-col gap-1 p-1'
 const row = menuRow + ' w-full justify-between hover:bg-maia-accent data-popup-open:bg-maia-accent'
-const position = { side: 'right', align: 'start', sideOffset: 9, collisionPadding: 8, className: 'z-30' } as const
 
 // The two levels share field toggles and ordering, but each popup owns its
 // search, focus and scroll position. Limits apply to the full selection.
-function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, items, relations, count, keepOne, max,
-  close, status, retry }: Omit<Props, 'label'> & {
+function FieldList({ dark, searchLabel, emptyLabel, disabled, change, items, relations, count, keepOne, max,
+  close, status, retry }: Omit<Props, 'label' | 'inMenu'> & {
     count: number
     close: () => void
     status?: string
@@ -67,13 +64,8 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, it
       return
     }
     const group = event.target instanceof HTMLElement && event.target.hasAttribute('data-field-group') ? event.target : undefined
-    if (group && !inMenu && event.key === 'ArrowRight') {
-      event.preventDefault()
-      if (group.getAttribute('aria-expanded') !== 'true') group.click()
-      return
-    }
     if (group && ['ArrowRight', 'Enter', ' '].includes(event.key)) return
-    if (inMenu && !['Escape', 'Tab'].includes(event.key)) event.stopPropagation()
+    if (!['Escape', 'Tab'].includes(event.key)) event.stopPropagation()
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' && !(input && event.key === 'Enter')) return
     event.preventDefault()
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-field-key]:not(:disabled), [data-field-group], [data-retry]'))
@@ -86,7 +78,7 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, it
 
   const divider = ' mt-1 border-t border-divider'
   return <div onKeyDown={navigate} className="flex min-h-0 flex-col gap-1">
-    <InputControl ref={search} autoFocus={inMenu} appearance={appearance} label={searchLabel} placeholder={searchLabel}
+    <InputControl ref={search} autoFocus appearance={appearance} label={searchLabel} placeholder={searchLabel}
       leading={<IconSearch />} value={query} onValueChange={filter} />
     <div className="min-h-0 overflow-y-auto overscroll-contain">
       {!fields.length && !groups.length && <p role="status" className="p-2 text-sm text-muted">{status ?? emptyLabel}</p>}
@@ -105,22 +97,16 @@ function FieldList({ dark, searchLabel, emptyLabel, disabled, change, inMenu, it
         const menu = { open, onOpenChange(next: boolean) {
           if (next || open) relations.expand(next ? key : undefined)
         } }
-        const trigger = <span className="flex-1 truncate text-start">{label}</span>
-        const margin = !index && fields.length ? divider : ''
-        const popup = <DropdownMenuContent container={portal} side="right" aria-label={label} data-related-fields={key} className={className}>
-          {open && <FieldList inMenu dark={dark} searchLabel={searchLabel} emptyLabel={emptyLabel}
-            count={count} disabled={disabled} keepOne={keepOne} max={max} items={relations.children} change={change}
-            close={() => relations.expand()} status={relations.status} retry={relations.retry} />}
-        </DropdownMenuContent>
-        return inMenu ? <DropdownMenuSub key={key} {...menu}>
-          <DropdownMenuSubTrigger data-field-group={key} delay={100} className={margin}>{trigger}</DropdownMenuSubTrigger>
-          {popup}
-        </DropdownMenuSub> : <DropdownMenu key={key} modal={false} {...menu}>
-          <DropdownMenuTrigger openOnHover data-field-group={key} delay={100} className={row + margin}>
-            {trigger}<IconChevronRight aria-hidden />
-          </DropdownMenuTrigger>
-          {popup}
-        </DropdownMenu>
+        return <DropdownMenuSub key={key} {...menu}>
+          <DropdownMenuSubTrigger data-field-group={key} delay={100} closeDelay={120} className={!index && fields.length ? divider : ''}>
+            <span className="flex-1 truncate text-start">{label}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuContent container={portal} side="right" aria-label={label} data-related-fields={key} className={className}>
+            {open && <FieldList dark={dark} searchLabel={searchLabel} emptyLabel={emptyLabel}
+              count={count} disabled={disabled} keepOne={keepOne} max={max} items={relations.children} change={change}
+              close={() => relations.expand()} status={relations.status} retry={relations.retry} />}
+          </DropdownMenuContent>
+        </DropdownMenuSub>
       })}
     </div>
   </div>
@@ -135,28 +121,24 @@ export function VisibleFields(props: Props) {
     <IconEye aria-hidden className="size-icon-sm shrink-0 text-muted" />
     <span className="flex-1 truncate text-start">{label}</span>
   </>
-  const contents = <FieldList {...props} count={items.filter(item => item.visible).length} close={() => show(false)} />
+  const contents = <DropdownMenuContent ref={popup} container={portal} side="right" data-visible-fields="" aria-label={label} className={className}>
+    <FieldList {...props} count={items.filter(item => item.visible).length} close={() => show(false)} />
+  </DropdownMenuContent>
   const root = { open, onOpenChange(next: boolean) {
     show(next)
     if (!next) relations?.expand()
   } }
   if (inMenu) return <DropdownMenuSub {...root}>
     <DropdownMenuSubTrigger delay={100}>{trigger}</DropdownMenuSubTrigger>
-    <DropdownMenuContent container={portal} side="right" data-visible-fields="" aria-label={label} className={className}>
-      {contents}
-    </DropdownMenuContent>
+    {contents}
   </DropdownMenuSub>
-  return <Popover.Root {...root}>
-    <Popover.Trigger openOnHover delay={100} closeDelay={120} className={row} onKeyDown={event => {
+  return <DropdownMenu modal={false} {...root}>
+    <DropdownMenuTrigger openOnHover delay={100} closeDelay={120} className={row} onKeyDown={event => {
       if (event.key !== 'ArrowRight') return
       event.preventDefault()
       if (!open) event.currentTarget.click()
       else popup.current?.querySelector('input')?.focus()
-    }}>{trigger}<IconChevronRight aria-hidden /></Popover.Trigger>
-    <Popover.Portal container={portal}>
-      <Popover.Positioner {...position}>
-        <PopoverContent ref={popup} data-visible-fields="" aria-label={label} className={className}>{contents}</PopoverContent>
-      </Popover.Positioner>
-    </Popover.Portal>
-  </Popover.Root>
+    }}>{trigger}<IconChevronRight aria-hidden /></DropdownMenuTrigger>
+    {contents}
+  </DropdownMenu>
 }

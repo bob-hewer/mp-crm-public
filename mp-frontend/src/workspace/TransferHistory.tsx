@@ -71,7 +71,8 @@ export function TransferHistory({ dark }: { dark: boolean }) {
   const empty = history.hasNextPage ? t('trashPartial') : searchLabels(i18n.locale === 'ru' ? 'ru' : 'en')('empty')
   return <div className="grid min-w-0 gap-2">
     <RecordTable data={rows} label={i18n._('settings.transferHistory')} rowId={row => row.id}
-      pagination={{ dark, locale: i18n.locale, criteria: term }} emptyLabel={term ? empty : label('empty')} columns={[
+      pagination={{ dark, locale: i18n.locale, criteria: term, incomplete: history.hasNextPage }}
+      emptyLabel={term ? empty : label('empty')} columns={[
         { id: 'kind', header: label('operation'), cell: ({ row }) => row.original.kind },
         { id: 'started', header: label('started'), cell: ({ row }) => row.original.started },
         { id: 'state', header: op('state'), cell: ({ row }) => row.original.state },

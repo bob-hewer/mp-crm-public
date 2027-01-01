@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useDialogChanges } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
+import { FieldHelp } from '../ui/FieldActions'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Choice, FieldDialogFrame, useBuilderLabels } from './BuilderFields'
@@ -209,7 +210,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     return <div className="grid gap-1">
       <CreationRule dark={dark} csrfToken={csrfToken} object={change === changeRight ? target : object}
         field={descriptor} settings={from.settings} update={settings => change({ settings })} />
-      <p className="wrap-anywhere text-sm text-muted">{poly && change === changeRight ? b('polyInverse') : `${b('createFrom')} · ${from.label} (${from.key})`}</p>
+      {(!poly || change !== changeRight) && <p className="wrap-anywhere text-sm text-muted">{b('createFrom')} · {from.label} ({from.key})</p>}
     </div>
   }
   function heading(name: string, field: DraftField) {
@@ -252,12 +253,14 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
             change={next => { chooseTarget(next); chooseMode(undefined) }} />}
         {!poly && !!target && !bound && modes.size > 1 && <Choice dark={dark} label={b('inverse')}
           items={[...modes.keys()]} value={selected ?? ''} change={chooseMode} display={key => modes.get(key) ?? key} />}
-        {!published && kind === 'oneToOne' && !existing && <p className="text-sm text-muted">{b('uniqueRelation')}</p>}
-        {published && poly && canExpand && <p className="text-sm text-muted">{b('extendTargets')}</p>}
         {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
       </section>
       <section className={panel} aria-label={b('targetSide')}>
-        <h3 className="wrap-anywhere font-semibold">{!poly && target ? heading(label(target), right) : b('targetSide')}</h3>
+        <div className="flex items-center gap-1">
+          <h3 className="wrap-anywhere font-semibold">{!poly && target ? heading(label(target), right) : b('targetSide')}</h3>
+          {!loading && !failed && !showRight && !poly && !polyInverse &&
+            <FieldHelp description={b(!target ? 'missingTarget' : canAdd ? 'noInverse' : 'inverseUnavailable')} focusable />}
+        </div>
         {(poly || target) && creation(left, published, editable, changeLeft)}
         {loading ? <p>{t('loading')}</p> : failed ? <>
           <Alert dark={dark} tone="error" title={problem(query.error)} />
@@ -270,8 +273,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
           poly ? allowed.map(key => {
             const field = published && pairedField(object, published, objects.find(o => o.key === key))
             return <p key={key} className="wrap-anywhere text-sm text-muted">{label(key)}{field && ` · ${caption(field)} (${field.key})`}</p>
-          }) : polyInverse ? <p className="wrap-anywhere text-sm text-muted">{caption(bound)} ({bound.key})</p> :
-          <p className="text-sm text-muted">{b(!target ? 'missingTarget' : canAdd ? 'noInverse' : 'inverseUnavailable')}</p>}
+          }) : polyInverse && <p className="wrap-anywhere text-sm text-muted">{caption(bound)} ({bound.key})</p>}
       </section>
     </div>
   </FieldDialogFrame>

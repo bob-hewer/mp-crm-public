@@ -228,7 +228,10 @@ test('keeps preferences across reload and saves them after automatic sign-in fro
   await checkSurface()
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(shell).toHaveCSS('color-scheme', 'light')
-  await checkSurface()
+  for (const control of await switches.all()) {
+    const active = await control.locator(':scope > span').evaluate(el => getComputedStyle(el).backgroundColor)
+    await expect(control).not.toHaveCSS('background-color', active)
+  }
   await page.getByRole('radio', { name: 'Dark theme' }).click()
   await page.getByRole('radio', { name: 'Русский' }).click()
   await page.reload()

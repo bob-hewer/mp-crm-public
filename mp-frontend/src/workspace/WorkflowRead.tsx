@@ -35,8 +35,8 @@ function ReadQuery({ dark, csrfToken, schema, value, change }: {
     <Entry dark={dark} label={w('queryOffset')} value={value.offset?.toString() ?? ''} placeholder="0"
       change={text => { if (/^\d*$/.test(text)) change({ ...value, offset: text ? Number(text) : undefined }) }} />
     <div className="col-span-full! flex flex-wrap gap-2">
-      <ButtonControl label={t('filter')} appearance={action} aria-pressed={!!value.filter} onClick={() => show('filter')} />
-      <ButtonControl label={t('sortOrder')} appearance={action} aria-pressed={!!value.sort?.length} onClick={() => show('sort')} />
+      <ButtonControl label={t('filter')} appearance={value.filter ? { ...action, variant: 'solid' } : action} aria-pressed={!!value.filter} onClick={() => show('filter')} />
+      <ButtonControl label={t('sortOrder')} appearance={value.sort?.length ? { ...action, variant: 'solid' } : action} aria-pressed={!!value.sort?.length} onClick={() => show('sort')} />
     </div>
     {dialog === 'filter' && <Filter dark={dark} schema={schema} csrfToken={csrfToken} value={value.filter}
       onClose={close} onApply={filter => {

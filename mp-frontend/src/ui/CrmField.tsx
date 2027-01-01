@@ -102,6 +102,7 @@ export function CrmField({ widthUnits, controlId, hideLabel, outline = 'focus', 
           <FieldControlHelp beside={linear ? control : undefined} description={description ?? describe?.(fieldType)} issue={problem} warning={localWarning ?? warning} />
         </div>}
         <div ref={control} data-field-controls={standalone ? undefined : ''} data-field-entry={entry ? '' : undefined}
+          onFocusCapture={entry && !linear ? event => { event.currentTarget.dataset.fieldEngaged = '' } : undefined}
           data-field-value={filled ? '' : undefined} className={`min-w-0 max-w-full ${width} ${mask ? 'overflow-x-auto' : ''}`}>
           <div className={`flex items-start ${mask?.minimum ?? ''}`}>
             <div className="flex min-w-0 flex-auto flex-col">

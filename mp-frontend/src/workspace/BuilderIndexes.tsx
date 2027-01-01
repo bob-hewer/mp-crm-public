@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
+import { FieldHelp } from '../ui/FieldActions'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
@@ -57,8 +58,10 @@ export function BuilderIndexes({ dark, item, draft, update }: {
   const invalid = (values: string[], at?: number) => values.length < 2 || values.length > 8 ||
     groups.some((group, i) => i !== at && sameSet(group.fields, values))
   return <section className="grid gap-3">
-    <h2 className="font-semibold">{b('indexes')}</h2>
-    <p className="text-sm text-muted">{b('indexHint')}</p>
+    <div className="flex items-center gap-1">
+      <h2 className="font-semibold">{b('indexes')}</h2>
+      <FieldHelp description={b('indexHint')} focusable />
+    </div>
     {singles.map((index, i) => <div key={index.field} className="grid items-end gap-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
       <CrmValue widthUnits="full" fieldType="text" label={b('indexedField')} value={labels[index.field] ?? index.field} framed />
       {(['unique', 'dedup'] as const).map(flag => <Toggle key={flag} dark={dark} label={b(flag)} checked={!!index[flag]}
@@ -71,8 +74,10 @@ export function BuilderIndexes({ dark, item, draft, update }: {
       <ButtonControl label={b('addIndex')} appearance={action} leading={<IconPlus />} disabled={!field}
         onClick={() => { save([...singles, { field }], groups); select('') }} />
     </div>}
-    <h2 className="font-semibold">{b('groups')}</h2>
-    <p className="text-sm text-muted">{b('groupHint')}</p>
+    <div className="flex items-center gap-1">
+      <h2 className="font-semibold">{b('groups')}</h2>
+      <FieldHelp description={b('groupHint')} focusable />
+    </div>
     {[...groups, ...(groups.length < 8 && groupChoices.length > 1 ? [undefined] : [])].map((group, i) => {
       const values = group?.fields ?? members
       return <div key={group?.id ?? i} className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">

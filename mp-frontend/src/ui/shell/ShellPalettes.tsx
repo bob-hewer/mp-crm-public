@@ -3,6 +3,7 @@ import { RadioGroup } from '@base-ui/react/radio-group'
 import { IconCheck } from '@tabler/icons-react'
 import type en from '../../../resources/i18n/en/shell-settings.json'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../components/ui/select'
+import { FieldHelp } from '../FieldActions'
 import { Hint } from '../Hint'
 import { ToneRow } from '../TonePicker'
 import { buttonPalettes, chromatic, color, palettes, themePalettes, type Tone } from '../order-theme'
@@ -20,10 +21,10 @@ export function PaletteChoice<P extends Tone['palette']>({ label, description, c
 }) {
   return (
     <div className="@container min-w-0 space-y-1.5 py-2">
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      <div className="flex flex-wrap items-center gap-x-2">
         <span className="text-sm font-bold">{label}</span>
         <span className="font-mono">{value}</span>
-        <span className="text-muted">{description}</span>
+        <FieldHelp description={description} focusable />
       </div>
       <RadioGroup<P> aria-label={label} value={value} onValueChange={onChange}
         className={neutral ? 'grid grid-cols-3 gap-1 @lg:grid-cols-9' : 'grid grid-cols-6 gap-1 @xs:grid-cols-9 @lg:grid-cols-18'}>
@@ -69,13 +70,6 @@ export function ShellPalettes({ t, value, onChange }: {
         <PaletteChoice key={role} label={t(`role.${role}`)} description={t(`usage.${role}`)} choices={themePalettes}
           value={value[role]} onChange={palette => onChange({ ...value, [role]: palette })} />
       ))}
-      <details className="space-y-1 pt-2 text-muted">
-        <summary className="cursor-pointer font-semibold text-content">{t('roleHelp')}</summary>
-        <p>{t('bindingHint')}</p>
-        <p>{t('bindingExample')}</p>
-        <p>{t('bindingFixed')}</p>
-        <p>{t('bindingScope')}</p>
-      </details>
     </div>
   )
 }

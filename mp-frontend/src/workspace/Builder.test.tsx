@@ -74,7 +74,7 @@ it('keeps task field bindings independent and removes empty maps on reset or arc
   expect(taskScopeProblem('all', { required: true })).toBeUndefined()
 })
 
-function mount(handler: (url: string, init: RequestInit) => Response, object?: string,
+function mount(handler: (url: string, init: RequestInit) => Response | Promise<Response>, object?: string,
   rights: { admin?: boolean; canManage?: boolean } = {}, locale = 'en') {
   const calls = vi.fn(async (url: string, init: RequestInit) => handler(url, init))
   vi.stubGlobal('fetch', calls)
@@ -698,6 +698,7 @@ it('compiles conditional requirements, relation targets and a complete pipeline 
     { ...newField(), key: 'code', label: 'Code', when: 'approved' },
     { ...newField(), type: 'relation', key: 'customer', label: 'Customer', target: 'Customer' },
     { ...newField(), type: 'enum', key: 'stage', label: 'Stage', pipeline: true,
+      stageRoles: { start: 'new', success: 'won', failure: 'lost' },
       options: [{ key: 'new', label: 'New' }, { key: 'work', label: 'Work' }, { key: 'won', label: 'Won' }, { key: 'lost', label: 'Lost' }] },
   ]
   const doc = compileFields({}, 'Orders', fields)
@@ -780,9 +781,55 @@ it('shows General read-only and publishes edits to multiple roles together, pres
   })
 })
 
+it('seeds an empty stage field and lets the author replace required roles and remove cancellation', async () => {
+  const { calls } = mount((_, init) => init.method === 'GET' ? Response.json({
+    ...metadata, fieldTypes: [{ key: 'enum', instanceOpen: true }],
+  }) : Response.json({ revision: candidate }), 'new')
+  await input('Object key', 'Shipment')
+  await input('Singular name', 'Shipment')
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Stage')
+  await input('Field key', 'phase')
+  fireEvent.click(screen.getByRole('switch', { name: 'Use as pipeline stages' }))
+  expect(screen.getByRole('combobox', { name: 'Success' })).toHaveTextContent('Completed')
+  await click('Remove option · lost')
+  expect(screen.getByRole('combobox', { name: 'Failure' })).toHaveTextContent('None')
+  await click('Remove option · new')
+  await click('Apply changes')
+  expect(screen.getByText('Assign one start stage and one success stage.')).toBeVisible()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Start' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'In progress' }))
+  await click('Apply changes')
+  await click('Save')
+  await waitFor(() => expect(calls.mock.calls.some(([, init]) => init.method === 'POST')).toBe(true))
+  const write = calls.mock.calls.find(([, init]) => init.method === 'POST')!
+  expect(JSON.parse(String(write[1].body)).objects.Shipment.settings.pipeline).toMatchObject({
+    field: 'phase', stages: [{ key: 'work', kind: 'start' }, { key: 'won', kind: 'success' }],
+    transitions: [{ from: 'work', to: 'won' }],
+  })
+})
+
+it('uses assigned stages independently of option order and requires only start and success', () => {
+  const phase = {
+    ...newField(), type: 'enum', key: 'phase', label: 'Stage', pipeline: true, reopen: true,
+    options: [{ key: 'end', label: 'Done' }, { key: 'old', label: 'Old', active: false }, { key: 'begin', label: 'Open' }],
+    stageRoles: { start: 'begin', success: 'end' },
+  }
+  expect(fieldProblem(phase, [phase], new Set(), new Map())).toBeUndefined()
+  expect(compileFields({}, 'Deals', [phase]).settings.pipeline).toEqual({
+    field: 'phase', stages: [{ key: 'end', kind: 'success' }, { key: 'begin', kind: 'start' }],
+    transitions: [{ from: 'begin', to: 'end' }, { from: 'end', to: 'begin' }],
+  })
+  for (const stageRoles of [{ start: 'begin' }, { success: 'end' }, { start: 'old', success: 'end' }]) {
+    expect(fieldProblem({ ...phase, stageRoles }, [], new Set(), new Map())).toBe('shortPipeline')
+  }
+})
+
 it('makes reopening explicit and keeps the configured image mode and attachment type', () => {
   const phase = {
     ...newField(), type: 'enum', key: 'phase', label: 'Stage', pipeline: true,
+    stageRoles: { start: 'new', success: 'won', failure: 'lost' },
     options: [{ key: 'new', label: 'New' }, { key: 'won', label: 'Won' }, { key: 'lost', label: 'Lost' }],
   }
   const transitions = [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }]
@@ -889,6 +936,7 @@ it('uses the editable limits of each published file field and preserves unrelate
 it('publishes parallel alternatives and return edges without connecting the siblings', () => {
   const phase = {
     ...newField(), type: 'enum', key: 'phase', label: 'Stage', pipeline: true, reopen: true,
+    stageRoles: { start: 'new', success: 'won', failure: 'lost' },
     options: [{ key: 'new', label: 'New' }, { key: 'check', label: 'Check' }, { key: 'review', label: 'Review' }, { key: 'won', label: 'Won' }, { key: 'lost', label: 'Lost' }],
     moves: new Map([['new', ['check', 'review', 'lost']], ['check', ['new', 'won']]]),
   }
@@ -938,9 +986,12 @@ it('searches active and archived objects separately and opens factory details wi
   const archived = { ...custom, key: 'Old', properties: [{ ...archiveFlag, value: true }] }
   const { calls } = mount(() => Response.json({ ...metadata, objects: [custom, factory, archived] }))
   await screen.findByRole('row', { name: /Orders/ })
+  const pages = screen.getByRole('navigation', { name: 'Record pages' })
+  expect(pages).toHaveTextContent('Total records 2')
   expect(screen.queryByRole('row', { name: /Old/ })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'USE' } })
+  expect(pages).toHaveTextContent('Total records 1')
   expect(screen.queryByRole('row', { name: /Orders/ })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Archived' }))
   await screen.findByRole('row', { name: /Old/ })
@@ -982,6 +1033,83 @@ it('edits an imported formula without changing the original field type or its ex
   const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.code).toEqual({ type: 'short_text',
     settings: { label: 'Code', formula: { enabled: true, expression: { version: 2, source: '{name} + "?"' } } } })
+})
+
+it('enables a money formula in one edit, using the previous default currency and clearing conflicting values', async () => {
+  const settings = { label: 'Price', required: true, defaultValue: { value: '10', currency: 'EUR' }, defaultCurrency: 'USD' }
+  const properties = ['required', 'defaultValue', 'defaultCurrency', 'currency', 'formula'].map(key => ({
+    path: '/settings/' + key, editable: true, value: settings[key as keyof typeof settings],
+  }))
+  const item = { ...custom, fields: [{ key: 'price', open: true, properties: [
+    { path: '/type', editable: false, value: 'currency' }, { path: '/settings/label', editable: true, value: 'Price' }, ...properties,
+  ] }] }
+  const definition = { ...authored, fields: { price: { type: 'currency', settings } } }
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Price/ }))
+  expect(await screen.findByRole('switch', { name: 'Required' })).toBeChecked()
+  fireEvent.click(await screen.findByRole('switch', { name: 'Calculate automatically' }))
+  expect(screen.queryByRole('switch', { name: 'Required' })).toBeNull()
+  await input('Formula', '12')
+  await click('Apply changes')
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body))).toMatchObject({ objects: { Order: { fields: { price: {
+    type: 'currency', settings: { ...settings, required: false, defaultValue: null, currency: 'EUR',
+      formula: { enabled: true, expression: '12' } },
+  } } } } })
+})
+
+it('requires a currency choice for a new money formula when no currency is preferred', async () => {
+  const fieldTypes = [{ key: 'currency', instanceOpen: true, properties: [
+    { path: '/settings/formula', editable: true }, { path: '/settings/currency', editable: true },
+    { path: '/settings/required', editable: true },
+  ] }]
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
+    if (init.method === 'GET') return Response.json({ ...metadata, fieldTypes, objects: [custom] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Price')
+  await input('Field key', 'price')
+  fireEvent.click(screen.getByRole('switch', { name: 'Required' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Calculate automatically' }))
+  await input('Formula', '12')
+  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Fixed currency' }))
+  await userEvent.click(await screen.findByRole('option', { name: /EUR/ }))
+  await click('Apply changes')
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.fields.price).toEqual({ type: 'currency',
+    settings: { label: 'Price', currency: 'EUR', formula: { enabled: true, expression: '12' } } })
+})
+
+it('keeps a protected required flag intact when a formula would need to clear it', async () => {
+  const field = { ...codeField, properties: [...codeField.properties.filter(property => property.path !== '/settings/required'),
+    { path: '/settings/required', editable: false, value: true }, { path: '/settings/formula', editable: true }] }
+  const item = { ...custom, fields: [field] }
+  const definition = { ...authored, fields: { code: { type: 'short_text', settings: { label: 'Code', required: true } } } }
+  mount((url, init) => {
+    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: definition }, records: [] })
+  }, 'Order')
+  await openFields()
+  fireEvent.click(await screen.findByRole('row', { name: /Code/ }))
+  expect(await screen.findByRole('switch', { name: 'Calculate automatically' })).toBeDisabled()
 })
 
 it('uses the active installation captions in the manager and edits only the current field translation', async () => {
@@ -1075,7 +1203,8 @@ it('keeps projected captions localized in read-only settings without revealing t
 it('omits a field archived in this draft from the available titles', async () => {
   manage()
   await openFields()
-  fireEvent.click(await screen.findByRole('button', { name: 'Archive field · Code' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Field actions · Code' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive field' }))
   const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Settings' }))
   await user.click(screen.getByRole('combobox', { name: 'Title field' }))
@@ -1086,7 +1215,7 @@ it('omits a field archived in this draft from the available titles', async () =>
 it('changes an existing field and title while keeping unrelated settings and hidden properties intact', async () => {
   const { calls } = manage()
   await input('Object description', 'Revised')
-  expect(screen.queryByRole('button', { name: /Archive object|Restore object/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Object actions ·/ })).toBeNull()
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox', { name: 'Title field' }))
   await user.click(screen.getByRole('option', { name: /Code/ }))
@@ -1203,7 +1332,7 @@ it.each([
   expect(toggle).toHaveAttribute('aria-checked', String(enabled))
   fireEvent.click(toggle)
   await openFields()
-  expect(screen.queryByRole('button', { name: new RegExp('(Archive|Delete) field · ' + label) })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Field actions · ' + label })).toBeNull()
   await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
     settings: authored.settings,
@@ -1271,7 +1400,7 @@ it('binds the shared priority once, keeps a conflicting column intact and preser
   }, 'Order')
   const toggle = await screen.findByRole('switch', { name: 'Priority' })
   expect(toggle).not.toBeChecked()
-  expect(screen.queryByRole('button', { name: 'Archive object' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Object actions ·/ })).toBeNull()
   fireEvent.click(await screen.findByRole('switch', { name: 'History' }))
   fireEvent.click(toggle)
   fireEvent.click(toggle)
@@ -1298,10 +1427,10 @@ it.each([false, true])('confirms the manager row action and saves only the archi
     return Response.json({ revision: candidate })
   })
   if (restore) fireEvent.click(await screen.findByRole('tab', { name: 'Archived' }))
-  const name = (restore ? 'Restore object' : 'Archive object') + ' · Orders'
-  fireEvent.click(await screen.findByRole('button', { name }))
-  await screen.findByRole('dialog', { name })
   const action = restore ? 'Restore object' : 'Archive object'
+  await userEvent.click(await screen.findByRole('button', { name: 'Object actions · Orders' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: action }))
+  await screen.findByRole('dialog', { name: action + ' · Orders' })
   await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled())
   expect(published).not.toHaveBeenCalled()
   expect(calls).toHaveBeenCalledTimes(2)
@@ -1326,9 +1455,9 @@ it.each([false, true])('confirms object deletion with the reviewed definition (a
     return Response.json({ revision: candidate })
   })
   if (archived) fireEvent.click(await screen.findByRole('tab', { name: 'Archived' }))
-  const name = 'Delete object · Orders'
-  fireEvent.click(await screen.findByRole('button', { name }))
-  await screen.findByRole('dialog', { name })
+  await userEvent.click(await screen.findByRole('button', { name: 'Object actions · Orders' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete object' }))
+  await screen.findByRole('dialog', { name: 'Delete object · Orders' })
   expect(screen.getByText(/technical key will remain reserved/)).toBeVisible()
   await waitFor(() => expect(screen.getByRole('button', { name: 'Delete object' })).toBeEnabled())
   expect(published).not.toHaveBeenCalled()
@@ -1364,7 +1493,8 @@ it.each([
     })
     return response()
   })
-  fireEvent.click(await screen.findByRole('button', { name: 'Delete object · Orders' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Object actions · Orders' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete object' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Delete object' })).toBeEnabled())
   await click('Delete object')
   expect(await screen.findByText(expected)).toBeVisible()
@@ -1397,7 +1527,7 @@ it.each([{ admin: false }, { canManage: false }, {}])('hides unavailable row arc
   ]
   const { calls } = mount(() => Response.json({ ...metadata, objects }), undefined, rights)
   await screen.findByRole('row', { name: /Protected/ })
-  expect(screen.queryByRole('button', { name: /Archive object|Delete object/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Object actions ·/ })).toBeNull()
   expect(calls).toHaveBeenCalledTimes(1)
 })
 
@@ -1431,6 +1561,9 @@ it('allows indexing only eligible fields, retaining the group ID and unrelated c
   }, 'Order')
   fireEvent.click(await screen.findByRole('tab', { name: 'Indexes' }))
   const user = userEvent.setup()
+  expect(await screen.findByRole('button', { name: /An index speeds up lookups/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /All fields together must be unique/ })).toBeVisible()
+  expect(screen.queryByText(/An index speeds up lookups/)).toBeNull()
   await user.click(await screen.findByRole('combobox', { name: 'Indexed field' }))
   expect(screen.queryByRole('option', { name: 'name' })).toBeNull()
   await user.click(screen.getByRole('option', { name: /Code/ }))
@@ -1702,6 +1835,10 @@ it('saves the pipeline and the object from a single draft, including edits made 
   expect(screen.getByRole('button', { name: /^Stage · stage$/ })).toBeEnabled()
   fireEvent.click(screen.getByRole('tab', { name: 'Pipelines' }))
   await click('Add pipeline')
+  for (const [role, label] of [['Start', 'New'], ['Success', 'Completed'], ['Failure', 'Cancelled']]) {
+    await userEvent.click(screen.getByRole('combobox', { name: role }))
+    await userEvent.click(await screen.findByRole('option', { name: label }))
+  }
   await click('Apply')
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
   expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
@@ -1734,7 +1871,8 @@ it('restores an archived field and leaves other authored attributes intact', asy
   }, 'Order')
   await openFields()
   fireEvent.click(await screen.findByRole('switch', { name: 'Show archived fields' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore field · Code' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Field actions · Code' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore field' }))
   expect(screen.queryByRole('row', { name: /Code/ })).toBeNull()
   await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings)
@@ -1753,10 +1891,12 @@ it('removes a field from the draft only after confirming the row action', async 
     return Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
-  await click('Delete field · Code')
+  await userEvent.click(await screen.findByRole('button', { name: 'Field actions · Code' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete field' }))
   await clickMessage('Cancel')
   expect(await screen.findByRole('row', { name: /Code/ })).toBeVisible()
-  await click('Delete field · Code')
+  await userEvent.click(await screen.findByRole('button', { name: 'Field actions · Code' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete field' }))
   expect(calls).toHaveBeenCalledTimes(2)
   await clickMessage('Delete field')
   expect(screen.queryByRole('row', { name: /Code/ })).toBeNull()
@@ -1990,84 +2130,98 @@ it('offers a background option for a lookup index, excluding uniqueness changes,
   const before = { fields: { code: { type: 'short_text' } } }
   const next = { ...before, settings: { indexes: { fields: [{ field: 'code' }], groups: [] } } }
   expect(preparationAvailable(before, next)).toBe(true)
+  expect(preparationAvailable(before, { ...next, fields: { code: {
+    type: 'short_text', settings: { formula: { enabled: true, expression: '"Hi"' } },
+  } } })).toBe(false)
   expect(preparationAvailable(next, before)).toBe(false)
   expect(preparationAvailable(before, { settings: { indexes: { fields: [{ field: 'code', unique: true }] } } })).toBe(false)
   expect(preparationAvailable(before, { ...next, fields: { ...before.fields, due: { type: 'date' } } })).toBe(false)
 })
 
-it('updates a stored expression in the background without leaving the editor', async () => {
-  const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', group: 'bulk', kind: 'schema_plan',
-    state: 'queued', attempts: 0, processed: 0, createdAt: '2026-03-08T12:00:00Z' }
+it.each([false, true])('waits for a stored calculation before accepting another field edit (retry: %s)', async retry => {
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
-  let completed = false
-  const { calls, published, client } = mount((url, init) => {
+  let finish!: (response: Response) => void
+  const deferred = new Promise<Response>(resolve => { finish = resolve })
+  let writes = 0
+  const { calls, published } = mount((url, init) => {
     if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
     if (url === path && init.method === 'GET') return Response.json({ ...metadata, fieldTypes, objects: [custom] })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' } } }, records: [],
     })
-    if (url === path) {
-      expect(JSON.parse(String(init.body))).toEqual({ revision, background: true, objects: { Order: {
-        settings: { label: 'Orders' }, fields: { total: {
-          type: 'expression', settings: { label: 'Price', materialized: true, expressionTemplate: { source: '10.05 * 2' } },
-        } },
-      } } })
-      return Response.json(job, { status: 202, headers: { Location: '/api/web/jobs/' + job.id } })
-    }
-    expect(url).toBe('/api/web/jobs/' + job.id)
-    return Response.json({ ...job, state: completed ? 'succeeded' : 'running', processed: 17 })
+    return ++writes === 1 ? deferred : Response.json({ revision: candidate })
   }, 'Order')
   await openFields()
-  await click('Add field')
+  const add = await screen.findByRole('button', { name: 'Add field' })
+  fireEvent.click(add)
   await input('Field name', 'Price')
   await input('Field key', 'total')
   await input('Expression or template', '10.05 * 2')
   fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
-  await click('Update all')
-  expect(await screen.findByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
-  expect(screen.queryByText(job.id)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Open published object' })).toBeNull()
-  expect(screen.getByRole('tab', { name: 'Fields' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Update all' })).toBeNull()
+  await click('Apply changes')
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body))).toEqual({ revision, objects: { Order: {
+    settings: { label: 'Orders' }, fields: { total: {
+      type: 'expression', settings: { label: 'Price', materialized: true, expressionTemplate: { source: '10.05 * 2' } },
+    } },
+  } } })
+  await waitFor(() => expect(add).toBeDisabled())
+  expect(add.closest('fieldset[aria-busy=true]')).toHaveAttribute('inert')
   expect(published).not.toHaveBeenCalled()
-  await waitFor(() => expect(calls.mock.calls.some(([url]) => url === '/api/web/jobs/' + job.id)).toBe(true))
-  completed = true
-  await act(async () => { await client.invalidateQueries({ queryKey: ['crm', 'jobs'] }) })
-  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
-  expect(screen.queryByText('Updating in the background. The existing schema stays active until completion.')).toBeNull()
-  expect(screen.queryByText(job.id)).toBeNull()
+  expect(screen.queryByText('Changes saved')).toBeNull()
+  if (retry) {
+    finish(Response.json({ error: 'internal_error' }, { status: 500 }))
+    const again = await screen.findByRole('button', { name: 'Retry' })
+    expect(add).toBeEnabled()
+    expect(published).not.toHaveBeenCalled()
+    expect(screen.queryByText('Changes saved')).toBeNull()
+    expect(writes).toBe(1)
+    await userEvent.click(again)
+  } else finish(Response.json({ revision: candidate }))
+  await screen.findByText('Changes saved')
+  expect(writes).toBe(retry ? 2 : 1)
+  expect(calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST').at(-1)?.[1].body)
+    .toEqual(submit?.[1].body)
+  expect(published).toHaveBeenCalledWith('Order')
+  expect(add).toBeEnabled()
+  expect(calls.mock.calls.some(([url]) => url.includes('/jobs/'))).toBe(false)
 })
 
-it('keeps a failed background update visible instead of silently publishing it synchronously', async () => {
+it('keeps a failed background index visible instead of silently publishing it synchronously', async () => {
   const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', group: 'bulk', kind: 'schema_plan',
     state: 'queued', attempts: 0, processed: 0, createdAt: '2026-03-08T12:00:00Z' }
-  const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
-    { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
-  ] }]
+  const choices = ['code']
+  const indexes = { path: '/settings/indexes', editable: true, declaration: { shape: { properties: {
+    fields: { items: { properties: { field: { choices } } } },
+    groups: { items: { properties: { fields: { items: { choices } } } } },
+  } } } }
+  const item = { ...custom, properties: [...custom.properties, indexes] }
   const { calls } = mount((url, init) => {
-    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
-    if (url === path && init.method === 'GET') return Response.json({ ...metadata, fieldTypes, objects: [custom] })
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' } } }, records: [],
+      format: 'mpcrm.configuration', version: 1, objects: { Order: authored }, records: [],
     })
     if (url === path) return Response.json(job, { status: 202, headers: { Location: '/api/web/jobs/' + job.id } })
     expect(url).toBe('/api/web/jobs/' + job.id)
     return Response.json({ ...job, state: 'failed', lastError: 'schema_plan_failed' })
   }, 'Order')
-  await openFields()
-  await click('Add field')
-  await input('Field name', 'Price')
-  await input('Field key', 'total')
-  await input('Expression or template', '10.05 * 2')
-  fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
-  await click('Update all')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Indexes' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Prepare in background' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Indexed field' }))
+  await userEvent.click(await screen.findByRole('option', { name: /Code/ }))
+  await click('Add index')
   const failure = await screen.findByRole('alert')
   expect(failure).toHaveTextContent('Background changes were not applied.')
   expect(failure).toHaveTextContent('schema_plan_failed')
-  expect(screen.getByRole('tab', { name: 'Fields' })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Indexes' })).toBeVisible()
   await new Promise(resolve => setTimeout(resolve, 100))
-  expect(calls.mock.calls.filter(([url, request]) => url === path && request.method === 'POST')).toHaveLength(1)
+  const writes = calls.mock.calls.filter(([url, request]) => url === path && request.method === 'POST')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1].body))).toHaveProperty('background', true)
 })
 
 it('requires a separate decision for an irreversible stored result retype and reuses the original revision', async () => {
@@ -2214,7 +2368,7 @@ it('edits the system priority list without changing its identity, default or hid
     return Response.json({ revision: candidate })
   }, 'catalogs', { admin: false, canManage: true })
   expect(await screen.findByRole('row', { name: /Tags.*All objects/ })).toBeVisible()
-  expect(screen.queryByRole('button', { name: /Archive object/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Object actions ·/ })).toBeNull()
   fireEvent.click(await screen.findByRole('row', { name: /^Priority.*Normal, Medium, High.*3 \/ 3/ }))
   expect(await screen.findByRole('dialog', { name: 'Priority' })).toBeVisible()
   expect(screen.getByDisplayValue('Priority')).toHaveAttribute('readonly')
@@ -2428,7 +2582,7 @@ it('creates an independent empty list and returns to the directory even with no 
   }, 'catalogs', { admin: false, canManage: true })
   await screen.findByRole('row', { name: /Existing/ })
   expect(screen.queryByRole('button', { name: 'Object manager' })).toBeNull()
-  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.getByRole('combobox')).toHaveAccessibleName('Records per page')
   await click('Create list')
   for (const value of ['   ', 'a'.repeat(129)]) {
     await input('List name', value)
@@ -2897,7 +3051,7 @@ it('shows published pipeline transitions using the shared catalog without reques
   expect(screen.queryByRole('tab', { name: 'Shared lists' })).toBeNull()
   fireEvent.click(tab)
   expect(screen.queryByRole('button', { name: 'Add pipeline' })).toBeNull()
-  expect(screen.queryByRole('button', { name: /Rename pipeline/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Pipeline actions ·/ })).toBeNull()
   fireEvent.click(await screen.findByRole('row', { name: /Main pipeline.*main/ }))
   expect(await screen.findByRole('row', { name: /In progress.*Completed.*code/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
@@ -3146,7 +3300,7 @@ it('sets board defaults without configuring a pipeline or changing a board tab',
     })
     return Response.json({ revision: candidate })
   }, 'Order')
-  fireEvent.click(await screen.findByRole('button', { name: 'Kanban settings' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Kanban defaults' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
   const user = userEvent.setup()
@@ -3344,7 +3498,8 @@ it('archives a factory object only with a writable projected flag and authorized
   const item = { ...custom, instance: false, overrideSource: { settings: { description: 'Keep' } } }
   const { calls, published } = mount((_, init) => Response.json(init.method === 'GET'
     ? { ...metadata, objects: [item] } : { revision: candidate }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Archive object · Orders' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Object actions · Orders' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive object' }))
   await click('Archive object')
   await waitFor(() => expect(published).toHaveBeenCalledWith(''))
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, path])
