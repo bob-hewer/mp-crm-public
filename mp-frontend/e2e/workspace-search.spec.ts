@@ -633,6 +633,11 @@ test('administration tables keep local queries per object while global search st
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: objects.map(object => ({ object, navigation: false, actions: ['read'] })),
   } }))
+  await page.route('**/api/web/records/{User,Group,Role}/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    const items = ids.map((id: string) => ({ id, version: 1, actions: ['read'] }))
+    return route.fulfill({ json: { revision: 'r', items } })
+  })
   await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
@@ -1051,9 +1056,10 @@ test('Russian settings search preserves an unsubmitted CRM default on cancellati
   const group = search.getByRole('group', { name: 'Настройки' })
   await expect(group.getByRole('option', { name: /Часовой пояс CRM.*Настройки CRM.*Общие/ })).toBeVisible()
   await group.getByRole('option', { name: /Часовой пояс.*Личные настройки.*Интерфейс и регион/ }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
+  const confirmation = page.getByRole('alertdialog')
+  await expect(confirmation).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(confirmation).toHaveCount(0)
   await expect(page).toHaveURL('/crm/general')
   await expect(shared).toHaveValue('Europe/Moscow')
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)

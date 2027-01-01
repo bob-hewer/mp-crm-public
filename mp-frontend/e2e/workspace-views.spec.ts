@@ -182,7 +182,9 @@ test('names stay visible while the amount is available only on an owned row and 
     let selection = 0
     let record: string | undefined
     ws.onMessage(message => {
-      record ??= JSON.parse(String(message)).id
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      record ??= body.id
       const items = rows.filter(row => !record || record === row.id)
       ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
         page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
@@ -198,12 +200,14 @@ test('names stay visible while the amount is available only on an owned row and 
   for (const row of rows) {
     await page.getByRole('link', { name: row.values.name }).click()
     await expect(card.getByRole('textbox', { name: 'Subject' })).toHaveValue(row.values.name)
+    await expect(page.locator('[data-record-panel]')).toHaveCSS('transform', 'none')
     if (row.id === id) await expect(price).toHaveValue('5.25')
     else {
       await expect(price).toHaveCount(0)
       await expect(card).not.toContainText(/5\.25|USD/)
     }
     await card.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.locator('[data-record-panel]')).toHaveCount(0)
   }
 })
 
@@ -468,7 +472,12 @@ test('inline table editing preserves the rendered text and saves canonical conta
     await cell.hover()
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
     // The native input can shift glyphs even when computed font and cell bounds match.
-    const options = { caret: 'hide', animations: 'disabled' } as const
+    // The floating row menu overlaps the last cell. Its shadow can change
+    // on focus even though the text and the cell are identical.
+    const options = { caret: 'hide', animations: 'disabled', style: `
+      tbody td:last-child button[aria-haspopup=menu] { visibility: hidden !important; }
+      td .control-frame:focus-within { outline-color: transparent !important; }
+    ` } as const
     const before = await cell.screenshot(options)
     await cell.dblclick()
     await expect(input).toBeFocused()
@@ -478,7 +487,7 @@ test('inline table editing preserves the rendered text and saves canonical conta
     // and native input baseline against the unfocused readout.
     await expect(active.locator('.control-frame')).toHaveCSS('outline-style', 'solid')
     await expect(active.locator('.control-frame')).toHaveCSS('outline-width', '1px')
-    const after = await active.screenshot({ ...options, style: 'td .control-frame:focus-within { outline-color: transparent !important; }' })
+    const after = await active.screenshot(options)
     expect(after.equals(before), key).toBe(true)
     await input.fill(text)
     await input.press('Enter')
@@ -624,15 +633,16 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
         page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
     })
   })
+  // The table prefetches versioned decisions and the card reuses them.
+  const rights = page.waitForResponse('**/api/web/records/Order/capabilities')
   await page.goto('/crm/Order')
   const table = page.getByRole('table').first()
   const url = table.getByRole('cell', { name: /https:/ })
   const panel = page.locator('[data-record-panel]')
   await url.click()
   await expect(page).toHaveURL('/crm/Order')
-  const rights = page.waitForResponse('**/api/web/records/Order/capabilities')
+  expect((await rights).ok()).toBeTruthy()
   await table.getByRole('link', { name: 'First' }).click()
-  await rights
   const loader = page.locator('.workspace-progress')
   await expect(loader).toBeVisible()
   expect((await loader.boundingBox())!.x).toEqual((await page.locator('.workspace-content').boundingBox())!.x)
@@ -863,7 +873,8 @@ test('dragging a column previews its cells, cancels and reorders without sorting
     const style = getComputedStyle(element, '::after')
     return [style.width, style.opacity, style.top, style.bottom, style.backgroundColor]
   })
-  const rule = await cell.evaluate(element => getComputedStyle(element).borderBottomColor)
+  // The final row has a transparent bottom border inside the table frame.
+  const rule = await subject.evaluate(element => getComputedStyle(element).borderBottomColor)
   await page.mouse.move(0, 0)
   expect(await grip()).toEqual(['1px', '1', '8px', '8px', rule])
   await subject.hover()
@@ -1267,18 +1278,25 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect(gallery.locator('svg')).toHaveCount(1)
   await expect(page.getByRole('article')).toContainText('First')
   await expect.poll(() => snapshot.personal.revision).toBe(3)
+  const primary = ['Select records', 'New record']
+  const exchange = ['Export', 'Import']
+  async function expectToolbar(commands: string[]) {
+    const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
+    for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
+    const boxes = await Promise.all(actions.map(control => control.boundingBox()))
+    expect(new Set(boxes.map(box => box!.y + box!.height / 2)).size).toBe(1)
+  }
+  await expectToolbar([...primary, ...exchange])
   await page.setViewportSize({ width: 390, height: 720 })
   await expect(more).toBeInViewport({ ratio: 1 })
-  const commands = ['Select records', 'Export', 'Import', 'New record']
   await expect(bar.getByRole('button', { name: /^(Filters|Search|Sort order)$/ })).toHaveCount(0)
   const group = page.getByRole('group', { name: 'Filters and search' })
   await expect(group).toBeInViewport({ ratio: 1 })
   await expect(group.getByRole('button')).toHaveCount(2)
-  const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
-  for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
-  const boxes = await Promise.all(actions.map(control => control.boundingBox()))
-  expect(new Set(boxes.map(box => box!.y + box!.height / 2)).size).toBe(1)
+  await expectToolbar(primary)
+  for (const name of exchange) await expect(bar.getByRole('button', { name, exact: true })).toBeHidden()
   await more.click()
+  for (const name of exchange) await expect(page.getByRole('menuitem', { name, exact: true })).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('menuitem').first()).toHaveText('Add')
   await expect(page.getByRole('menuitem').nth(1)).toHaveText('Rename')
   for (const caption of ['Add', 'Rename', 'Visible fields']) {

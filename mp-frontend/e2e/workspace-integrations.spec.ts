@@ -997,6 +997,9 @@ test('webhook withdrawal recovery keeps focus, blocks competing writes and confi
   const field = dialog.getByRole('textbox', { name: /Webhook name/ })
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
   const publish = dialog.getByRole('button', { name: 'Publish', exact: true })
+  // Compare the idle and busy button at the same scale after the dialog opens.
+  await expect(publish).toBeVisible()
+  await dialog.evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)) })
   const before = await publish.boundingBox()
   await field.fill('Changed')
   await field.pressSequentially(' again')

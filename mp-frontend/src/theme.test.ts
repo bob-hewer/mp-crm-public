@@ -20,6 +20,7 @@ it('resolves known tokens individually and ignores invalid or unknown values', (
     'dark.buttons.solid.hover.fill': { color: 'text', alpha: 30 },
     'dark.buttons.solid.pressed.fill': { color: 'text', alpha: 120 },
     'dark.buttons.outline.radius': 'url(example)',
+    'light.buttons.outline.radius': 'rounded-md',
   } }
   const settings = resolveTheme({ ...current, personal })
   expect(settings.mode).toBe('dark')
@@ -29,7 +30,8 @@ it('resolves known tokens individually and ignores invalid or unknown values', (
   expect(settings.themes.light.surface.shade).toBe('white')
   expect(settings.buttons.dark.solid.states.hover.fill).toEqual({ color: 'text', alpha: 30 })
   expect(settings.buttons.dark.solid.states.pressed.fill.alpha).toBe(75)
-  expect(settings.buttons.dark.outline.radius).toBe('rounded-md')
+  expect(settings.buttons.dark.outline.radius).toBe('rounded-4xl')
+  expect(settings.buttons.light.outline.radius).toBe('rounded-md')
   const values = themePreset(settings)
   expect(values).not.toHaveProperty('future.data')
   expect(values['typography.ytlc']).toBe(518)

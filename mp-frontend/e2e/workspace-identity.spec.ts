@@ -779,12 +779,13 @@ test('a user card saves direct role and group tags and confirms administrator ch
     }
   }
   await toggle.click()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  const confirmation = page.getByRole('alertdialog')
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
   await expect(toggle).not.toBeChecked()
   expect(aclRevision).toBe(1)
   for (const action of ['Make administrator', 'Remove administrator']) {
     await toggle.click()
-    await dialog.getByRole('button', { name: action }).click()
+    await confirmation.getByRole('button', { name: action }).click()
     await expect(toggle).toBeChecked({ checked: action === 'Make administrator' })
   }
   expect(aclRevision).toBe(3)

@@ -375,9 +375,9 @@ test('login limits use the last response, retain the form and expire without sub
   await expect(alert).toContainText('Превышено число неудачных попыток.')
   await expect(timer).toHaveText('Разблокировка через 1 ч, 2 м')
   await page.evaluate(() => document.fonts.ready)
-  const lines = await alert.locator('p').evaluateAll(nodes => nodes.map(node =>
+  const lines = await alert.locator('[data-slot=alert-title], [data-slot=alert-description]').evaluateAll(nodes => nodes.map(node =>
     Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))))
-  expect(lines).toEqual([1, 2])
+  expect(lines).toEqual([1, 3])
   await page.setViewportSize({ width: 300, height: 640 })
   const duration = timer.locator('time')
   await expect(duration).toHaveText('1 ч, 2 м')
@@ -413,9 +413,9 @@ test('manual lockout on the challenge has no timer and sends no credentials', as
   await page.goto('/login')
   await submit(page, 'Sign in')
   const alert = page.getByRole('alert')
-  await expect(alert.locator('p')).toHaveText(['Sign-in blocked', 'Too many failed sign-in attempts.'])
+  await expect(alert.locator('[data-slot=alert-title], [data-slot=alert-description]')).toHaveText(['Sign-in blocked', 'Too many failed sign-in attempts.'])
   await page.getByRole('radio', { name: 'Русский' }).click()
-  await expect(alert.locator('p')).toHaveText(['Вход заблокирован', 'Превышено число неудачных попыток.'])
+  await expect(alert.locator('[data-slot=alert-title], [data-slot=alert-description]')).toHaveText(['Вход заблокирован', 'Превышено число неудачных попыток.'])
   await expect(page.getByRole('timer')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Войти' })).toBeDisabled()
   expect(submissions(iam.requests, 'login')).toHaveLength(0)

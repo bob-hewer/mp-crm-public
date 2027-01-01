@@ -3,6 +3,7 @@ import { expect, type Page } from '@playwright/test'
 // The caller signs into the disposable installation and supplies its marker.
 export async function checkTaskTypes(page: Page, marker: string) {
   const auth = await page.request.get('/api/web/iam/auth')
+  expect(auth.status()).toBe(200)
   const headers = { origin: new URL(page.url()).origin, 'x-csrf-token': (await auth.json()).csrfToken }
   const listName = 'types-' + marker
   const list = await page.request.post('/api/web/records/TaskList', {
@@ -45,16 +46,28 @@ export async function checkTaskTypes(page: Page, marker: string) {
   await expect(page).toHaveURL(path)
 
   const taskName = 'review-' + marker
-  await page.locator('[data-shell=views]').getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
-  await page.locator('[data-card-title]').getByRole('textbox').fill(taskName)
-  await page.getByRole('combobox', { name: /^(Task type|Тип задачи)$/ }).click()
-  await page.getByRole('option', { name: typeName }).click()
-  await page.getByRole('combobox', { name: /^(Board column|Колонка доски)$/ }).click()
-  await page.getByRole('option', { name: 'Новый' }).click()
+  // Factory tasks use quick entry. Assign the type on the full card once the task has a placement.
+  await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
+  const lane = page.getByRole('region', { name: 'Новый', exact: true })
+  const entry = lane.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  await entry.fill(taskName)
+  const placement = { listId, boardId: type.values.boardId, stageId: await lane.getAttribute('data-column') }
+  expect(placement.stageId).toBeTruthy()
   const created = page.waitForResponse('**/records/Task/drafts/*/save')
-  await page.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-  const task = await (await created).json()
-  expect(task.values).toMatchObject({ name: taskName, taskTypeId: type.id, boardId: type.values.boardId, listId })
+  await entry.press('Enter')
+  const savedTask = await created
+  expect(savedTask.status()).toBe(201)
+  const task = await savedTask.json()
+  expect(task.values).toMatchObject({ name: taskName, ...placement })
+  await lane.getByRole('button', { name: taskName, exact: true }).click()
+  const field = page.locator('[data-placement=taskType]')
+  await field.getByRole('combobox').click()
+  const assigned = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/records/Task/' + task.id))
+  await page.getByRole('option', { name: typeName, exact: true }).click()
+  const updated = await assigned
+  expect(updated.status()).toBe(200)
+  expect((await updated.json()).values).toMatchObject({ taskTypeId: type.id, ...placement })
+  await expect(field).toContainText(typeName)
   await page.goto(path)
   await open()
   await menu.click()
@@ -66,9 +79,10 @@ export async function checkTaskTypes(page: Page, marker: string) {
   expect((await changed).status()).toBe(200)
   await expect(dialog.getByRole('listitem').filter({ hasText: typeName + '-2' })).toContainText('Основная')
   const read = await page.request.post('/api/web/records/Task/query', {
-    headers, data: { id: task.id, fields: ['taskType', 'board', 'list'], limit: 1 },
+    headers, data: { id: task.id, fields: ['taskType', 'board', 'list', 'stage'], limit: 1 },
   })
+  expect(read.status()).toBe(200)
   expect((await read.json()).items[0].values).toMatchObject({
-    listId, taskTypeId: type.id, taskTypeName: typeName + '-2', boardId: type.values.boardId,
+    taskTypeId: type.id, taskTypeName: typeName + '-2', ...placement,
   })
 }

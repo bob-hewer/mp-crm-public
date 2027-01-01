@@ -2074,21 +2074,27 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   const lane = columns.nth(personal ? 0 : 1)
   await expect(lane).toHaveAttribute('aria-label', 'Rejected')
   await expect(columns.nth(personal ? 1 : 2)).toHaveAttribute('aria-label', 'Print')
-  await page.reload()
-  await expect(lane).toHaveAttribute('aria-label', 'Rejected')
   await expect(lane.locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
   const menu = lane.getByRole('button', { name: 'Column settings · Rejected' })
   const directions = page.getByRole('menuitem', { name: 'Allowed transitions' })
-  await menu.click()
+  const print = page.getByRole('menuitemcheckbox', { name: 'Print' })
   if (personal) {
+    await menu.click()
     await directions.hover()
-    const print = page.getByRole('menuitemcheckbox', { name: 'Print' })
     await expect(print).toBeChecked()
     await expect(page.getByRole('menuitemcheckbox', { name: 'Rejected' })).toHaveCount(0)
+    const saved = page.waitForResponse(response => response.url().endsWith('/TaskStage/' + task) && response.request().method() === 'PATCH')
     await print.click()
-    await expect.poll(() => stages[1].version).toBe(2)
-    await page.reload()
-    await menu.click()
+    expect((await saved).ok()).toBeTruthy()
+    expect(stages[1].version).toBe(2)
+  }
+  // A single fresh visit must restore both the inserted column and its transitions.
+  await page.reload()
+  await expect(lane).toHaveAttribute('aria-label', 'Rejected')
+  await expect(columns.nth(personal ? 1 : 2)).toHaveAttribute('aria-label', 'Print')
+  await expect(lane.locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
+  await menu.click()
+  if (personal) {
     await directions.hover()
     await expect(print).not.toBeChecked()
     await expect(page.getByRole('menuitemcheckbox', { name: 'Review' })).toBeChecked()
@@ -3978,12 +3984,14 @@ test('task card loads CRM links once per visit and falls back when a list templa
     await expect(card.getByText(/^(Individual links|General links|CRM links)$/)).toHaveCount(0)
     await expect(card.getByRole('button', { name: 'Unlink' })).toHaveCount(0)
   }
-  await page.goto('/crm/Task/record/' + task)
+  // The task context selects the layout after the initial application load.
+  // Wait for the selected document on each visit before checking its contents.
+  await Promise.all([page.waitForResponse('**/Task/layouts/' + template), page.goto('/crm/Task/record/' + task)])
   await checkLink()
   expect(layouts).toEqual(['/Task/layouts/' + template])
   expect(requests).toBe(1)
   published = false
-  await page.reload()
+  await Promise.all([page.waitForResponse('**/Task/layouts/compact'), page.reload()])
   await checkLink()
   expect(layouts).toEqual(['/Task/layouts/' + template, '/Task/layouts/' + template, '/Task/layouts/compact'])
   expect(requests).toBe(2)
@@ -5523,9 +5531,14 @@ test('personal task folders keep an invited list on another device without chang
     if (tab !== page) await iam.attach(tab)
     const owner = tab === anna
     const state = owner ? workspace() : boris
-    if (owner) await tab.route('**/api/web/iam/auth', route => route.fulfill({ json: {
-      state: 'authenticated', subjectId: member, csrfToken: 'fixture-session-csrf',
-    } }))
+    if (owner) {
+      await tab.route('**/api/web/iam/auth', route => route.fulfill({ json: {
+        state: 'authenticated', subjectId: member, csrfToken: 'fixture-session-csrf',
+      } }))
+      await tab.route('**/api/web/profile', route => route.fulfill({ json: {
+        ...iam.profile, subjectId: member, version: 1,
+      } }))
+    }
     await tab.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
       listeners.set(tab, () => socket.send(JSON.stringify({ type: 'update', settings: ['workspace'] })))
       socket.send(JSON.stringify({ type: 'ready', personal: true }))
@@ -5605,10 +5618,11 @@ test('personal task folders keep an invited list on another device without chang
   await expect(button(other, 'Rehearsals')).toHaveCount(0)
   await expect(button(other, 'Sound check')).toBeVisible()
   await expect(button(page, 'Rehearsals')).toHaveCount(0)
-  await page.reload()
+  await Promise.all([page, anna].map(tab => Promise.all([
+    tab.waitForResponse('**/api/web/records/TaskList/query'), tab.reload(),
+  ])))
   await expect(button(page, 'Sound check')).toBeVisible()
   await expect(button(page, 'Rehearsals')).toHaveCount(0)
-  await anna.reload()
   await expect(button(anna, 'Mixing')).toBeVisible()
   await expect(button(anna, ownerFolder)).toHaveCount(0)
   await expect(button(anna, 'Sound check')).toBeVisible()
