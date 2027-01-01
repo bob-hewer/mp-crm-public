@@ -1,3 +1,28 @@
+[data-tag-entry] {
+  width: var(--tag-button-width);
+
+  &[data-editing] { width: 8rem; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: width 180ms cubic-bezier(.2,.75,.25,1);
+    /* A quick draft may mount directly into editing after the first click. */
+    @starting-style {
+      &[data-editing] { width: var(--tag-button-width); }
+    }
+    & > svg { animation: tag-plus-out 100ms ease-out; }
+    & input { animation: tag-input-in 100ms 55ms backwards; }
+  }
+}
+
+@keyframes tag-plus-out {
+  from { opacity: 1; }
+  to { opacity: 0; rotate: 90deg; scale: .65; }
+}
+
+@keyframes tag-input-in {
+  from { opacity: 0; translate: -.25rem 0; }
+}
+
 /* The editor, including any portalled choice list, has one focus indicator.
    An adjacent help button keeps its own keyboard outline. */
 .crm-entry {

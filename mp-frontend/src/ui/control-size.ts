@@ -35,7 +35,8 @@ const descendantIcons = {
   '5xl': '[&_svg]:size-icon-5xl',
 } satisfies Record<CompactSize, string>
 
-const controlFonts = { ...textSize, '2xs': 'text-11px', '15px': 'text-15px' }
+// Give the custom size an explicit length so class merging keeps the tag's text color.
+const controlFonts = { ...textSize, '2xs': 'text-[length:var(--text-11px)]', '15px': 'text-15px' }
 export function controlSizeClasses(size: CompactSize, fontSize: keyof typeof controlFonts = size, defaultIcons = true) {
   const font = controlFonts[fontSize]
   return [controlClasses[size], font, defaultIcons && descendantIcons[size]].filter(Boolean).join(' ')

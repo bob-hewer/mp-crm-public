@@ -181,6 +181,7 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
   </div>)
   const tag = () => screen.getByRole('button', { name: 'Delivery' })
   expect(tag()).toHaveClass('cursor-pointer')
+  expect(tag().closest('.tag-frame')).toHaveStyle({ '--opacity-action-normal-stroke': '25%' })
   await user.click(tag())
   expect(filter).toHaveBeenCalledExactlyOnceWith('b')
 
@@ -191,7 +192,8 @@ it.each([false, true])('filters, renames and recolors selected tags without chan
     expect(input).toHaveFocus()
     expect(input).toHaveValue('Delivery')
     expect(input).toHaveClass('field-sizing-content', 'text-inherit')
-    expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-11px' : 'text-xs')
+    expect(input.closest('.tag-frame')).toHaveClass(compact ? 'text-[length:var(--text-11px)]' : 'text-xs',
+      'text-action-normal-ink/(--opacity-action-normal-ink)')
     return input
   }
   const editor = await rename()

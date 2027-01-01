@@ -191,7 +191,7 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
       ? options.renderMemberLabel?.(value.id, value.label) : undefined}
     leading={'memberIcon' in options && value.id ? options.memberIcon?.(value.id) : undefined}
     accent={accent}
-    appearance={{ dark, variant: 'soft', tone, border: defaultAppearance.border,
+    appearance={{ dark, variant: shape === 'pill' ? tagDefaults.variant : 'soft', tone, border: defaultAppearance.border,
       size: 'compact' in options && options.compact ? '2xs' : undefined,
       state: options.readOnly || !hasTarget(value, polymorphic) ? 'normal' : 'auto' }} trailingAction={remove} />
 }

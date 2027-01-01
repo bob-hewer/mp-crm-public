@@ -7,6 +7,7 @@ import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { rangeSeparator, startOfCalendarWeek } from '../ui/calendar-values'
 import { CardPriority } from '../ui/card/CardPriority'
 import { CardSchedule, emptySchedule, type ScheduleValue } from '../ui/card/CardSchedule'
+import { TagEntry } from '../ui/card/CardTags'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
 import { localInstant } from '../ui/card/schedule'
 import { ControlPortalContext } from '../ui/control-portal'
@@ -140,16 +141,20 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
   const portal = useRef<HTMLDivElement>(null)
   const outer = useContext(ControlPortalContext)
   const tags = useRef<HTMLDivElement>(null)
-  const [addingTag, addTag] = useState(false)
+  const [tagPicker, setTagPicker] = useState<'idle' | 'opening' | 'mounted'>('idle')
   const showTags = !compact && available('tags')
-  const catalog = useTagCatalog(expanded && showTags && addingTag)
+  // The title can finish opening its draft between pointerdown and click.
+  // Keep the original button mounted until the user actually asks for tags.
+  const hasTags = Array.isArray(values.tags) && values.tags.length > 0
+  const catalog = useTagCatalog(expanded && showTags && tagPicker === 'opening')
   useEffect(() => {
-    if (!addingTag || !ready || !catalog.isSuccess) return
-    tags.current?.querySelector('button')?.click()
-    addTag(false)
-  }, [addingTag, ready, catalog.isSuccess])
+    if (!expanded || tagPicker !== 'opening' || !ready || catalog.isPending) return
+    if (catalog.isSuccess) tags.current?.querySelector<HTMLButtonElement>('[data-tag-add]')?.click()
+    setTagPicker('mounted')
+  }, [expanded, tagPicker, ready, catalog.isPending, catalog.isSuccess])
   function cancel() {
     if (busy) return
+    setTagPicker('idle')
     expand(false)
     discard()
   }
@@ -232,9 +237,8 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
           {allDay && shortcuts.map(([day, Icon]) =>
             <Hint key={day} content={text(day)} trigger={<ButtonControl label={text(day)} iconOnly appearance={action}
               leading={<Icon />} onClick={() => schedule(day)} />} />)}
-          {showTags && <div ref={tags} className="min-w-0 max-w-full">{ready ? tagField : !values.name &&
-            <ButtonControl label={card('addTag')} leading={<IconPlus />} appearance={action} iconOnly
-              onClick={() => { addTag(true); prepare() }} />}</div>}
+          {showTags && <div ref={tags} className="min-w-0 max-w-full">{ready && (hasTags || tagPicker !== 'idle') ? tagField :
+            <TagEntry dark={dark} compact label={card('addTag')} onOpen={() => { setTagPicker('opening'); prepare() }} />}</div>}
           <div className={`ms-auto flex max-w-full items-center justify-end gap-1 ${compact && priorityChoice ? 'min-w-18 flex-1' : 'min-w-0'}`}>
             {compact && priorityChoice}
             <ButtonControl label={text('quickAdd')} appearance={{ ...primary, variant: 'soft' }} type="submit" disabled={disabled}

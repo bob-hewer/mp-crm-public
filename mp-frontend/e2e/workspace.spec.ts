@@ -1539,6 +1539,8 @@ test('tag choices stay open and catalog changes reach a second card without losi
 
   await peer.getByRole('button', { name: 'Add tag' }).click()
   const input = peer.getByRole('combobox')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveCSS('animation-name', 'tag-input-in')
   await input.fill('Del')
   await tags.getByRole('button', { name: 'Add tag' }).click()
   await tags.getByRole('combobox').fill('Delivery')

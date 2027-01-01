@@ -709,6 +709,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
     await click('Edit and assign', 'menuitem')
   }
   await click('Add tag')
+  expect(await screen.findByRole('combobox', { name: 'Tag name' })).toHaveFocus()
   await userEvent.keyboard('Печать{Enter}')
   const submit = draft ? 'Add' : 'Save'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,

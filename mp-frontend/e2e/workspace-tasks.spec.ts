@@ -1286,6 +1286,82 @@ test('summary boards group tasks independently without loading or changing actua
   expect(violations).toEqual([])
 })
 
+test('the tag button keeps its shape across draft creation and expands in quick entry and list rows', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark' }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, tagField: 'tags', fields: { ...schema.fields, tags: { ...field('tags', 'multi_enum'), multiple: true } },
+  } }))
+  const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open', tags: ['orange'] } }
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [row] } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: task, version: 1, actions }],
+  } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ key: 'orange', label: 'Orange', color: 'orange', active: true }],
+  } }))
+  let drafts = 0
+  await page.route('**/api/web/records/Task/drafts**', route => {
+    if (route.request().method() === 'DELETE') return route.fulfill({ status: 204 })
+    drafts++
+    return route.fulfill({ json: { id: previous, revision: 1, values: {} } })
+  })
+  await page.goto('/crm/tasks/inbox')
+  const title = page.getByRole('textbox', { name: 'Add task' })
+  const quick = page.locator('[data-quick-entry]')
+  const add = quick.getByRole('button', { name: 'Add tag' })
+  const appearance = (button: Locator) => button.evaluate(node => {
+    const style = getComputedStyle(node)
+    return [style.width, style.height, style.backgroundColor, style.border, style.borderRadius]
+  })
+  await title.focus()
+  await expect(add).toHaveCSS('width', '28px')
+  await expect(add).toHaveCSS('height', '20px')
+  const initial = await appearance(add)
+  expect(drafts).toBe(0)
+  await add.click()
+  const input = quick.getByRole('combobox', { name: 'Tag name' })
+  await expect(input).toBeFocused()
+  await expect(input).toHaveCSS('animation-name', 'tag-input-in')
+  await expect(quick.locator('[data-tag-entry]')).toHaveCSS('width', '128px')
+  await page.getByRole('option', { name: 'Orange' }).click()
+  await input.press('Escape')
+  await expect(add).toBeFocused()
+  await title.hover()
+  await title.fill('Prepare notes')
+  await expect.poll(() => appearance(add)).toEqual(initial)
+  expect(drafts).toBe(1)
+  const tags = page.locator('[data-list-tags]')
+  for (const container of [quick, tags]) {
+    const tag = container.locator('.tag-frame').filter({ hasText: 'Orange' })
+    await expect(tag).toHaveCSS('font-size', '11px')
+    const accent = await tag.evaluate(node => {
+      // Compare computed colors in the same color space as the badge.
+      const probe = document.createElement('span')
+      probe.style.color = 'color-mix(in oklab, var(--color-control-accent) 100%, transparent)'
+      node.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    })
+    await expect(tag.getByText('Orange', { exact: true })).toHaveCSS('color', accent)
+    await expect(tag.getByRole('button', { name: 'Remove tag Orange' })).toHaveCSS('color', accent)
+  }
+  await title.press('Escape')
+  await tags.getByRole('button', { name: 'Add tag' }).click()
+  const picker = tags.getByRole('combobox', { name: 'Tag name' })
+  await expect(picker).toBeFocused()
+  await expect(picker).toHaveCSS('animation-name', 'tag-input-in')
+  await picker.press('Escape')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await tags.getByRole('button', { name: 'Add tag' }).click()
+  await expect(picker).toHaveCSS('animation-name', 'none')
+  await expect(tags.locator('[data-tag-entry]')).toHaveCSS('transition-duration', '0s')
+})
+
 test('Inbox quick entry leaves the task unassigned while My tasks selects the current user', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.subjectId = member
