@@ -55,9 +55,9 @@ function Palette<T extends string>({ value, select, t, colors }: Picker<T> & { c
       aria-label={label} aria-pressed={name === value} style={{ color: accent }}
       className="cursor-pointer justify-start gap-2 rounded-xl capitalize aria-pressed:bg-current/10"
       onClick={() => select(name)}>
-      <span className="inline-flex size-icon-sm"><ColorSquare /></span>
+      <span data-icon="inline-start" className="inline-flex size-icon-sm"><ColorSquare /></span>
       {label}
-      {name === value && <IconCheck aria-hidden className="ms-auto size-icon-sm" />}
+      {name === value && <IconCheck data-icon="inline-end" aria-hidden className="ms-auto size-icon-sm" />}
     </Button>)}
   </div>
 }
@@ -184,7 +184,7 @@ function Segment<T extends string>(props: SegmentProps<T>) {
   return <Popover.Root open={open && !disabled} onOpenChange={show}>
     <Hint content={value ? label + ' · ' + value : label} trigger={
       <Popover.Trigger {...triggerLabel && { 'aria-label': triggerLabel }} disabled={disabled} render={trigger ??
-        <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="w-full! p-0!"
+        <ButtonControl iconOnly label={label} aria-description={value} leading={content} className="p-0!"
           appearance={{ ...defaultAppearance, dark, variant: 'subtle', tone: accent ? 'accent' : 'content' }}
           style={{ '--color-control-accent': accent } as CSSProperties} />
       } />
@@ -237,12 +237,8 @@ export function ColorIconField({ dark, label, colors, icons, color = 'neutral', 
     // ButtonControl would substitute its default plus for a missing slot.
     tinted: <span aria-hidden />,
   }[marker]
-  return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled} className="color-icon-picker"
-    segmentClasses={only ? ['w-control-md', 'w-control-md'] : [
-      wide ? 'w-[calc(var(--picker-segment)+var(--spacing-control-md))] [&_button>span]:me-auto [&_button>span]:ms-[calc(var(--picker-inset)+var(--spacing-control-md)/2)]'
-        : 'w-(--picker-segment) [&_button>span]:me-auto [&_button>span]:ms-(--picker-inset)',
-      'w-(--picker-segment) [&_button>span]:ms-auto [&_button>span]:me-(--picker-inset)',
-    ]}>
+  return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
+    segmentClasses={wide && !only ? ['[--segment-extra:var(--spacing-control-md)]'] : undefined}>
     {only !== 'icon' && <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
       select={color => onChange({ color, icon })} />}
     {only !== 'color' && <Segment {...props} kind="icon" icons={icons} content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}

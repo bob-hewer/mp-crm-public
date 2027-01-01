@@ -1,8 +1,62 @@
+/* One geometry for Maia buttons, CRM controls and pressed toggles. */
+.pill-action {
+  --label-inset: calc(var(--button-height) / 2 - var(--button-border, 1px));
+  --icon-inset: calc(var(--label-inset) - var(--button-icon, 1rem) / 2);
+  padding-inline: var(--label-inset);
+
+  &:is([data-leading], :has(> [data-icon="inline-start"])) { padding-inline-start: var(--icon-inset); }
+  &:is([data-trailing], :has(> [data-icon="inline-end"])) { padding-inline-end: var(--icon-inset); }
+}
+
+/* A collapsed button keeps its focus, action and accessible name. */
+@utility icon-action {
+  &:is(:has(> [data-compact-action]), [data-segment] > *, [data-slot="button-group"] > *) {
+    width: var(--action-width, var(--button-height)) !important;
+  }
+  padding-inline: 0 !important;
+
+  & > [data-expanded-action] { display: none; }
+  & > [data-compact-action] { display: inline-flex; }
+  & > :is(span, svg) { margin-inline: var(--action-start, 0) var(--action-end, 0); }
+}
+
+/* The catalog grid reserves two segments even while the picker is absent. */
 .color-icon-picker {
-  --picker-cap: calc(var(--spacing-control-md) * 3 / 8);
-  --picker-segment: calc(var(--picker-cap) + (var(--spacing-control-md) + var(--spacing-icon-md)) / 2);
-  /* Shift each glyph away from the divider without resizing its hit area. */
-  --picker-inset: calc(var(--picker-cap) - 1px);
+  --button-height: var(--spacing-control-md);
+  --button-icon: var(--spacing-icon-md);
+}
+
+.color-icon-picker,
+[data-slot="button-group"]:not([data-orientation="vertical"]) > button:not(:only-of-type),
+[data-segment]:not(:only-child) > button {
+  --segment-inset: calc(var(--button-height) * 3 / 8 - 1px);
+  --segment-gap: calc((var(--button-height) - var(--button-icon, 1rem)) / 2 + 1px);
+  --segment-width: calc(var(--segment-inset) + var(--button-icon, 1rem) + var(--segment-gap));
+}
+
+/* A segment has a round end only on the outside. Maia paints its own
+   border. ControlGroup reserves the divider in the wrapping slot. */
+[data-slot="button-group"]:not([data-orientation="vertical"]) > button:first-of-type:not(:only-of-type),
+[data-segment]:first-child:not(:only-child) > button {
+  --action-width: calc(var(--segment-width) + var(--segment-extra, 0px));
+  --action-start: calc(var(--segment-inset) - var(--button-border, 1px) + var(--segment-extra, 0px) / 2);
+  --action-end: auto;
+}
+
+[data-segment]:not(:first-child) > button { --slot-border: 1px; }
+
+[data-slot="button-group"]:not([data-orientation="vertical"]) > button:last-of-type:not(:only-of-type),
+[data-segment]:last-child:not(:only-child) > button {
+  --action-width: calc(var(--segment-width) - var(--slot-border, 0px));
+  --action-start: auto;
+  --action-end: calc(var(--segment-inset) - var(--button-border, 1px));
+}
+
+[data-slot="button-group"]:not([data-orientation="vertical"]) > button:not(:first-of-type, :last-of-type),
+[data-segment]:not(:first-child, :last-child) > button {
+  --action-width: calc(var(--button-height) - var(--slot-border, 0px));
+  --action-start: calc(1px - var(--slot-border, 0px));
+  --action-end: 0px;
 }
 
 [data-tag-entry] {

@@ -130,8 +130,8 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
           content: close => <>
             <span className="truncate font-semibold text-content">{name}</span>
             <AccountActions t={t} dark={dark} profile={<>
-              <Button type="button" variant="ghost" className="justify-start" aria-expanded={profile} onClick={() => showProfile(!profile)}>
-                <IconUser className="size-icon-md" />{t('profile')}
+              <Button type="button" variant="ghost" className="justify-start [--button-icon:var(--spacing-icon-md)]" aria-expanded={profile} onClick={() => showProfile(!profile)}>
+                <IconUser data-icon="inline-start" className="size-icon-md" />{t('profile')}
               </Button>
               {profile && <PreviewUserChoice context={context} value={viewer} change={setViewer} />}
             </>} preferences={<ActionContent context={context} action="settings" />}

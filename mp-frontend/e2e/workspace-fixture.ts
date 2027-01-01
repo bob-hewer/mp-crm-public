@@ -208,8 +208,22 @@ export async function scrollAndPaint(viewport: Locator, act: () => Promise<void>
   }
 }
 
-export async function expectRoundArrow(button: Locator) {
+export async function expectEntrySubmit(button: Locator, enabled: boolean) {
   await expect(button).toBeVisible()
+  await expect(button).toBeEnabled({ enabled })
+  await expect(button).toHaveCSS('opacity', enabled ? '1' : '0.5')
+  await expect(button).toHaveCSS('height', '32px')
+  const primary = await button.evaluate(node => {
+    const probe = document.createElement('span')
+    probe.style.backgroundColor = 'var(--primary)'
+    probe.style.color = 'var(--primary-foreground)'
+    node.append(probe)
+    const { backgroundColor, color } = getComputedStyle(probe)
+    probe.remove()
+    return { backgroundColor, color }
+  })
+  await expect(button).toHaveCSS('background-color', primary.backgroundColor)
+  await expect(button).toHaveCSS('color', primary.color)
   const { radius, width, height, x, y } = await button.evaluate(node => {
     const box = node.getBoundingClientRect()
     const icon = node.querySelector('svg')!.getBoundingClientRect()

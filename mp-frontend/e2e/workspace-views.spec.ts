@@ -28,6 +28,7 @@ test('the view menu filters and restores columns without losing personal widths 
   const width = (await subject.boundingBox())!.width
   await page.getByRole('tab', { name: 'Table' }).hover()
   const options = page.getByRole('button', { name: 'View options' })
+  await expect(options).toHaveCSS('height', '32px')
   const origin = await options.boundingBox()
   const [restingColor, popupColor] = await options.evaluate(button => {
     const style = getComputedStyle(button)
@@ -41,6 +42,9 @@ test('the view menu filters and restores columns without losing personal widths 
   await expect(menu).toHaveAttribute('data-align', 'start')
   await expect(menu).toHaveCSS('animation-name', 'menu-unfold')
   expect(await options.boundingBox()).toEqual(origin)
+  const surface = (await menu.boundingBox())!
+  expect(surface.x + 18).toBeCloseTo(origin!.x + origin!.width / 2, 0)
+  expect(surface.y + 18).toBeCloseTo(origin!.y + origin!.height / 2, 0)
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   const popup = page.locator('[data-visible-fields]')
   const surfaceColor = await menu.evaluate(node => getComputedStyle(node).backgroundColor)
@@ -1283,10 +1287,23 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   async function expectToolbar(commands: string[]) {
     const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
     for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
-    const boxes = await Promise.all(actions.map(control => control.boundingBox()))
+    const boxes = await Promise.all([...actions, more].map(control => control.boundingBox()))
+    expect(new Set(boxes.map(box => box!.height))).toEqual(new Set([32]))
     expect(new Set(boxes.map(box => box!.y + box!.height / 2)).size).toBe(1)
   }
   await expectToolbar([...primary, ...exchange])
+  const download = bar.getByRole('button', { name: 'Export', exact: true })
+  const upload = bar.getByRole('button', { name: 'Import', exact: true })
+  await expect(download).toHaveText('Export')
+  await expect(upload).toHaveText('')
+  await page.setViewportSize({ width: 560, height: 720 })
+  await expectToolbar([...primary, ...exchange])
+  await expect(download.locator('[data-expanded-action]')).toBeHidden()
+  const pair = bar.getByRole('group', { name: 'Import and export' })
+  await expect(pair).toHaveCSS('width', '74px')
+  const start = (await pair.boundingBox())!.x
+  expect((await download.locator('svg:visible').boundingBox())!.x - start).toBe(11)
+  expect((await upload.locator('svg:visible').boundingBox())!.x - start).toBe(45)
   await page.setViewportSize({ width: 390, height: 720 })
   await expect(more).toBeInViewport({ ratio: 1 })
   await expect(bar.getByRole('button', { name: /^(Filters|Search|Sort order)$/ })).toHaveCount(0)
@@ -2051,6 +2068,28 @@ test('select all covers other live windows and keeps unchecked rows out of bulk 
   await page.getByRole('menuitem', { name: 'Bulk operations' }).click()
   await expect(page.getByRole('dialog')).toContainText('Selected records · 1')
   expect(selections).toEqual([{ exclude: [second] }])
+  const writes: unknown[] = []
+  let finish: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  await page.route('**/api/web/records/Order/bulk', async route => {
+    writes.push(route.request().postDataJSON())
+    await pending
+    await route.fulfill({ json: {} })
+  })
+  const bulk = page.getByRole('dialog', { name: 'Bulk operations' })
+  await bulk.getByRole('combobox', { name: 'Field' }).click()
+  await page.getByRole('option', { name: 'Subject' }).click()
+  const value = bulk.getByLabel('Subject', { exact: true })
+  await value.fill('Approved')
+  const confirm = bulk.getByRole('button', { name: 'Confirm' })
+  await confirm.click()
+  try {
+    await expect.poll(() => writes.length).toBe(1)
+    await expect(value).toBeDisabled()
+    await expect(confirm).toBeDisabled()
+    expect(writes).toEqual([{ mode: 'atomic', action: 'update', token: second, values: { name: 'Approved' } }])
+  } finally { finish!() }
+  await expect(bulk).toBeHidden()
 })
 
 test('a pending search cannot select records from the previous table result', async ({ page }) => {

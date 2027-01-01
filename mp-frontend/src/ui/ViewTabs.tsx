@@ -73,10 +73,10 @@ const fills = {
   primary: 'bg-primary',
 }
 const viewTabIcon = 'size-(--shell-tab-icon) shrink-0'
-const commandSize = 'size-[calc(var(--shell-tab-height)-6px)]! [&_svg]:size-(--shell-tab-icon)!'
+const commandSize = '[&_svg]:size-(--shell-tab-icon)!'
 
 function commandAppearance(dark: boolean) {
-  return { ...defaultAppearance, dark, radius: 'rounded-full', tone: 'content', variant: 'subtle', size: 'sm' } as const
+  return { ...defaultAppearance, dark, radius: 'rounded-full', tone: 'content', variant: 'subtle', size: 'md' } as const
 }
 
 type ViewTabProps = {

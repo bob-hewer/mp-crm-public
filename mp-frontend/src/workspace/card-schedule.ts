@@ -1,7 +1,7 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordProjection, RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
-import { emptySchedule, localInstant, minutesBefore, reminderKey, taskReminder, zoneIssue, type ScheduleValue, type TaskReminder } from '../ui/card/schedule'
+import { emptySchedule, initialReminderMinutes, localInstant, minutesBefore, reminderKey, taskReminder, zoneIssue, type ScheduleValue, type TaskReminder } from '../ui/card/schedule'
 import { fieldVisible, options, type ScheduleParts, type Schema } from './schema'
 
 type Role = keyof ScheduleParts
@@ -27,6 +27,19 @@ function access(source: TimerSource, key: string, allowed: readonly string[]) {
 }
 
 export const taskTimerFields = ['repeat', 'repeatZone', 'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatUntil', 'afterCompletion', 'reminderMinutes', 'reminderOffsets']
+
+// A date supplied by the list or column bypasses the schedule picker. An
+// explicit null is a removal and must win even if the user changes dates.
+export function withPresetReminder(schema: Schema, row: TimerSource['row'], edits: RecordValues) {
+  const { values } = row
+  if ('reminderMinutes' in edits || 'reminderOffsets' in edits || values.reminderMinutes != null ||
+    Array.isArray(values.reminderOffsets) && values.reminderOffsets.length) return edits
+  const dates = ['start', 'end', 'deadline'] as const
+  const source = { schema, row, draft: true, grants: [] }
+  if (dates.some(key => values[key]) || !dates.some(key => edits[key] && access(source, key, types[key])?.writable) ||
+    !access(source, 'reminderMinutes', ['integer'])?.writable) return edits
+  return { ...edits, reminderMinutes: initialReminderMinutes }
+}
 
 export function taskTimers(source: TimerSource, value: ScheduleValue, zone: string) {
   const visible = new Set<string>()

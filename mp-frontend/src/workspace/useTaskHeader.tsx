@@ -45,11 +45,13 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
   const { choose, dialog } = useEditConflict(dark, i18n.locale)
   const save = useMutation({
     ...quiet,
-    mutationFn: async ({ changes, version, backlog }: { changes: RecordValues; version: number; backlog?: boolean }) => {
+    mutationFn: async ({ changes, version, backlog, base }: {
+      changes: RecordValues; version: number; backlog?: boolean; base?: RecordValues
+    }) => {
       if (!row) throw new RecordRequestError(409)
       const keys = Object.keys(changes)
       const field = keys.length === 1 ? keys[0] : undefined
-      const edit = { choose, field, base: Object.fromEntries(keys.map(key => [key, row.values[key]])),
+      const edit = { choose, field, base: base ?? Object.fromEntries(keys.map(key => [key, row.values[key]])),
         label: field && schema.fields[field] ? label(field, schema.fields[field]) : i18n._('tasks.schedule') }
       if (backlog && row?.version !== version) throw new RecordRequestError(409)
       if (props.linked && row?.version && record) {
@@ -92,7 +94,7 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
   return { isPending: save.isPending, mutate: save.mutate, feedback }
 }
 
-export function useTaskTiming(props: Omit<Props, 'refresh'>) {
+export function useTaskTiming(props: Omit<Props, 'refresh'> & { inCard?: boolean }) {
   const { schema, row, draft, disabled, locale, dark, grants } = props
   const { timeZone } = useContext(PreferencesContext)
   const highlight = useLiveHighlight(props.live, schema.object)
@@ -126,7 +128,10 @@ export function useTaskTiming(props: Omit<Props, 'refresh'>) {
     }
     const keys = Object.keys(changes)
     if (locked || !keys.length || !keys.every(writable)) return
-    if (row?.version) save.mutate({ changes, version: row.version })
+    if (row?.version) {
+      const base = Object.fromEntries(keys.map(key => [key, values[key]]))
+      save.mutate({ changes, version: row.version, base })
+    }
   }
   const priority = priorityKey(schema)
   if (priority && visible(priority, 'enum')) {
@@ -147,11 +152,15 @@ export function useTaskTiming(props: Omit<Props, 'refresh'>) {
   const dates = cardSchedule({ schema, row, draft, grants }, timeZone, props.owner)
   if (dates) {
     const { value, available, parts } = dates
-    task.recordKey = hashKey([row.id, value, available, parts])
+    // Keep the draft across deadline and reminder updates. A change of
+    // record, permissions or schedule mapping still retires the editor.
+    const bindEdit = props.inCard && !draft && !props.linked && available.reminder
+    const identity = bindEdit ? { ...value, deadline: undefined, taskReminders: undefined } : value
+    task.recordKey = hashKey([row.id, identity, available, parts])
     for (const key of Object.values(parts)) if (key) fields.add(key)
     for (const key of dates.timerFields) fields.add(key)
     task.scheduleRef = snapshot && highlight(snapshot, 'schedule', Object.values(parts))
-    task.schedule = { value, summary: scheduleText(parts, dates.display, locale, timeZone),
+    task.schedule = { value, bindEdit, summary: scheduleText(parts, dates.display, locale, timeZone),
       disabled: locked || !available.interval && !available.deadline && !available.reminder && !available.recurrence, available,
       onChange: next => change(dates.changes(next)) }
   }
@@ -181,7 +190,7 @@ export function useTaskHeader(props: Props) {
     conflict: props.linked ? undefined : props.refresh,
   })
   const transitioning = editor.busy || !!row && completionChange.pending.has(row.id)
-  const timing = useTaskTiming({ ...props, pending: transitioning || props.pending })
+  const timing = useTaskTiming({ ...props, inCard: true, pending: transitioning || props.pending })
   const { task, fields, locked, writable } = timing
   const busy = timing.busy || transitioning
   if (!task || !row) return { fields, task, feedback: null, busy }

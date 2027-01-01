@@ -1,4 +1,4 @@
-import { expectRoundArrow } from './workspace-fixture'
+import { expectEntrySubmit } from './workspace-fixture'
 import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
@@ -480,7 +480,7 @@ test('task quick entry and rows share the same width and keep their actions on a
   await prompt.click()
   await expectListFit(bar, entry, item)
   await expect(entry.getByRole('button', { name: 'Add', exact: true })).toBeInViewport({ ratio: 1 })
-  await expectRoundArrow(entry.getByRole('button', { name: 'Add', exact: true }))
+  await expectEntrySubmit(entry.getByRole('button', { name: 'Add', exact: true }), false)
   await page.keyboard.press('Escape')
   await item.getByRole('button', { name: 'Task actions · Send designs' }).click()
   await page.getByRole('menuitem', { name: 'Add subtask' }).click()
@@ -1027,6 +1027,7 @@ for (const compact of [false, true]) test(`quick entry opens downward before its
     const priority = (await header.getByRole('combobox', { name: 'Priority' }).boundingBox())!
     const arrow = (await submit.boundingBox())!
     const dates = (await header.locator('[data-card-schedule]').boundingBox())!
+    expect([priority.height, arrow.height, dates.height]).toEqual([32, 32, 32])
     expect(Math.abs(priority.y + priority.height / 2 - arrow.y - arrow.height / 2)).toBeLessThan(1)
     expect(Math.abs(priority.y + priority.height / 2 - dates.y - dates.height / 2)).toBeLessThan(1)
   }
@@ -1075,8 +1076,10 @@ test('a quick task cancels a blank draft and retains a rejected schedule for a s
     return route.fulfill({ json: { id: task, revision, values } })
   })
   await title.fill('   ')
-  await expect(submit).toBeDisabled()
-  await expect(submit).toHaveCSS('opacity', '0.5')
+  await expectEntrySubmit(submit, false)
+  for (const name of ['Dates and reminders', 'Today', 'Tomorrow', 'Next week']) {
+    await expect(form.getByRole('button', { name, exact: true })).toHaveCSS('height', '32px')
+  }
   await title.press('Enter')
   const discarded = page.waitForResponse(response => response.request().method() === 'DELETE' && response.url().includes('/Task/drafts/'))
   await title.press('Escape')
@@ -1084,7 +1087,7 @@ test('a quick task cancels a blank draft and retains a rejected schedule for a s
   await expect(title).toHaveValue('')
   expect(saves).toBe(0)
   await title.fill('  Check print  ')
-  await expect(submit).toBeEnabled()
+  await expectEntrySubmit(submit, true)
   await form.getByRole('combobox', { name: 'Priority' }).click()
   await page.getByRole('option', { name: 'High' }).click()
   await form.getByRole('button', { name: 'Tomorrow' }).click()
@@ -1325,8 +1328,8 @@ test('the tag button keeps its shape across draft creation and expands in quick 
     return [style.width, style.height, style.backgroundColor, style.border, style.borderRadius]
   })
   await title.focus()
-  await expect(add).toHaveCSS('width', '28px')
-  await expect(add).toHaveCSS('height', '20px')
+  await expect(add).toHaveCSS('width', '32px')
+  await expect(add).toHaveCSS('height', '32px')
   const initial = await appearance(add)
   expect(drafts).toBe(0)
   await add.click()
@@ -1367,6 +1370,105 @@ test('the tag button keeps its shape across draft creation and expands in quick 
   await tags.getByRole('button', { name: 'Add tag' }).click()
   await expect(picker).toHaveCSS('animation-name', 'none')
   await expect(tags.locator('[data-tag-entry]')).toHaveCSS('transition-duration', '0s')
+})
+
+test('dated quick entries start with one reminder and keep its explicit removal across date changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await columnWorkspace(page, { timeZone: 'UTC' })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  const fields = { ...schema.fields, start: field('start', 'datetime'), end: field('end', 'datetime'),
+    allDay: field('allDay', 'boolean'), reminderMinutes: field('reminderMinutes', 'integer'),
+    reminderOffsets: { ...field('reminderOffsets', 'string_array'), multiple: true } }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  const writes: RecordRow['values'][] = []
+  await page.route('**/api/web/records/Task/drafts**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/save')) return route.fulfill({ json: { id: task, version: 1, values: writes.at(-1) } })
+    const patch = request.method() === 'PATCH'
+    if (patch) writes.push(request.postDataJSON().values)
+    return route.fulfill({ json: { id: task, revision: patch ? 2 : 1, values: patch ? writes.at(-1) : {} } })
+  })
+  const title = page.getByRole('textbox', { name: 'Add task' })
+  const entry = page.locator('[data-quick-entry]')
+  const toggle = entry.getByRole('button', { name: 'Dates and reminders' })
+  const popup = page.getByRole('dialog', { name: 'Dates and reminders' })
+  for (const scope of ['today', 'week']) {
+    await page.goto('/crm/tasks/' + scope)
+    await title.fill(scope)
+    await toggle.click()
+    await expect(popup.getByRole('combobox', { name: 'Reminder', exact: true })).toHaveText('At start')
+    if (scope === 'week') await popup.getByRole('button', { name: 'Remove reminder' }).click()
+    await toggle.click()
+    if (scope === 'week') await entry.getByRole('button', { name: 'Tomorrow' }).click()
+    await title.press('Enter')
+    await expect(title).toHaveValue('')
+  }
+  expect(writes).toEqual([
+    expect.objectContaining({ name: 'today', reminderMinutes: 0 }),
+    expect.objectContaining({ name: 'week', reminderMinutes: null }),
+  ])
+  for (const patch of writes) expect(patch).not.toHaveProperty('reminderOffsets')
+})
+
+test('Inbox quick entry repairs a required assignee on the same draft after a rejected save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  const draft = { id: task, revision: 1, values: {} }
+  const writes: object[] = []
+  const saves: number[] = []
+  let opened = 0
+  const path = '**/api/web/records/Task/drafts'
+  await page.route(path, route => {
+    opened++
+    return route.fulfill({ json: draft })
+  })
+  await page.route(path + '/' + task, route => {
+    const patch = route.request().postDataJSON()
+    expect(route.request().method()).toBe('PATCH')
+    expect(patch.revision).toBe(draft.revision)
+    writes.push(patch.values)
+    Object.assign(draft.values, patch.values)
+    draft.revision++
+    return route.fulfill({ json: draft })
+  })
+  await page.route(path + '/' + task + '/save', route => {
+    saves.push(route.request().postDataJSON().revision)
+    if (saves.length === 1) return route.fulfill({ status: 422, json: { error: 'validation', issues: [
+      { object: 'Task', id: task, field: 'assignee', code: 'required', params: { canSupply: true } },
+    ] } })
+    return route.fulfill({ json: { id: task, version: 1, values: draft.values } })
+  })
+  await page.route('**/api/web/records/User/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      candidateField: 'assignee', source: { object: 'Task', id: task, draftRevision: 2 },
+    })
+    return route.fulfill({ json: { items: [{ id: member, version: 1, values: { name: 'Anna' } }] } })
+  })
+  await page.goto('/crm/tasks/inbox')
+  const title = page.getByRole('textbox', { name: 'Add task' })
+  await title.fill('Triage')
+  await title.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Add task' })
+  const save = dialog.getByRole('button', { name: 'Save' })
+  const assignee = dialog.getByRole('combobox', { name: 'Assignee' })
+  await expect(assignee).toBeFocused()
+  await assignee.press('Escape')
+  await expect(save).toBeDisabled()
+  await assignee.click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  await expect(title).toHaveValue('')
+  expect(opened).toBe(1)
+  expect(writes).toEqual([{ name: 'Triage' }, { assigneeId: member }])
+  expect(saves).toEqual([2, 3])
 })
 
 test('Inbox quick entry leaves the task unassigned while My tasks selects the current user', async ({ page, iam }) => {
@@ -3756,6 +3858,59 @@ test('task card places the default fields and checklist above the description an
   await expect(status).toContainText('Review')
 })
 
+test('task card keeps an in-progress reminder across a live deadline change and reviews overlapping edits', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await columnWorkspace(page, { timeZone: 'UTC' })
+  const fields = { ...schema.fields, deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
+    reminderOffsets: { ...field('reminderOffsets', 'string_array'), multiple: true } }
+  const row = { id: task, version: 1, values: { name: 'Delivery', status: 'open', deadline: '2027-05-11T10:00:00Z',
+    reminderMinutes: 0, reminderOffsets: ['15'] } }
+  const refresh = await liveTaskCard(page, row, fields)
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields, schedule: { deadline: 'deadline' } } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: [{ id: task, version: row.version, actions }] } }))
+  const writes: object[] = []
+  await page.route('**/api/web/records/Task/' + task, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: row })
+    expect(route.request().method()).toBe('PATCH')
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    Object.assign(row.values, body.values)
+    row.version++
+    refresh()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Task/record/' + task)
+  const toggle = page.locator('[data-card-timing]').getByRole('button', { name: 'Dates and reminders' })
+  const popup = page.getByRole('dialog', { name: 'Dates and reminders' })
+  const offset = popup.getByRole('textbox', { name: 'Reminder offset' })
+  async function receive(change: Partial<typeof row.values>) {
+    const grants = page.waitForResponse('**/api/web/records/Task/capabilities')
+    Object.assign(row.values, change)
+    row.version++
+    refresh()
+    await grants
+    await expect(toggle).toBeEnabled()
+  }
+  await toggle.click()
+  await offset.fill('25')
+  await receive({ deadline: '2027-05-12T10:00:00Z' })
+  await expect(offset).toHaveValue('25')
+  await offset.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 2, values: { reminderOffsets: ['25'] } }])
+  await toggle.click()
+  await expect(popup.getByRole('textbox', { name: 'Deadline' })).toHaveValue('05/12/2027, 10:00')
+  await expect(offset).toHaveValue('25')
+  await offset.fill('35')
+  await receive({ reminderOffsets: ['45'] })
+  await expect(offset).toHaveValue('35')
+  await offset.press('Enter')
+  await page.getByRole('button', { name: 'Keep current' }).click()
+  await toggle.click()
+  await expect(offset).toHaveValue('45')
+  expect(writes).toHaveLength(1)
+})
+
 test('task card writes only the selected real priority and the changed schedule through the field queue', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const schedule = { start: 'start', end: 'end', duration: 'duration', deadline: 'deadline' }
@@ -4971,12 +5126,14 @@ test('automatic booking keeps the quick task and desired dates after a conflict'
     allDay: field('allDay', 'boolean'), board: relation('board', 'TaskBoard'),
   } } }))
   let saved = false
+  let attempts = 0
   let values = { boardId: folder }
   await page.route('**/api/web/records/Task/drafts**', route => {
     const request = route.request()
     if (request.url().endsWith('/save')) {
       if (request.postDataJSON().bookingBacklog) {
         expect(request.postDataJSON()).toEqual({ revision: 2, bookingBacklog: true })
+        if (++attempts === 1) return route.abort()
         saved = true
         return route.fulfill({ json: { id: task, version: 1, values } })
       }
@@ -5001,7 +5158,12 @@ test('automatic booking keeps the quick task and desired dates after a conflict'
   await expect(entry).toHaveValue('Voice over')
   expect(saved).toBe(false)
   await page.getByRole('button', { name: 'Save in backlog' }).click()
+  await expect.poll(() => attempts).toBe(1)
+  await expect(entry).toBeEnabled()
+  await expect(entry).toHaveValue('Voice over')
+  await entry.press('Enter')
   await expect(entry).toHaveValue('')
+  expect(attempts).toBe(2)
   expect(saved).toBe(true)
 })
 

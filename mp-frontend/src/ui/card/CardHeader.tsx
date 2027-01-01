@@ -92,7 +92,7 @@ export function CardHeader(props: CardHeaderProps) {
       {props.dirty && <CardHeaderButton dark={dark} label={t('cancelRecord')} icon={<IconArrowBackUp />} onClick={props.cancel} />}
       {props.dirty && <CardHeaderButton dark={dark} label={t('saveRecord')} icon={<IconDeviceFloppy />} onClick={props.save} />}
       {!layout.favoriteFirst && star}
-      <ActionMenu label={t('actionSlot')} appearance={appearance} ellipsis trigger={<MoreButton aria-label={t('actionSlot')} />}
+      <ActionMenu label={t('actionSlot')} appearance={appearance} ellipsis trigger={<MoreButton aria-label={t('actionSlot')} className="size-control-sm" />}
         items={[{ id: 'assign', label: t('assignRecord'), icon: <IconUserCheck className="size-icon-sm" />, onClick: props.assign }]} />
     </>}
   </CardToolbar>

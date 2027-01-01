@@ -100,7 +100,7 @@ export function CardSection({ title, children, height, color, dark, expanded, th
       open={open} onOpenChange={disclosure?.change}
       aria-label={standalone ? title : undefined} data-thread={thread}
       className={thread ? 'group/thread flex max-h-full min-h-0 flex-col' : 'group/card-section'}>
-      <div data-section-heading="" className={(actions ? 'flex min-w-0 flex-wrap items-center gap-1 ' : '') +
+      <div data-section-heading="" className={(actions ? '@container flex min-w-0 flex-wrap items-center gap-1 ' : '') +
         (open === false ? 'rounded-lg' : 'rounded-t-lg')}
         style={accent ? {
           '--section-accent': accent,

@@ -26,6 +26,7 @@ type Props = {
 // Measure on demand so changing the viewport or a label needs no observer.
 function clipped(trigger: Element | undefined) {
   if (!trigger) return false
+  if (trigger.querySelector(':scope > [data-compact-action]')?.getClientRects().length) return true
   return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
 }
 

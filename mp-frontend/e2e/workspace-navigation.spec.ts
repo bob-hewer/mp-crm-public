@@ -154,6 +154,11 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const { logo, layout, cancel, save, button, command, objects, reports, order, folder, add, reportActions, hoverSubmenu,
     shown, geometry, checkMenuEnd, edit, addNamed, writes, releaseDisclosure } = await navigationEditor(page)
   await edit()
+  for (const action of [cancel, save]) {
+    await expect(action.locator('svg')).toBeHidden()
+    await expect(action).toHaveCSS('padding-inline-start', '13px')
+    await expect(action).toHaveCSS('padding-inline-end', '13px')
+  }
   await addNamed(add, 'Section', 'Reports')
   await addNamed(reportActions, 'Folder', 'Sales', 'blur')
   await folder.hover()
@@ -246,6 +251,12 @@ test('the layout editor moves menu items between sections and folders and keeps 
   const collapsed = await geometry([folder])
   await edit()
   expect(await geometry([folder])).toEqual(collapsed)
+  for (const action of [cancel, save]) {
+    await expect(action.locator('svg')).toBeVisible()
+    await expect(action).toHaveCSS('padding-inline-start', '0px')
+    await expect(action).toHaveCSS('padding-inline-end', '0px')
+    await expect(action).toHaveCSS('width', '28px')
+  }
   expect((await cancel.boundingBox())!.y).toBeLessThan((await save.boundingBox())!.y)
   await checkMenuEnd()
   await cancel.click()

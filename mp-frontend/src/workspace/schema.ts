@@ -654,7 +654,7 @@ export function translateSchema(data: Schema, locale: string): Schema {
       for (let i = 2; Object.hasOwn(fields, key) && !fields[key].schedule; i++) key = 'schedule' + i
       fields[key] = {
         type: 'schedule', create: false, update: false, multiple: false, attributes: [], schedule,
-        settings: { label: (locale === 'ru' ? ruTasks : enTasks)['tasks.quickDates'],
+        settings: { label: translatedOverride(locale, 'tasks.quickDates') ?? (locale === 'ru' ? ruTasks : enTasks)['tasks.quickDates'],
           presentation: { compact: false, create: false, layoutEditor: false, detail: false, inlineEditable: false } },
       }
     }

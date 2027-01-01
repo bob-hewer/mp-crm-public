@@ -24,8 +24,7 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
   const trigger = useRef<HTMLButtonElement>(null)
   const moveFocus = useRef<HTMLElement | 'menu' | null>(null)
   const [count, fit] = useState(slots.length)
-  const { actionGap } = layout
-  const buttonSize = layout.buttonSize <= 28 ? 28 : 32
+  const { actionGap, buttonSize } = layout
   const required = more.length > 0
   const order = slots.map(slot => slot.commands[0].id).join(' ')
   useLayoutEffect(() => {
@@ -63,7 +62,8 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
   }, [order, count, required, buttonSize, actionGap])
   const items = commandGroups(slots.slice(count).flatMap(slot => slot.commands), more)
   const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
-  return <div ref={row} className="relative flex min-w-0 flex-1 items-center justify-end overflow-clip"
+  // Workflow buttons use md elsewhere. Match the header's sm controls within this row.
+  return <div ref={row} className="relative flex min-w-0 flex-1 items-center justify-end overflow-clip [--spacing-control-md:var(--spacing-control-sm)]"
     style={{ gap: actionGap }} inert={disabled}>
     {/* Keep the original controls measurable even while their commands are in the menu. */}
     {slots.map(({ commands, control }, index) => <div key={commands[0].id} inert={index >= count}
@@ -72,6 +72,6 @@ export function CardCommandRow({ dark, label, layout, slots, more, disabled }: P
     </div>)}
     {!!items.length && <ActionMenu label={label} appearance={appearance}
       items={disabled ? items.map(item => ({ ...item, disabled: true })) : items}
-      ellipsis trigger={<MoreButton ref={trigger} aria-label={label} compact={buttonSize === 28} disabled={disabled} />} />}
+      ellipsis trigger={<MoreButton ref={trigger} aria-label={label} className="size-control-sm" disabled={disabled} />} />}
   </div>
 }

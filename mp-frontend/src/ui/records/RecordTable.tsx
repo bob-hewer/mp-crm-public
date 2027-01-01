@@ -226,6 +226,7 @@ export function RecordTable<T extends object>({
   const rowCount = (virtual?.total ?? view.total) + groups.length + Number(!!footer)
   const wrap = lineCount === 4 ? 'line-clamp-4' : lineCount === 2 ? 'line-clamp-2' : undefined
   const framed = !!pagination || virtual?.pageOnly
+  const emptyWindow = virtual && !framed && !view.total
   // Separate borders stay visible under sticky cells. Paint each rule once.
   const separator = framed ? '[&>td]:border-b [&>td]:border-record-divider last:[&>td]:border-b-transparent' : 'border-record-divider'
   const actionHeader = rowActions && <TableHead scope="col" rowSpan={groups.length} aria-label={rowActions.label}
@@ -234,8 +235,8 @@ export function RecordTable<T extends object>({
     size={local ? size : pagination.size} onSizeChange={local ? next => { setSize(next); go(0) } : pagination.onSizeChange} />
 
   const content = (
-    <div ref={view.mount} className={`min-h-0 w-full min-w-0 overflow-auto ${framed ? 'bg-transparent' : 'bg-surface'}`}
-      tabIndex={virtual || framed ? 0 : undefined} style={virtual && !framed ? { height: virtual.height } : undefined}
+    <div ref={view.mount} className={`min-h-0 w-full min-w-0 overflow-auto ${framed ? 'bg-transparent' : 'bg-surface'} ${emptyWindow ? '@container' : ''}`}
+      tabIndex={virtual || framed ? 0 : undefined} style={virtual && !framed ? { [emptyWindow ? 'minHeight' : 'height']: virtual.height } : undefined}
       onScroll={editable ? () => {
         const current = gesture.current
         if (current) track(current, current.x, current.y)
@@ -274,9 +275,9 @@ export function RecordTable<T extends object>({
                 // would shrink its absolute hit area from the header to the caption.
                 const title = !header.isPlaceholder && (column.getCanSort() ?
                   <Button type="button" variant="ghost" size="sm" data-sort-column="" onClick={column.getToggleSortingHandler()}
-                    className="-mx-1 max-w-full translate-none! cursor-pointer border-0 px-1 after:absolute after:inset-0 motion-safe:active:*:translate-y-px">
+                    className="max-w-full translate-none! cursor-pointer border-0 [--button-border:0px] [--button-icon:var(--spacing-icon-xs)] after:absolute after:inset-0 motion-safe:active:*:translate-y-px">
                     <span className="truncate">{content}</span>
-                    <Arrow aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
+                    <Arrow data-icon="inline-end" aria-hidden className={`size-icon-xs ${sorted ? 'text-record-sort' : 'opacity-60'}`} />
                   </Button> : content)
                 if (!editable || !view.width) return <TableHead key={header.id} {...props}>{title}</TableHead>
                 const size = view.styles?.[slot].width ?? view.width
@@ -366,7 +367,13 @@ export function RecordTable<T extends object>({
             )
           })}
           {!view.total && !!emptyLabel && (
-            <TableRow className="hover:bg-transparent"><TableCell className="p-6 text-center text-muted" colSpan={columnTracks.length + leading + Number(!!floating)}>{emptyLabel}</TableCell></TableRow>
+            <TableRow className="hover:bg-transparent">
+              {/* A compact virtual table reserves one row below its header. */}
+              <TableCell className={`text-center text-muted ${emptyWindow ? 'h-10 p-0' : 'p-6'}`}
+                colSpan={columnTracks.length + leading + Number(!!floating)}>
+                {emptyWindow ? <div className="sticky start-0 w-[100cqi] max-w-full">{emptyLabel}</div> : emptyLabel}
+              </TableCell>
+            </TableRow>
           )}
         </TableBody>
         {footer && <TableFoot aria-label={footer.label} className="sticky bottom-0 z-10 border-record-divider bg-[color-mix(in_oklab,var(--muted)_50%,var(--color-record-row))]">

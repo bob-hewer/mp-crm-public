@@ -26,6 +26,14 @@ export async function expectDanger(control: Locator, property: 'color' | 'backgr
     await expect(control).toHaveClass(/\btext-destructive\b/)
     await expect(control).toHaveClass(/\bbg-destructive\/10\b/)
     await expect(control).toHaveCSS('color', await dangerColor(control))
+    if (property === 'background-color') {
+      const opacity = await control.evaluate(element => {
+        const hover = element.matches(':hover')
+        return element.closest('.scheme-dark') ? (hover ? 30 : 20) : (hover ? 20 : 10)
+      })
+      await expect(control).toHaveCSS(property, await resolvedColor(control,
+        `color-mix(in oklab, var(--destructive) ${opacity}%, transparent)`))
+    }
     return
   }
   await expect(control).toHaveCSS(property, await dangerColor(control))

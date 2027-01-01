@@ -10,7 +10,7 @@ export const cardMetrics = {
   gap: [5, 0, 24],
   headerHeight: [36, 28, 72],
   headerInset: [0, 0, 36],
-  buttonSize: [28, 22, 40],
+  buttonSize: [32, 22, 40],
   iconSize: [16, 12, 22],
   buttonGap: [2, 0, 12],
   actionGap: [3, 0, 16],

@@ -381,10 +381,17 @@
     content: '';
     border-color: var(--heading-ink);
   }
+  /* Follow the outer capsule exactly, including when its controls are joined. */
+  [data-segment]:first-child:not(:only-child) > &::after { @apply rounded-s-full; }
+  [data-segment]:last-child:not(:only-child) > &::after { @apply rounded-e-full; }
   &:not([data-disabled]):is(:hover, :focus-visible, [aria-expanded="true"]) {
     color: var(--heading-ink) !important;
     & svg { @apply opacity-80!; }
     &::after { @apply opacity-30; }
+  }
+  &:focus-visible {
+    @apply outline-none! ring-0!;
+    &::after { @apply opacity-100!; }
   }
   @media (hover: hover) {
     .group\/card-section:not(:hover, :has(.relation-heading-action:is(:focus-visible, [aria-expanded="true"]))) & {

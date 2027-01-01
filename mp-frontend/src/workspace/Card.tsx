@@ -9,7 +9,7 @@ import { useLiveRecords } from '../record-live'
 import { useLiveHighlight } from '../ui/live-highlight'
 import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
-  draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, UnconfirmedWrite, request, taskPage, type RecordRow, type RecordValues, type SearchSnapshot,
+  draftMembers, recordDraft, recordNeedsReload, RecordRequestError, UnconfirmedWrite, request, taskPage, type RecordRow, type RecordValues, type SearchSnapshot,
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -31,6 +31,7 @@ import { proposedTaskPlacement } from './task-fields'
 import type { RelationRecord } from '../ui/RelationControl'
 import { TaskContextField } from './TaskContextField'
 import { busyBookingTask } from './task-model'
+import { useDraftSave } from './useDraftSave'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict } from './TaskPlanReview'
@@ -359,6 +360,7 @@ function CardSession(props: Props & {
       if (object === 'PlanningResource') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'resources'] })
     }
   }
+  const saveDraft = useDraftSave(csrfToken)
   const save = useMutation({
     mutationFn: async (operation: 'create' | 'backlog' | 'discard' | DraftPatch) => {
       if (!server.data) throw new RecordRequestError(404)
@@ -394,8 +396,7 @@ function CardSession(props: Props & {
         if (accepted.issues?.some(issue => issue.code === 'relation_filtered')) return
       }
       if (operation === 'create' || operation === 'backlog') {
-        return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken,
-          body: { revision, taskContext, bookingBacklog: operation === 'backlog' || undefined } }))
+        return saveDraft(draftPath, revision, taskContext, operation === 'backlog')
       }
     },
     onSuccess(row, operation) {

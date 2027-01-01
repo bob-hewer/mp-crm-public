@@ -22,7 +22,7 @@ const previews = ['listText', 'badgeSoft', 'badgeSubtle', 'pillSoft', 'pillSubtl
 type Preview = typeof previews[number]
 const blank: CatalogOption = { key: '', label: '', active: true, color: 'neutral' }
 const blankPriority = { ...blank, icon: 'flag-filled' }
-const optionLayout = 'color-icon-picker relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--picker-segment))_minmax(0,1fr)_auto] items-center gap-1'
+const optionLayout = 'color-icon-picker relative grid min-w-0 flex-1 grid-cols-[calc(2*var(--segment-width))_minmax(0,1fr)_auto] items-center gap-1'
 const valueColumns = 'grid min-w-0 grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] items-center gap-1 @min-[33rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,0.9fr)]'
 
 function ChoicePreview({ name, icon, color, mode, dark }: {

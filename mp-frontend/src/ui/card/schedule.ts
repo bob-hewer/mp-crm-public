@@ -84,7 +84,8 @@ function hasScheduleDate(value: Pick<ScheduleValue, 'range' | 'endpoints' | 'dea
   return !!(value.range || value.endpoints?.start || value.deadline || value.endpoints?.end)
 }
 
-const initialReminder = taskReminder(0, 0)
+export const initialReminderMinutes = 0
+const initialReminder = taskReminder(initialReminderMinutes, 0)
 
 export function withInitialReminder<T extends ScheduleDraft | ScheduleValue>(original: ScheduleValue, next: T): T {
   if (hasScheduleDate(original) || original.taskReminders?.length !== 0) return next

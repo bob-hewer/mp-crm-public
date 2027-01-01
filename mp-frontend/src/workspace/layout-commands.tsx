@@ -126,9 +126,9 @@ export function LayoutSettings({ close }: { close?: () => void }) {
   const commands = useContext(Current)
   const { t } = useLabels(false)
   if (!commands || commands.editing) return null
-  return <Button variant="ghost" className="justify-start" disabled={commands.disabled}
+  return <Button variant="ghost" className="justify-start [--button-icon:var(--spacing-icon-md)]" disabled={commands.disabled}
     onClick={() => { close?.(); commands.start() }}>
-    <IconLayoutDashboard aria-hidden className="size-icon-md" />{t('layoutSettings')}
+    <IconLayoutDashboard data-icon="inline-start" aria-hidden className="size-icon-md" />{t('layoutSettings')}
   </Button>
 }
 
@@ -137,11 +137,10 @@ export function LayoutActions({ dark }: { dark: boolean }) {
   const { action, primary, i18n } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   if (!commands?.editing) return null
-  const compact = '@min-[13rem]:[&>span]:hidden @max-[13rem]:w-control-sm @max-[13rem]:gap-0! @max-[13rem]:px-0! @max-[13rem]:text-[0px]!'
   return <div data-layout-actions="" className="flex shrink-0 items-center gap-1 @max-[6rem]:flex-col">
-    <ButtonControl label={labels('cancel')} leading={<IconArrowBackUp />} className={compact} appearance={action}
+    <ButtonControl label={labels('cancel')} collapse={{ below: '15rem', icon: <IconArrowBackUp /> }} appearance={action}
       disabled={commands.disabled} onClick={commands.cancel} />
-    <ButtonControl label={labels('save')} leading={<IconCheck />} className={compact} appearance={primary}
+    <ButtonControl label={labels('save')} collapse={{ below: '15rem', icon: <IconCheck /> }} appearance={primary}
       disabled={commands.disabled || !commands.canSave} onClick={commands.save} />
   </div>
 }

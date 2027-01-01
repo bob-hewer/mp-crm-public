@@ -27,9 +27,12 @@ export { emptySchedule, type ScheduleValue } from './schedule'
 export type ScheduleProps = {
   value: ScheduleValue
   onChange: (value: ScheduleValue) => void
+  /** A saved card compares the submitted edit against its original projection. */
+  bindEdit?: boolean
   locale: InterfaceLocale
   dark: boolean
   compact?: boolean
+  triggerSize?: ControlAppearance['size']
   columnWidth?: number
   disabled?: boolean
   summary?: string
@@ -415,27 +418,32 @@ function Reminders({ draft, update, t, locale, appearance, attempted }: EditorPr
   )
 }
 
-export function CardSchedule({ value, onChange, locale, dark, compact, disabled, available, summary,
+export function CardSchedule({ value, onChange, bindEdit, locale, dark, compact, triggerSize = 'sm', disabled, available, summary,
   columnWidth = cardMetrics.scheduleColumnWidth[0] }: ScheduleProps) {
   const t = useScheduleLabels(locale)
   const portal = useContext(ControlPortalContext)
   const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState<ScheduleDraft>()
+  const [draft, setDraft] = useState<{ data: ScheduleDraft; source?: Pick<ScheduleProps, 'value' | 'onChange'> }>()
   const [attempted, setAttempted] = useState(false)
-  const current = draft ?? editSchedule(value)
+  const current = draft?.data ?? editSchedule(value)
   const appearance = { ...defaultAppearance, dark }
   const issues = scheduleIssues(current)
-  const update = (next: ScheduleDraft) => setDraft(withInitialReminder(value, next))
+  function update(next: ScheduleDraft) {
+    // The adapter computes a patch relative to the value it was built from.
+    const source = draft?.source ?? (bindEdit ? { value, onChange } : undefined)
+    setDraft({ data: withInitialReminder(source?.value ?? value, next), source })
+  }
   const props = { draft: current, update, issues, locale, t, appearance, attempted, available }
   const label = summary || scheduleSummary(value, locale)
   function finish(cancel = false) {
     if (!cancel && !disabled && draft) {
-      const result = readSchedule(draft)
+      const result = readSchedule(draft.data)
       if (!result) {
         setAttempted(true)
         return false
       }
-      onChange(result)
+      const submit = draft.source?.onChange ?? onChange
+      submit(result)
     }
     setOpen(false)
     setDraft(undefined)
@@ -453,7 +461,7 @@ export function CardSchedule({ value, onChange, locale, dark, compact, disabled,
         <Popover.Trigger disabled={disabled} render={<ButtonControl label={label ?? t('schedule')} aria-label={t('schedule')}
           iconOnly={compact && !label} leading={<IconCalendarEvent />} data-card-schedule=""
           className="min-w-0 max-w-full overflow-hidden"
-          appearance={{ ...appearance, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
+          appearance={{ ...appearance, size: triggerSize, fontSize: 'sm', variant: 'ghost', tone: 'content' }} />} />
       } />
       <Popover.Portal container={portal}>
         <Popover.Positioner align="start" sideOffset={4} collisionPadding={8} className="z-20">

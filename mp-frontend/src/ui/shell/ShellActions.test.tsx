@@ -11,20 +11,33 @@ function Actions(props: ShellActionsProps) {
   return <ShellActions context={{ t, dark: false }} {...props} />
 }
 
-it('uses the same create action in the full and compact header and honors an empty replacement', async () => {
+it('uses a single responsive create button and honors an empty replacement', async () => {
   const user = userEvent.setup()
   const onCreate = vi.fn()
   const { rerender } = render(<Actions onCreate={onCreate} />)
-  // Happy DOM has no container queries. Exercise both responsive triggers.
-  const [full, compact] = screen.getAllByRole('button', { name: 'Create' })
-  expect(full).toHaveTextContent('Create')
-  expect(compact).not.toHaveTextContent('Create')
-  await user.click(full)
+  const create = screen.getByRole('button', { name: 'Create' })
+  expect(create).toHaveTextContent('Create')
+  await user.click(create)
   expect(onCreate).toHaveBeenCalledOnce()
-  await user.click(compact)
+  await user.keyboard('{Enter}')
   expect(onCreate).toHaveBeenCalledTimes(2)
   rerender(<Actions onCreate={onCreate} actions={[]} />)
   expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+it('keeps a single split action and its menu mounted when the label collapses', async () => {
+  const user = userEvent.setup()
+  const create = vi.fn()
+  const copy = vi.fn()
+  render(<Actions actions={[{
+    id: 'records', label: 'Records', buttons: [{ id: 'create', label: 'Create', onClick: create }],
+    more: [{ id: 'copy', label: 'Copy', onClick: copy }],
+  }]} />)
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  expect(create).toHaveBeenCalledOnce()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Copy' }))
+  expect(copy).toHaveBeenCalledOnce()
 })
 
 it('keeps standalone commands separate and opens extra group commands from the keyboard', async () => {

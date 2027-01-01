@@ -1391,10 +1391,9 @@ it('keeps record actions outside the view menu and hides forbidden operations', 
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
   await userEvent.keyboard('{Escape}')
-  const [full, compact] = screen.getAllByRole('button', { name: 'Export' })
-  expect(full).toHaveTextContent('Export')
-  expect(compact).not.toHaveTextContent('Export')
-  await userEvent.click(full)
+  const download = screen.getByRole('button', { name: 'Export' })
+  expect(download).toHaveTextContent('Export')
+  await userEvent.click(download)
   await screen.findByRole('button', { name: 'Start export' })
   expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
 })

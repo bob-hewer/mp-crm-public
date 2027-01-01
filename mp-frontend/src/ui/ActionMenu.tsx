@@ -8,6 +8,7 @@ import {
 } from '../components/ui/dropdown-menu'
 import { ButtonControl } from './ActionControls'
 import { colorAccent } from './catalog-colors'
+import { color, type Tone } from './order-theme'
 import { Hint } from './Hint'
 import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -17,7 +18,7 @@ export type Command = {
   label: string
   icon?: ReactNode
   tone?: 'danger'
-  color?: string
+  color?: string | Tone
   separatorBefore?: boolean
   disabled?: boolean
   hint?: string
@@ -43,8 +44,8 @@ function Entries({ items }: { items: readonly ActionMenuEntry[] }) {
 function CommandItem({ item }: { item: Command }) {
   // A disabled command can still explain why it is unavailable on hover.
   const entry = <DropdownMenuItem disabled={item.disabled} onClick={item.onClick}
-    style={item.color ? { color: colorAccent(item.color) } : undefined}
-    className={`${item.color ? '[&_svg]:text-current!' : ''} ${item.hint ? 'data-disabled:pointer-events-auto' : ''}`}
+    style={item.color ? { color: typeof item.color === 'string' ? colorAccent(item.color) : color(item.color) } : undefined}
+    className={`${item.color ? '**:text-current!' : ''} ${item.hint ? 'data-disabled:pointer-events-auto' : ''}`}
     variant={item.tone === 'danger' ? 'destructive' : 'default'}>
     {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
     <span className="truncate">{item.label}</span>

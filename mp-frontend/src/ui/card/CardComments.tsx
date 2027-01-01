@@ -168,7 +168,8 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
   // reading position when the discussion moves between a dock and a column.
   const readingOffset = useRef<number | undefined>(undefined)
   const mentions = useMentionMenu(t('mentionUser'), people)
-  const action = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content', size: 'xs', fontSize: 'xs' } as const
+  const toolbar = { ...defaultAppearance, dark, variant: 'ghost', tone: 'content' } as const
+  const action = { ...toolbar, size: 'xs', fontSize: 'xs' } as const
   const editor = useEditor({
     injectCSS: false, content: draft.body,
     extensions: [commentKit, mentions.extension],
@@ -327,12 +328,12 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
               {canAttach && <Field.Root className="contents">
                 <Field.Control ref={fileInput} type="file" className="hidden" aria-label={t('attachFiles')} {...files.picker} />
                 <ButtonControl label={t('attachFiles')} disabled={busy} iconOnly leading={<IconPaperclip />}
-                  appearance={{ ...defaultAppearance, dark, variant: 'ghost', tone: 'content' }} onClick={() => fileInput.current?.click()} />
+                  appearance={toolbar} onClick={() => fileInput.current?.click()} />
               </Field.Root>}
-              <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
+              <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={toolbar}
                 onMouseDown={event => event.preventDefault()} pressed={format} onPressedChange={setFormat} disabled={busy} />
               <ButtonControl type="submit" className="ms-auto rounded-full!" label={t('send')} iconOnly leading={<IconArrowUp />}
-                disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
+                disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...toolbar, variant: 'solid', tone: 'accent' }} />
             </div>
           </div>
         </EntryFrame>

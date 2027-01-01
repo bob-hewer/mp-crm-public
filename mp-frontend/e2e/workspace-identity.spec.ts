@@ -663,6 +663,14 @@ test('user card groups authorized commands and restores keyboard launches after 
   const row = header.getByRole('group', { name: 'Record actions' })
   const send = row.getByRole('button', { name: 'Send a welcome message' })
   const more = row.getByRole('button', { name: 'Record actions' })
+  async function checkHeader() {
+    const buttons = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+      const box = node.getBoundingClientRect()
+      return { center: Math.round(box.top + box.height / 2), height: box.height }
+    }))
+    expect(new Set(buttons.map(button => button.center)).size).toBe(1)
+    expect(new Set(buttons.map(button => button.height))).toEqual(new Set([32]))
+  }
   async function checkWide() {
     await expect(send).toBeVisible()
     await expect(more).toHaveCount(0)
@@ -671,17 +679,15 @@ test('user card groups authorized commands and restores keyboard launches after 
     await expect(group.getByRole('button', { name: 'Accounts' })).toBeVisible()
     expect(await row.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
       .toEqual(['Validate user details', 'Roles and groups', 'Accounts', 'Favorite', 'Send a welcome message'])
+    await checkHeader()
   }
   await checkWide()
   await page.setViewportSize({ width: 360, height: 740 })
   await expect(more).toBeVisible()
   await expect(send).toBeHidden()
   await expect(more).toBeInViewport({ ratio: 1 })
-  const centres = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
-    const box = node.getBoundingClientRect()
-    return Math.round(box.top + box.height / 2)
-  }))
-  expect(new Set(centres).size).toBe(1)
+  await checkHeader()
+  await expect(more).toHaveCSS('width', '32px')
   await more.press('Enter')
   await expect(page.getByRole('menuitem', { name: 'Roles and groups' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Accounts' })).toBeVisible()

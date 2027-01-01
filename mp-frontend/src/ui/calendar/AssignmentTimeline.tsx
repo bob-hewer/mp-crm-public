@@ -42,7 +42,7 @@ export function PlanningPane({ label, expanded, toggle, children, fitRows }: {
       toggle()
     }}
       variant="ghost" size="sm">
-      <IconChevronDown aria-hidden className={`size-icon-sm motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
+      <IconChevronDown data-icon="inline-start" aria-hidden className={`size-icon-sm motion-safe:transition-transform ${expanded ? '' : '-rotate-90'}`} />
       {label}
     </Button>
   )
@@ -172,7 +172,7 @@ function ResourceTable({ context, today, text, setup, view, categories, drag, ta
       <IconChevronDown aria-hidden className={`size-icon-sm motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
     ),
     resourceGroupHeaderContent: ({ fieldValue }) => (
-      <Button type="button" className="h-control-sm cursor-pointer truncate text-start focus-visible:outline-record-selection"
+      <Button type="button" className="h-control-sm [--button-height:var(--spacing-control-sm)] cursor-pointer truncate text-start focus-visible:outline-record-selection"
         onClick={event => event.currentTarget.closest('.calendar-category')?.querySelector<HTMLElement>('.calendar-category-expander')?.click()}>
         {categories.get(fieldValue)}
       </Button>

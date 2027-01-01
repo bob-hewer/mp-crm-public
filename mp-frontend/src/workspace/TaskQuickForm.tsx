@@ -67,6 +67,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
 export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled, compact, parentTitle, ready, prepare, available, tags: tagField, stage, change,
   submit, discard, reviewing, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
+  const toolbar = { ...action, size: 'md' } as const
   const text = (name: string) => i18n._('tasks.' + name)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const card = useCardChoiceLabels(locale)
@@ -148,7 +149,7 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
   }
   const surface = compact ? `rounded-b-lg motion-safe:transition-colors motion-safe:duration-150 ${expanded ? 'bg-surface' : 'bg-elevated'}`
     : 'rounded-lg bg-elevated/50'
-  const priorityChoice = expanded && priority && available('priority') && <CardPriority dark={dark} locale={locale}
+  const priorityChoice = expanded && priority && available('priority') && <CardPriority dark={dark} locale={locale} triggerSize={compact ? toolbar.size : undefined}
     options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
     disabled={busy} onChange={(priority: string) => change({ priority })} />
   return <div ref={host} className="min-w-0">
@@ -175,16 +176,16 @@ export function QuickTaskForm({ dark, schema, ruleStates, values, busy, disabled
         </div>
         {expanded && !compact && available('stage') && stage}
         {expanded && <div data-entry-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
-          {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
+          {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact triggerSize={toolbar.size} value={dates} onChange={applyDates}
             available={{ interval, deadline, allDay, reminder: timers.reminder, multipleReminders: timers.multipleReminders, recurrence: timers.recurrence }} />}
           {allDay && shortcuts.map(([day, Icon]) =>
-            <Hint key={day} content={text(day)} trigger={<ButtonControl label={text(day)} iconOnly appearance={action}
+            <Hint key={day} content={text(day)} trigger={<ButtonControl label={text(day)} iconOnly appearance={toolbar}
               leading={<Icon />} onClick={() => schedule(day)} />} />)}
-          {showTags && <div ref={tags} className="min-w-0 max-w-full">{ready && (hasTags || tagPicker !== 'idle') ? tagField :
+          {showTags && <div ref={tags} className="min-w-0 max-w-full [--tag-add-size:var(--spacing-control-md)]">{ready && (hasTags || tagPicker !== 'idle') ? tagField :
             <TagEntry dark={dark} compact label={card('addTag')} onOpen={() => { setTagPicker('opening'); prepare() }} />}</div>}
           <div className={`ms-auto flex max-w-full items-center justify-end gap-1 ${compact && priorityChoice ? 'min-w-18 flex-1' : 'min-w-0'}`}>
             {compact && priorityChoice}
-            <ButtonControl label={text('quickAdd')} appearance={{ ...primary, variant: 'soft' }} type="submit" disabled={disabled}
+            <ButtonControl label={text('quickAdd')} appearance={{ ...primary, size: toolbar.size }} type="submit" disabled={disabled}
               className="rounded-full!" iconOnly leading={<IconArrowDown />} />
           </div>
         </div>}

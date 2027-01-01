@@ -17,11 +17,13 @@ import { canReassignTask } from './task-summary'
 import { proposedTaskPlacement } from './task-fields'
 import { allowsTaskStatus } from './task-completion'
 import { stageOutcome, useTaskStages, useTaskColumnRules } from './task-stages'
+import { useDraftSave } from './useDraftSave'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { EntryFrame } from '../ui/EntryFrame'
 import { QuickTaskForm } from './TaskQuickForm'
+import { withPresetReminder } from './card-schedule'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
@@ -254,8 +256,15 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     (edit.mode !== 'changeDeadline' || !!edit.row && canPlanTaskField(schema, edit.row, grant, 'deadline')) &&
     (edit.mode !== 'changeAssignee' || !!edit.row && canReassignTask(schema, edit.row, grant)) &&
     (!moving || !!grants.includes('relate') && Object.keys(edits).every(key => canPlanTaskField(schema, moving, grant, key)))
-  const defaults = draft?.preview?.find(record => record.object === edit.object && record.id === draft.id)?.values
-  const values = { ...defaults, ...source?.values, ...edits }
+  function draftDefaults(current?: TaskDraft) {
+    return current?.preview?.find(record => record.object === edit.object && record.id === current.id)?.values
+  }
+  function quickEdits(patch: RecordValues, current?: TaskDraft) {
+    if (!inline || !(edit.initial.start || edit.initial.end || edit.initial.deadline)) return patch
+    const values = { ...draftDefaults(current), ...current?.values }
+    return withPresetReminder(schema, { values, ruleStates: current?.ruleStates }, patch)
+  }
+  const values = { ...draftDefaults(draft), ...source?.values, ...quickEdits(edits, draft) }
   const taskPlacement = edit.object === 'Task' && source ? proposedTaskPlacement(edits, source.values, taskContext) : undefined
   const listId = typeof values.listId === 'string' ? values.listId : undefined
   const typeId = typeof values.taskTypeId === 'string' ? values.taskTypeId : undefined
@@ -378,7 +387,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const hint = useTaskColumnRules(schema, destination, compact && schema.kanban?.manage && schema.kanban.entryRequired &&
     (draft || input.name) ? edit.stage : undefined)
   function askForFields(keys: string[]) {
-    if (!compact || !keys.length) return false
+    // Only boards have column hints, but any quick entry can require
+    // additional inputs after the server evaluates the draft.
+    if (!inline || !keys.length) return false
     setRequested(old => [...new Set([...old, ...keys])])
     setAsking(true)
     return true
@@ -388,6 +399,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     return missingFields(issue, 'Task', current.id)
   }
   const writing = useRef(false)
+  const saveDraft = useDraftSave(csrfToken)
   const save = useMutation({
     ...quiet,
     mutationFn: async (operation: 'discard' | 'submit' | 'apply' | { backlog: string }) => {
@@ -404,7 +416,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         let accepted = current
         try {
           if (Object.keys(commands).length) {
-            const body = { revision: current.revision, values: commands }
+            // Enter may have started the save before draft defaults and permissions arrived.
+            const body = { revision: current.revision, values: quickEdits(commands, current) }
             accepted = taskDraft.parse(await request(draftPath, { method: 'PATCH', csrfToken, body }))
             if (accepted.id !== current.id) throw new RecordRequestError(409)
           }
@@ -420,9 +433,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           return
         }
         try {
-          return recordRow.parse(await request(draftPath + '/save', {
-            method: 'POST', csrfToken, body: { revision: accepted.revision, taskContext, bookingBacklog: typeof operation === 'object' || undefined },
-          }))
+          return await saveDraft(draftPath, accepted.revision, taskContext, typeof operation === 'object')
         } catch (reason) {
           // Retain the accepted revision for repair or retry. A successful
           // save closes the form without refetching candidates for a deleted draft.

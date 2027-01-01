@@ -88,7 +88,7 @@ export function TagEntry({ dark, compact, label, onOpen, buttonRef, children }: 
 }) {
   return <div data-tag-entry="" data-editing={children ? '' : undefined}
     className={`relative flex max-w-full shrink-0 items-center ${compact
-      ? '[--spacing-control-xs:var(--spacing-control-2xs)] [--tag-button-width:var(--spacing-control-sm)]'
+      ? '[--spacing-control-xs:var(--tag-add-size,var(--spacing-control-2xs))] [--tag-button-width:var(--tag-add-size,var(--spacing-control-sm))]'
       : '[--tag-button-width:var(--spacing-control-md)]'}`}>
     {children ?? <Hint content={label} trigger={
       <ButtonControl data-field-view="" data-tag-add="" ref={buttonRef} leading={<IconPlus />} iconOnly

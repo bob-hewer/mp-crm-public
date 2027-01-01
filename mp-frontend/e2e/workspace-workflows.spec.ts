@@ -843,7 +843,15 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
   const background = diagram.locator('.react-flow__background')
   const light = await background.evaluate(element => getComputedStyle(element).backgroundColor)
   const original = (await end.boundingBox())!
-  await diagram.getByRole('button', { name: 'Отдалить' }).click()
+  const zoomOut = diagram.getByRole('button', { name: 'Отдалить' })
+  const controls = diagram.getByRole('group').filter({ has: page.getByRole('button', { name: 'Отдалить' }) }).getByRole('button')
+  await expect(controls).toHaveCount(4)
+  expect(await controls.evaluateAll(buttons => buttons.map(button => {
+    const box = button.getBoundingClientRect()
+    const icon = button.querySelector('svg')!.getBoundingClientRect()
+    return [icon.left - box.left, box.right - icon.right]
+  }))).toEqual([[11, 8], [7, 7], [7, 7], [8, 11]])
+  await zoomOut.click()
   await expect.poll(async () => (await end.boundingBox())!.width).toBeLessThan(original.width)
   const bounds = (await diagram.boundingBox())!
   const before = (await end.boundingBox())!
@@ -1823,7 +1831,7 @@ test('configures a named button for selected records without loading the API inp
   expect(graphs).toEqual([])
   await page.route('**/api/web/actions', route => route.fulfill({ json: {
     items: [{ key: row.key, version: row.revision, ...settings },
-      { key: 'menu', version: 1, ...settings, button: { label: 'More orders', placement: 'menu' } }],
+      { key: 'menu', version: 1, ...settings, button: { label: 'More orders', color: 'rose', placement: 'menu' } }],
   } }))
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto('/crm/Order')
@@ -1838,7 +1846,11 @@ test('configures a named button for selected records without loading the API inp
   const options = bar.getByRole('button', { name: 'View options' })
   const height = (await bar.boundingBox())!.height
   await options.click()
-  await expect(page.getByRole('menuitem', { name: 'More orders' })).toBeVisible()
+  const direct = page.getByRole('menuitem', { name: 'More orders' })
+  await direct.hover()
+  await expect(direct).toBeFocused()
+  await expect(direct.locator('.truncate')).toHaveCSS('color', await direct.evaluate(node => getComputedStyle(node).color))
+  await expect(direct.locator('svg')).toHaveCSS('color', await direct.evaluate(node => getComputedStyle(node).color))
   await page.keyboard.press('Escape')
   await bar.evaluate(node => { node.style.width = '268px' })
   await expect(launch).toBeHidden()
@@ -1848,9 +1860,11 @@ test('configures a named button for selected records without loading the API inp
   const action = page.getByRole('menuitem', { name: button.label })
   await expect(action).toBeVisible()
   await expect(action.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
+  await action.hover()
+  await expect(action).toBeFocused()
   const shades = await action.evaluate((node, background) => {
     const canvas = document.createElement('canvas').getContext('2d')!
-    return [background, getComputedStyle(node).color, getComputedStyle(node.querySelector('svg')!).color].map(color => {
+    return [background, getComputedStyle(node.querySelector('.truncate')!).color, getComputedStyle(node.querySelector('svg')!).color].map(color => {
       canvas.fillStyle = color
       canvas.fillRect(0, 0, 1, 1)
       return [...canvas.getImageData(0, 0, 1, 1).data]

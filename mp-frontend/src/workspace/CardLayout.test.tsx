@@ -10,6 +10,8 @@ import * as live from '../record-live'
 import type { RecordProjection, RecordRequestError } from '../records'
 import * as sectionView from '../ui/card/CardSection'
 import { CardColumnsContext, type CardColumns } from '../ui/card/card-columns'
+import { CardSchedule } from '../ui/card/CardSchedule'
+import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { Card } from './Card'
 import { CardLayout } from './CardLayout'
@@ -1236,6 +1238,60 @@ it('respects priority visibility, record grants and historical choices while all
   await userEvent.click(screen.getByRole('combobox'))
   await userEvent.click(await screen.findByRole('option', { name: 'Medium' }))
   expect(update).toHaveBeenCalledExactlyOnceWith({ priority: 'medium' })
+})
+
+it.each(['deadline', 'reminder', 'revoked'])('keeps a reminder edit separate from a live task change (%s)', async mode => {
+  const model = { ...schema, object: 'Task', schedule: { deadline: 'deadline' }, fields: {
+    deadline: { ...field('deadline'), type: 'datetime' },
+    reminderMinutes: { ...field('reminderMinutes'), type: 'integer' },
+    reminderOffsets: { ...field('reminderOffsets'), type: 'string_array', multiple: true },
+  } }
+  const initial = { id: row.id, object: 'Task', version: 1, values: {
+    deadline: '2026-02-01T10:00:00Z', reminderMinutes: 0, reminderOffsets: ['15'],
+  } }
+  const current = { ...initial, version: 2, values: { ...initial.values, deadline: '2026-02-02T10:00:00Z',
+    reminderOffsets: mode === 'reminder' ? ['45'] : ['15'] } }
+  const updates = vi.fn()
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    updates(body)
+    return Response.json({ ...current, version: 3, values: { ...current.values, ...body.values } })
+  })
+  function Header({ item }: { item: typeof initial }) {
+    const header = useTaskHeader({ schema: model, row: item, draft: false, dark: false, csrfToken: 'csrf',
+      locale: 'en', grants: mode === 'revoked' && item === current ? [] : ['update'], disabled: false,
+      pending: false, onChange: vi.fn(), refresh: vi.fn() })
+    return <>{header.feedback}{header.task?.schedule &&
+      <CardSchedule key={header.task.recordKey} dark={false} locale="en" {...header.task.schedule} />}</>
+  }
+  const client = new QueryClient()
+  const i18n = createI18n(['en'])
+  const show = (item: typeof initial) => <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
+    <RecordFields snapshot={item} object="Task" csrfToken="csrf" error="Error" conflict="Conflict">
+      <Header item={item} />
+    </RecordFields>
+  </QueryClientProvider></I18nProvider>
+  const { rerender } = render(show(initial))
+  const user = userEvent.setup()
+  const toggle = screen.getByRole('button', { name: 'Dates and reminders' })
+  await user.click(toggle)
+  const offset = await screen.findByRole('textbox', { name: 'Reminder offset' })
+  await user.clear(offset)
+  await user.type(offset, '25')
+  rerender(show(current))
+  if (mode === 'revoked') {
+    expect(screen.queryByRole('textbox', { name: 'Reminder offset' })).toBeNull()
+    expect(updates).not.toHaveBeenCalled()
+    return
+  }
+  expect(screen.getByRole('textbox', { name: 'Reminder offset' })).toHaveValue('25')
+  await user.click(toggle)
+  if (mode === 'reminder') {
+    const replace = await screen.findByRole('button', { name: /Replace with mine/i })
+    expect(updates).not.toHaveBeenCalled()
+    await user.click(replace)
+  }
+  await waitFor(() => expect(updates).toHaveBeenCalledExactlyOnceWith({ version: 2, values: { reminderOffsets: ['25'] } }))
 })
 
 it('keeps the task schedule editor through unrelated saves and resets it for new dates or records', () => {

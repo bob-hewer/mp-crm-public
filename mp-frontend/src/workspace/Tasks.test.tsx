@@ -13,6 +13,7 @@ import { TaskGantt } from './TaskGantt'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { saveTaskListOrder } from './task-lists'
+import type { TaskDraft } from './task-model'
 import { useTaskTransition } from './task-transition'
 import { useTaskPlan } from './task-plan'
 import { useRelatedFields, useRelationColumns } from './useRelationColumns'
@@ -605,6 +606,40 @@ it('opens an inline quick task without a server draft, cancels outside and submi
   await waitFor(() => expect(entry()).toHaveValue(''))
   expect(written).toEqual([{ name: 'Plan', allDay: true, start: expect.any(String), end: expect.any(String),
     duration: expect.any(Number), reminderMinutes: 0 }])
+})
+
+it.each<{ preset: string; initial?: RecordValues; draft: Partial<TaskDraft>; create?: boolean; expected: RecordValues }>([
+  { preset: 'deadline', initial: { deadline: '2026-04-01T09:00:00Z' }, draft: {}, expected: { reminderMinutes: 0 } },
+  { preset: 'weekday', initial: { start: '2026-04-01T00:00:00Z', end: '2026-04-02T00:00:00Z', allDay: true },
+    draft: {}, expected: { reminderMinutes: 0 } },
+  { preset: 'backlog', initial: { deadline: null }, draft: {}, expected: {} },
+  { preset: 'no create access', draft: {}, create: false, expected: {} },
+  { preset: 'hidden timer', draft: { ruleStates: { reminderMinutes: { visible: false } } }, expected: {} },
+  { preset: 'locked timer', draft: { ruleStates: { reminderMinutes: { editable: false } } }, expected: {} },
+  { preset: 'existing reminder', draft: { values: { reminderMinutes: 15 } }, expected: {} },
+  { preset: 'existing offsets', draft: { values: { reminderOffsets: ['60'] } }, expected: {} },
+  { preset: 'server default', draft: { preview: [{ object: 'Task', id: first, values: { reminderMinutes: 10 } }] }, expected: {} },
+])('checks the opened draft for a quick column preset before saving: $preset', async ({ initial, draft, create = true, expected }) => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const model = { ...descriptor, fields: { ...descriptor.fields,
+    start: field('start', 'datetime'), end: field('end', 'datetime'), deadline: field('deadline', 'datetime'),
+    reminderMinutes: { ...field('reminderMinutes', 'integer'), create }, reminderOffsets: field('reminderOffsets', 'string_array'),
+  } }
+  let resolve!: (response: Response) => void
+  const opening = new Promise<Response>(done => { resolve = done })
+  fetch.mockResolvedValueOnce(Response.json(model)).mockReturnValueOnce(opening)
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 2, values: { name: 'Plan' } }))
+    .mockResolvedValueOnce(Response.json(task))
+  const preset = initial ?? { deadline: '2026-04-01T09:00:00Z' }
+  render(<TaskQuickEntry {...props} compact initial={preset} />, { wrapper })
+  const title = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(title, 'Plan{Enter}')
+  expect(fetch).toHaveBeenCalledTimes(2)
+  resolve(Response.json({ id: first, revision: 1, values: {}, ...draft }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+  const [, request] = fetch.mock.calls[2]
+  expect(JSON.parse(String(request.body))).toEqual({ revision: 1, values: { ...preset, name: 'Plan', ...expected } })
 })
 
 it('focuses quick entry for a subtask and preserves its parent, list, board and column', async () => {
@@ -1586,6 +1621,29 @@ it('opens the prompt immediately while a slow draft resolves and never discloses
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(entry).toHaveValue('Plan')
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  { create: false, rules: {} },
+  { create: true, rules: { visible: false } },
+  { create: true, rules: { editable: false } },
+])('keeps blocked required inputs private in list quick entry ($create, $rules)', async ({ create, rules }) => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const model = { ...descriptor, fields: { ...descriptor.fields, outcome: { ...descriptor.fields.outcome, create } } }
+  fetch.mockResolvedValueOnce(Response.json(model))
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 1, values: {} }))
+    .mockResolvedValueOnce(Response.json({ id: first, revision: 2, values: { name: 'Plan' },
+      ruleStates: { outcome: rules }, issues: [{ object: 'Task', id: first, code: 'required', field: 'outcome' }] }))
+  render(<TaskQuickEntry {...props} initial={{}} />, { wrapper })
+  const title = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(title, 'Plan{Enter}')
+  const prompt = within(await screen.findByRole('dialog'))
+  expect(prompt.queryByRole('textbox')).toBeNull()
+  expect(prompt.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await userEvent.click(prompt.getByRole('button', { name: 'Cancel' }))
+  expect(title).toHaveValue('Plan')
+  expect(fetch).toHaveBeenCalledTimes(3)
 })
 
 it('rechecks the same draft after cancelling a conditional requirement and changing the title', async () => {

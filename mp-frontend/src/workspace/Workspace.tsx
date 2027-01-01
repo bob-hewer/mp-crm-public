@@ -110,8 +110,8 @@ function AccountMenu({ appearance, account, close, onSignOut }: Pick<Props, 'app
     </> : profile.data ? <span className="truncate font-semibold text-content">{profile.data.name || profile.data.login}</span>
       : <ShellLoading>{i18n._('auth.profileLoading')}</ShellLoading>}
     <AccountActions t={labels} dark={dark} profile={<>
-      <Link to="/crm/profile" className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start')} onClick={close}>
-        <IconUser className="size-icon-md" />{labels('profile')}
+      <Link to="/crm/profile" className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start [--button-icon:var(--spacing-icon-md)]')} onClick={close}>
+        <IconUser data-icon="inline-start" className="size-icon-md" />{labels('profile')}
       </Link>
       <LayoutSettings close={close} />
     </>} preferences={<InterfaceSettings {...appearance} />}

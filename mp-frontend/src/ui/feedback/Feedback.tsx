@@ -211,7 +211,7 @@ export function MessageDialog({ open, onClose, dark, size = 'md', title, descrip
           {!discard && cancel}
           <AlertDialogAction variant={destructive ? 'destructive' : 'default'}
             disabled={busy || confirm.disabled} aria-busy={busy} onClick={confirm.onClick}>
-            {busy && <Spinner />}
+            {busy && <Spinner data-icon="inline-start" />}
             {confirm.label}
           </AlertDialogAction>
           {discard && <Button variant="outline" disabled={busy} onClick={discard.onClick}>{discard.label}</Button>}

@@ -4,7 +4,7 @@ import { CatalogIcon } from '../CatalogIcon'
 import { SelectControl } from '../ChoiceControls'
 import type { InterfaceLocale } from '../InterfaceSettings'
 import { Tag } from '../Tag'
-import { defaultAppearance } from '../control-appearance'
+import { defaultAppearance, type ControlAppearance } from '../control-appearance'
 import { useCardChoiceLabels } from './card-choice-messages'
 
 export const defaultPriorities = [
@@ -17,8 +17,8 @@ export type Priority = typeof defaultPriorities[number]['key'] | null
 type Appearance = { locale: InterfaceLocale; dark: boolean }
 type Option = { key: string; label: string; active: boolean; color?: string; icon?: string }
 
-export function PriorityTag({ locale, dark, value, label, color, icon }: Appearance & {
-  value: string | null; label?: string; color?: string; icon?: string
+export function PriorityTag({ locale, dark, value, label, color, icon, size }: Appearance & {
+  value: string | null; label?: string; color?: string; icon?: string; size?: ControlAppearance['size']
 }) {
   const t = useCardChoiceLabels(locale)
   const key = value || 'normal'
@@ -26,10 +26,10 @@ export function PriorityTag({ locale, dark, value, label, color, icon }: Appeara
   return <Tag shape="pill" label={label || (preset ? t(preset.key) : key)}
     accent={color || preset?.color || 'neutral'}
     leading={icon && icon !== 'flag-filled' ? <CatalogIcon name={icon} /> : <IconFlagFilled />}
-    appearance={{ dark, border: defaultAppearance.border, variant: 'subtle', tone: 'accent' }} />
+    appearance={{ dark, border: defaultAppearance.border, variant: 'subtle', tone: 'accent', size, fontSize: 'xs' }} />
 }
 
-type Props = Appearance & { ref?: Ref<HTMLButtonElement> } & ({
+type Props = Appearance & { ref?: Ref<HTMLButtonElement>; triggerSize?: ControlAppearance['size'] } & ({
   value: Priority
   onChange: (next: Priority) => void
 } | {
@@ -50,9 +50,9 @@ export function CardPriority(props: Props) {
   const label = 'options' in props && props.label || t('priority')
   const labels = Object.fromEntries(choices.map(item => [item.key, item.label]))
   const current = value || 'normal'
-  function pill(key: string) {
+  function pill(key: string, size?: ControlAppearance['size']) {
     const item = choices.find(item => item.key === key)
-    return <PriorityTag dark={dark} locale={locale} value={key} label={item?.label} color={item?.color} icon={item?.icon} />
+    return <PriorityTag dark={dark} locale={locale} value={key} label={item?.label} color={item?.color} icon={item?.icon} size={size} />
   }
   return (
     <SelectControl ref={props.ref} label={label} showValueHint={false} appearance={{
@@ -60,7 +60,7 @@ export function CardPriority(props: Props) {
     }} arrow="none" triggerClassName={`w-fit! max-w-full px-0! h-auto! [&_.tag-frame]:cursor-pointer ${
       'options' in props && props.pending ? 'data-disabled:opacity-100!' : ''}`}
       disabled={'options' in props && props.disabled} items={items} itemLabels={labels} emptyLabel={t('normal')} value={current}
-      renderItem={pill} renderValue={() => pill(current)}
+      renderItem={pill} renderValue={() => pill(current, props.triggerSize)}
       onValueChange={key => {
         if (!key || !items.includes(key)) return
         if ('options' in props) props.onChange(key)

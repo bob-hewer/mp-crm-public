@@ -22,13 +22,18 @@ function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
   if (!children) return null
   return (
     <span aria-hidden="true"
-      className={`pointer-events-none inline-flex items-center justify-center [&_svg]:size-full ${iconClass(size)}`}>
+      className={`pointer-events-none inline-flex items-center justify-center [&_svg]:size-full! ${iconClass(size)}`}>
       {children}
     </span>
   )
 }
 
 const defaultButtonSize = 'sm'
+const collapseClass = {
+  '15rem': '@max-[15rem]:icon-action',
+  sm: '@max-sm:icon-action',
+  xl: '@max-xl:icon-action',
+} as const
 type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'variant'> & {
   variant?: Variant
   size?: TextSize
@@ -38,6 +43,8 @@ type ButtonAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | '
 type ButtonOptions = Adornments & {
   appearance: ButtonAppearance
   iconOnly?: boolean
+  /** Collapse to the leading icon, or supply an icon used only while compact. */
+  collapse?: { below: keyof typeof collapseClass; icon?: ReactNode }
   iconSize?: TextSize
   loading?: 'left' | 'right' | 'both'
 }
@@ -53,7 +60,7 @@ export function segmentButtonAppearance({ dark, radius, border }: ControlAppeara
 
 function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
   const group = useContext(GroupSegment)
-  const { size = defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
+  const { size = group?.size ?? defaultButtonSize, fontSize = size, tone = group?.tone } = appearance
   const variant = appearance.variant ?? (group?.hideDividers ? 'ghost' : 'subtle')
   const shape = iconOnly ? squareClass(size) : ''
   // Keep the CRM renderer for compound field segments, catalog colors
@@ -68,14 +75,14 @@ function useButtonFrame(appearance: ButtonAppearance, iconOnly?: boolean) {
       size: iconOnly ? null : size === 'xs' ? 'xs' : size === 'sm' || size === 'md' ? 'sm' : size === 'lg' ? 'default' : 'lg',
     } as const
     return {
-      recipe,
+      recipe, size,
       className: `control-frame cursor-pointer ${buttonHeight[size]} ${textSize[fontSize]} ${shape}`,
       style: recipe.variant === 'ghost' ? { '--opacity-action-normal-fill': '0%' } as CSSProperties : undefined,
     }
   }
   const frame = controlProps({ ...appearance, size, fontSize, tone, variant }, 'button')
   return {
-    className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
+    size, className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
     style: frame.style,
   }
 }
@@ -87,37 +94,42 @@ const buttonHeight = {
 } satisfies Record<TextSize, string>
 
 function useButtonPresentation({
-  appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size ?? defaultButtonSize,
-  loading, disabled,
+  appearance, label, leading, trailing, iconOnly = false, iconSize: requestedIconSize,
+  loading, disabled, collapse,
 }: ButtonOptions & { disabled?: boolean }) {
   const unavailable = useControlDisabled(disabled || Boolean(loading))
   const frame = useButtonFrame(appearance, iconOnly)
+  const iconSize = requestedIconSize ?? frame.size
   const spinner = <Spinner />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing
-  const group = useContext(GroupSegment)
-  if (!iconOnly && (!group || group.detached) && appearance.variant !== 'link' &&
-      (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')) {
-    const size = appearance.size ?? defaultButtonSize
-    const radius = `var(--spacing-control-${size}) / 2 - ${frame.recipe ? 1 : 0}px`
-    const inset = (icon: ReactNode) => icon
-      ? `calc(${radius} - var(--spacing-icon-${iconSize}) / 2)` : `calc(${radius})`
-    frame.style = { ...frame.style, paddingInlineStart: inset(left), paddingInlineEnd: inset(right) }
+  const pill = appearance.variant !== 'link' &&
+    (appearance.radius === defaultAppearance.radius || appearance.radius === 'rounded-full')
+  const geometry = {
+    '--button-height': `var(--spacing-control-${frame.size})`,
+    '--button-icon': `var(--spacing-icon-${iconSize})`,
+    '--button-border': frame.recipe ? '1px' : appearance.border.line === 'solid' ? '0px' : 'var(--border-width-action)',
   }
+  const shape = iconOnly ? 'icon-action' : [pill && 'pill-action', collapse && collapseClass[collapse.below]].filter(Boolean).join(' ')
+  const full = <>
+    <IconSlot size={iconSize}>{left}</IconSlot>
+    {label}
+    <IconSlot size={iconSize}>{right}</IconSlot>
+  </>
+  const icon = <IconSlot size={iconSize}>{loading ? spinner : collapse?.icon || leading || trailing || <IconPlus />}</IconSlot>
   return {
+    'data-leading': !!left || undefined,
+    'data-trailing': !!right || undefined,
     'aria-label': label,
     'aria-busy': loading ? true : undefined,
     disabled: unavailable,
     frame,
-    children: iconOnly ? (
-      <IconSlot size={iconSize}>{loading ? spinner : leading || trailing || <IconPlus />}</IconSlot>
-    ) : (
-      <>
-        <IconSlot size={iconSize}>{left}</IconSlot>
-        {label}
-        <IconSlot size={iconSize}>{right}</IconSlot>
-      </>
-    ),
+    shape,
+    geometry,
+    children: iconOnly ? icon : collapse ? <>
+      <span data-expanded-action="" className="contents">{full}</span>
+      <span data-compact-action="" className="hidden">{icon}</span>
+    </> : full,
   }
 }
 
@@ -128,23 +140,27 @@ export type ToggleControlProps = Omit<ComponentProps<typeof TogglePrimitive>, 'c
 }
 
 export function ButtonControl({
-  appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+  appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled, className, style, ...props
 }: ButtonControlProps) {
-  const { frame, ...view } = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  const { frame, geometry, shape, ...view } = useButtonPresentation({
+    appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled,
+  })
   const group = useContext(GroupSegment)
   const Action = frame.recipe ? Button : ButtonPrimitive
   return <Action type="button" {...frame.recipe} {...view} {...props}
     className={state => [
-      frame.className, group ? 'field-idle:opacity-0!' : '',
+      frame.className, shape, group ? 'field-idle:opacity-0!' : '',
       typeof className === 'function' ? className(state) : className,
     ].join(' ')}
-    style={state => ({ ...frame.style, ...(typeof style === 'function' ? style(state) : style) })} />
+    style={state => ({ ...frame.style, ...geometry, ...(typeof style === 'function' ? style(state) : style) })} />
 }
 
 export function ToggleControl({
-  appearance, activeTone, activeVariant, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+  appearance, activeTone, activeVariant, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled, className, style, ...props
 }: ToggleControlProps) {
-  const { frame, ...view } = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  const { frame, geometry, shape, ...view } = useButtonPresentation({
+    appearance, label, leading, trailing, iconOnly, iconSize, collapse, loading, disabled,
+  })
   // A segment using the group default keeps that variant when pressed.
   const alternate = appearance.variant === 'soft' || appearance.variant === 'subtle' ? 'solid' : 'soft'
   const active = useButtonFrame({
@@ -155,18 +171,22 @@ export function ToggleControl({
   if (!activeTone && !activeVariant && (frame.recipe?.variant === 'ghost' || frame.recipe?.variant === 'outline')) {
     return <Toggle {...view} {...props} variant={frame.recipe.variant === 'outline' ? 'outline' : 'default'}
       size={iconOnly ? null : 'sm'}
-      className={state => [frame.className, state.pressed ? '' : 'field-idle:opacity-0!',
+      className={state => [frame.className, shape, state.pressed ? '' : 'field-idle:opacity-0!',
         typeof className === 'function' ? className(state) : className].join(' ')}
-      style={state => ({ ...frame.style, ...(typeof style === 'function' ? style(state) : style) })} />
+      style={state => ({
+        ...frame.style, ...geometry, '--button-border': frame.recipe?.variant === 'ghost' ? '0px' : '1px',
+        ...(typeof style === 'function' ? style(state) : style),
+      })} />
   }
   const classes = (look: typeof frame) => [look.recipe && buttonVariants(look.recipe), look.className].join(' ')
   return <TogglePrimitive {...view} {...props}
     className={state => [
-      state.pressed ? classes(active) : classes(frame) + ' field-idle:opacity-0!',
+      shape, state.pressed ? classes(active) : classes(frame) + ' field-idle:opacity-0!',
       typeof className === 'function' ? className(state) : className,
     ].join(' ')}
     style={state => ({
       ...(state.pressed ? active.style : frame.style),
+      ...geometry,
       ...(typeof style === 'function' ? style(state) : style),
     })} />
 }

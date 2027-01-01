@@ -1,4 +1,4 @@
-import { expectRoundArrow } from './workspace-fixture'
+import { expectEntrySubmit } from './workspace-fixture'
 import { expect, test } from './iam'
 import { expectDanger, expectNonDestructive, resolvedColor } from './danger'
 import { expectBoardFit } from './board-layout'
@@ -3457,6 +3457,13 @@ test('the docked composer grows upwards for files and text even on a full card',
   })
   await expect(editor).toBeVisible()
   await expect(page.getByRole('button', { name: 'Data 9' })).toBeVisible()
+  await editor.focus()
+  await expectEntrySubmit(send, false)
+  const attach = form.getByRole('button', { name: 'Attach files' })
+  await expect(attach).toHaveCSS('height', '32px')
+  await expect(form.getByRole('button', { name: 'Formatting' })).toHaveCSS('height', '32px')
+  await editor.blur()
+  await expect(send).toBeHidden()
   const closed = await bounds()
   const file = await page.evaluateHandle(() => {
     const data = new DataTransfer()
@@ -3470,7 +3477,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   expect(attached.bottom).toBe(closed.bottom)
   expect(attached.top).toBeLessThan(closed.top)
   await expect(send).toBeInViewport({ ratio: 1 })
-  await expectRoundArrow(send)
+  await expectEntrySubmit(send, true)
   await editor.press('Shift+Enter')
   const multiline = await bounds()
   expect(multiline.bottom).toBe(closed.bottom)
@@ -3489,8 +3496,8 @@ test('the docked composer grows upwards for files and text even on a full card',
   for (let i = 0; i < 5; i++) await editor.dispatchEvent('drop', { dataTransfer: file })
   await expect(form.getByText('demo.zip')).toHaveCount(7)
   await expect(send).toBeInViewport({ ratio: 1 })
-  await expectRoundArrow(send)
-  await expect(form.getByRole('button', { name: 'Attach files' })).toBeInViewport({ ratio: 1 })
+  await expectEntrySubmit(send, true)
+  await expect(attach).toBeInViewport({ ratio: 1 })
 })
 
 test('comments retry the same submission and history shows both values in the card', async ({ page }) => {
@@ -4064,7 +4071,7 @@ async function expectTintedHeading(title: Locator) {
 }
 
 async function expectRelationActionStyle(button: Locator, toggle: Locator) {
-  const icon = button.locator('svg')
+  const icon = button.locator('svg:visible')
   const bounds = (await button.boundingBox())!
   const color = await toggle.evaluate(element => getComputedStyle(element).color)
   const border = () => button.evaluate(element => getComputedStyle(element, '::after').opacity)
@@ -4102,7 +4109,8 @@ async function expectRelationExpandStyle(button: Locator, toggle: Locator) {
   await expectRelationActionStyle(button, toggle)
   expect([bounds.width, bounds.height]).toEqual([24, 24])
   const glyph = (await button.locator('svg').boundingBox())!
-  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2 - 1)
+  expect(glyph.x + glyph.width / 2).toBeCloseTo(bounds.x + bounds.width / 2)
+  expect(glyph.y + glyph.height / 2).toBeCloseTo(bounds.y + bounds.height / 2)
   expect([glyph.width, glyph.height]).toEqual([14, 14])
   expect(await button.boundingBox()).toEqual(bounds)
 }
@@ -4281,6 +4289,18 @@ test('related table menus save personal columns independently and preview shared
     await closeChoices()
   }
   await expect(columns).toHaveText(['Subject', 'Stage'])
+  const viewport = table.locator('..')
+  await viewport.evaluate(node => { node.style.width = '155px' })
+  await expect.poll(() => viewport.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+  for (const end of [false, true]) {
+    const overflow = await viewport.evaluate((node, end) => {
+      node.scrollLeft = end ? node.scrollWidth : 0
+      return node.scrollHeight - node.clientHeight
+    }, end)
+    expect(overflow).toBe(0)
+    await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  }
+  await viewport.evaluate(node => { node.style.width = '' })
   await menu.click()
   await hide('Stage')
   await expect(columns).toHaveText(['Subject'])
@@ -5020,6 +5040,12 @@ test('adds a to-many table and creates a linked record with the version of the o
   await expect(table).toBeVisible()
   await expect(header).toHaveCSS('background-color', refreshed)
   expect(await corners()).toEqual(edited)
+  await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  const viewport = await table.evaluate(node => {
+    const pane = node.parentElement!
+    return [pane.clientHeight, pane.scrollHeight]
+  })
+  expect(viewport).toEqual([81, 81])
   const toggle = heading.getByRole('button', { name: 'People', exact: true })
   const expandButton = heading.getByRole('button', { name: 'Expand People' })
   await page.mouse.move(0, 0)
@@ -5059,11 +5085,35 @@ test('adds a to-many table and creates a linked record with the version of the o
   const moreRect = (await more.boundingBox())!
   const expandRect = (await expandButton.boundingBox())!
   expect(createRect.height).toBe(expandRect.height)
-  expect([moreRect.width, moreRect.height]).toEqual([expandRect.width, expandRect.height])
+  expect(moreRect.height).toBe(expandRect.height)
+  const plus = create.locator('svg:visible')
+  const arrow = more.locator('svg:visible')
+  const icon = (await arrow.boundingBox())!
+  const divider = createRect.x + createRect.width
+  expect(icon.x - divider).toBe(6)
+  expect(moreRect.x + moreRect.width - icon.x - icon.width).toBe(8)
+  expect((await plus.boundingBox())!.x - createRect.x).toBe(5)
+  await expect(create).toHaveCSS('padding-inline-end', '12px')
+  for (const [button, side] of [[create, 'borderStartStartRadius'], [more, 'borderStartEndRadius']] as const) {
+    const radius = await button.evaluate((node, side) => parseFloat(getComputedStyle(node, '::after')[side]), side)
+    expect(radius).toBeGreaterThanOrEqual(createRect.height / 2)
+  }
   expect(createRect.y).toBeCloseTo(expandRect.y)
   expect(moreRect.y).toBeCloseTo(expandRect.y)
-  for (const action of [create, more]) await expect(action.locator('svg')).toHaveCSS('height', '14px')
-  expect(moreRect.x - (createRect.x + createRect.width)).toBeLessThanOrEqual(1)
+  for (const glyph of [plus, arrow]) await expect(glyph).toHaveCSS('height', '14px')
+  expect(moreRect.x - divider).toBeLessThanOrEqual(1)
+  // Resize the widget without changing the card's active layout.
+  await section.evaluate(node => { node.style.width = '245px' })
+  try {
+    await expect(create).toHaveCSS('width', '28px')
+    await expect(split).toHaveCSS('width', '56px')
+    const start = (await split.boundingBox())!.x
+    expect((await plus.boundingBox())!.x - start).toBe(8)
+    expect((await arrow.boundingBox())!.x - start).toBe(34)
+    await expect(table.getByText('No results')).toBeInViewport({ ratio: 1 })
+  } finally {
+    await section.evaluate(node => { node.style.removeProperty('width') })
+  }
   await more.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await page.mouse.move(0, 0)

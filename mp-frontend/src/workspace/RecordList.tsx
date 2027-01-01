@@ -707,7 +707,7 @@ function RecordViews(props: Props & {
   const toggleSelection = canQuery && rows && rows !== 'table' && (exchange || bulk || workflows.canSelect || checked)
   const viewActions = (toggleSelection || rowExchange || props.createAction) && <>
     {toggleSelection && <ButtonControl label={t(checked ? 'stopSelecting' : 'selectRows')} iconOnly
-      leading={checked ? <IconX /> : <IconChecks />} appearance={action}
+      leading={checked ? <IconX /> : <IconChecks />} appearance={{ ...action, size: 'md' }}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
     {directory && rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
