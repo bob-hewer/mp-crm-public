@@ -3288,40 +3288,33 @@ it('publishes the inventoried object permissions and task feature switches', asy
   })
 })
 
-it('sets board defaults without configuring a pipeline or changing a board tab', async () => {
-  const keys = inventory.filter(row => row.control === 'board').flatMap(row => row.properties)
+it('preserves legacy Kanban settings without offering them when renaming the object', async () => {
+  const legacy = { kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
+    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg' }
+  const keys = inventory.filter(row => row.control === 'legacyBoard').flatMap(row => row.properties)
   const item = { ...custom, properties: [...custom.properties,
     ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
   const { calls } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored, settings: { ...authored.settings, ...legacy },
         fields: { ...authored.fields, amount: { type: 'decimal', settings: { label: 'Amount' } }, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
     })
     return Response.json({ revision: candidate })
   }, 'Order')
-  fireEvent.click(await screen.findByRole('button', { name: 'Kanban defaults' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('combobox', { name: 'Kanban field' }))
-  await user.click(await screen.findByRole('option', { name: /stage/i }))
-  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
-  await user.click(await screen.findByRole('option', { name: 'new' }))
-  await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('combobox', { name: 'Column total field' }))
-  await user.click(await screen.findByRole('option', { name: /Amount/ }))
-  await user.click(screen.getByRole('combobox', { name: 'Operation' }))
-  await user.click(await screen.findByRole('option', { name: 'Average' }))
-  expect((await latestObject(calls)).settings).toEqual({
-    ...authored.settings, kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
-    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg',
+  await input('Singular name', 'Purchases')
+  expect(screen.queryByRole('button', { name: 'Kanban defaults' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
+  await autosaved(calls)
+  const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(write?.[1].body)).objects.Order.settings).toEqual({
+    ...authored.settings, ...legacy, label: 'Purchases',
   })
 })
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'board', 'capability']).optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'legacyBoard', 'capability']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
