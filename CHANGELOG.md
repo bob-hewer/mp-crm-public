@@ -17,7 +17,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
-- Text links stay blue across accent colors. Both rows of appearance settings tabs remain readable when the preview and application use different themes.
+- Enable Team separately from Assignee and Group. Link people and organizations through Contact and Contacts. The primary contact comes first in the list.
+- Choose a link color independently of the accent. Blue is the default and Neutral follows the text color. Both rows of appearance settings tabs remain readable when the preview and application use different themes.
 
 ## 0.1.0-beta.1
 

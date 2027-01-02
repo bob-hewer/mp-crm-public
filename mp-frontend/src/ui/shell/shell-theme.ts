@@ -147,6 +147,7 @@ function tones(dark: boolean) {
 }
 
 export type ShellSettingsValue = {
+  linkColor?: Tone['palette']
   sizes: Sizes
   roles: Record<Mode, RolePalettes>
   colors: Record<Mode, ReturnType<typeof tones>>
@@ -203,6 +204,12 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const { page, surface, text, muted, divider, ...bindings } = colors
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
+  const link = settings.linkColor ?? 'blue'
+  // Blue retains the original pair. Neutral follows the actual text tone.
+  if (link !== 'blue') {
+    tokens['--record-link'] = link === 'neutral' ? color(text) : color({ palette: link, shade: dark ? '300' : '800' })
+    tokens['--record-link-hover'] = link === 'neutral' ? color(text) : color({ palette: link, shade: dark ? '200' : '900' })
+  }
   for (const role of colorRoles) {
     tokens['--color-role-' + role] = color({ palette: settings.roles[colorScheme][role], shade: '500' })
   }

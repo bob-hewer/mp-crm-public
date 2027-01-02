@@ -137,7 +137,8 @@ func TestTaskFieldScopeManager(t *testing.T) {
 	}
 	item := task(view)
 	want := map[string]string{
-		"/settings/openCard": `"dialog"`, "/settings/createCard": "",
+		"/settings/objectType": `"system"`,
+		"/settings/openCard":   `"dialog"`, "/settings/createCard": "",
 		"/settings/openRelatedCard": "", "/settings/createRelatedCard": "",
 		"/settings/openCalendarCard": "", "/settings/createCalendarCard": `"panel"`,
 		"/settings/openBoardCard": `"panel"`, "/settings/createBoardCard": "",
@@ -145,7 +146,7 @@ func TestTaskFieldScopeManager(t *testing.T) {
 	}
 	for _, prop := range item.Properties {
 		value, found := want[prop.Path]
-		if !found || !prop.Editable || string(prop.Value) != value {
+		if !found || prop.Editable != (prop.Path != "/settings/objectType") || string(prop.Value) != value {
 			t.Fatalf("unexpected task setting %s = %s", prop.Path, prop.Value)
 		}
 		delete(want, prop.Path)

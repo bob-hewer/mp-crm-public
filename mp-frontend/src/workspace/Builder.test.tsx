@@ -3156,7 +3156,7 @@ it('publishes only the chosen additional global search fields and keeps the titl
   }, 'Order')
   const user = userEvent.setup()
   const keys = inventory.filter(item => item.control === 'fieldChoice').flatMap(item => item.properties)
-  expect(keys).toEqual(['searchFields', 'titleField'])
+  expect(keys).toEqual(['searchFields', 'titleField', 'contactTargets'])
   const i18n = createI18n(['en'])
   const selector = await screen.findByRole('combobox', { name: i18n._('builder.' + keys[0]) })
   await user.click(selector)
@@ -3284,12 +3284,16 @@ it('publishes the inventoried object permissions and task feature switches', asy
   const i18n = createI18n(['en'])
   for (const key of keys) {
     const control = await screen.findByRole('switch', { name: i18n._('builder.' + key) })
+    if (key === 'contactEnabled' || key === 'contactsEnabled') {
+      expect(control).toBeDisabled()
+      continue
+    }
     expect(control).toBeEnabled()
     fireEvent.click(control)
   }
   expect((await latestObject(calls)).settings).toMatchObject({
     allowCreateManual: false, allowCreateRelation: false, historyEnabled: false,
-    assigneeEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
+    assigneeEnabled: true, teamEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
   })
 })
 

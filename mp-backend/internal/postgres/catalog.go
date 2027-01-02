@@ -239,6 +239,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			}
 		}
 		if operation.scheduleEditor != nil {
+			if err := s.activateContactPairs(ctx, tx, s.recordModel.Load().cat, c, *operation.scheduleEditor); err != nil {
+				return err
+			}
 			if err := s.upgradeRootSchedules(ctx, tx, s.recordModel.Load().cat, c, *operation.scheduleEditor); err != nil {
 				return err
 			}

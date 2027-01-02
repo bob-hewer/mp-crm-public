@@ -218,6 +218,9 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 	}
 	for _, id := range ids {
 		node := g.nodes[id]
+		if err := g.pairContacts(node, edits); err != nil {
+			return err
+		}
 		for _, key := range sortedKeys(node.data.Relations) {
 			wanted := node.data.Relations[key]
 			ep := endpoint{node.ref, key}

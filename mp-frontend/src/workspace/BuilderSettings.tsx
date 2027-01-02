@@ -7,13 +7,14 @@ import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
-  priorityCatalog, setting, titleName, translation, withSetting, withTranslation,
+  caption, captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
+  priorityCatalog, setting, standardLinkKeys, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
 import { Predicate } from './BuilderRules'
 import { cardColumns, cardDefaults, cardMode } from './schema'
 
+const contactSwitches = ['contactEnabled', 'contactsEnabled'] as const
 const cardRows = ['openRecord', 'createRecordCard'] as const
 
 const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-2 @min-[52rem]:grid-cols-3'
@@ -26,6 +27,7 @@ type Props = {
   draft: Definition
   fields: DraftField[]
   submittedFields?: DraftField[]
+  contactObjects?: ObjectSummary[]
   catalogs: Manager['optionCatalogs']
   allowed: Set<string>
   object: string
@@ -41,7 +43,7 @@ type Props = {
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
+export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
   const { input, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = { ...factorySettings(item, item?.instance === false), ...draft.settings }
@@ -81,6 +83,23 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
   const [editedPlural, setEditedPlural] = useState<string>()
   const plural = editedPlural ?? translation(settings, locale).pluralLabel
   const pluralTarget = captionTarget(item, locale, 'pluralLabel')
+  const enabled = (key: string) => (settings[key] ?? setting(item, key)?.value) === true
+  const targetSetting = setting(item, 'contactTargets')
+  const choices = targetSetting?.declaration?.choices
+  const contacts = choices ? contactObjects.filter(target => choices.includes(target.key)) : contactObjects
+  const targets = settings.contactTargets ?? targetSetting?.value
+  const contactTargets = Array.isArray(targets) ? targets.filter((key): key is string => typeof key === 'string') : []
+  // A published false keeps the generated field and its relation. Removing
+  // any published target would need a storage migration even while hidden.
+  const published = (key: keyof typeof standardLinkKeys) => typeof setting(item, key)?.value === 'boolean'
+  const lockedTargets = contactSwitches.some(published) && Array.isArray(targetSetting?.value)
+    ? targetSetting.value.filter((key): key is string => typeof key === 'string') : []
+  const occupied = new Set([...Object.keys(definition.fields), ...item?.fields?.flatMap(field =>
+    [field.key, ...field.attributes?.map(attr => attr.key) ?? []]) ?? []])
+  if (!item) occupied.add(firstTitle.key)
+  const conflict = (key: keyof typeof standardLinkKeys) =>
+    !enabled(key) && !published(key) && standardLinkKeys[key].some(name => occupied.has(name))
+  const fixedTargets = contactSwitches.some(enabled) && contactTargets.length === 1 ? contactTargets : lockedTargets
   const tasks = settings.tasksEnabled === true
   const calendar = tasks || (settings.calendarEnabled ?? !!settings.scheduleStartField) === true
   const canCreate = !item || item.addFields
@@ -193,9 +212,9 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
       {can('allowCreateRelation') && <Toggle dark={dark} label={b('allowCreateRelation')} checked={settings.allowCreateRelation !== false}
         change={allowCreateRelation => set({ allowCreateRelation })} />}
       {primaryCardFields.map(cardToggle)}
-      {admin && ['assigneeEnabled', 'groupEnabled'].map(key => can(key) &&
-        <Toggle key={key} dark={dark} label={b(key)} checked={(settings[key] ?? setting(item, key)?.value) === true}
-          change={enabled => set({ [key]: enabled })} />)}
+      {admin && ['assigneeEnabled', 'teamEnabled', 'groupEnabled'].map(key => can(key) &&
+        <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
+          disabled={key === 'teamEnabled' && conflict(key)} change={value => set({ [key]: value })} />)}
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks}
         change={tasksEnabled => set({ tasksEnabled, calendarEnabled: true })} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
@@ -209,6 +228,18 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
+    {admin && (can('contactTargets') || contactSwitches.some(can)) && <div className={columns}>
+      {can('contactTargets') && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
+        label={b('contactTargets')} disabled={!contacts.length}>
+        {control => <MultiChoiceControl {...control} items={contacts.map(target => target.key)} width="full"
+          itemLabels={Object.fromEntries(contacts.map(target => [target.key, caption(target)]))}
+          value={contactTargets} fixedValues={fixedTargets} onValueChange={contactTargets => set({ contactTargets })}
+          emptyLabel={b('contactTargets')} removeLabel={b('removeValue')} />}
+      </CrmField>}
+      {contactSwitches.map(key => can(key) &&
+        <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
+          disabled={conflict(key) || !contactTargets.length && !enabled(key)} change={value => set({ [key]: value })} />)}
+    </div>}
     {Object.keys(cardDefaults).some(can) && <div className="max-w-full overflow-x-auto">
       <Table className="choice-matrix w-full min-w-[44rem] table-fixed caption-top text-start">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>

@@ -484,7 +484,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     !item && data.objects.some(obj => obj.key === key) ? 'duplicate' : undefined
   const problems = fields.map(field => fieldProblem(field, fields, existing, conditions))
   const title = !item ? { ...newField(), key: firstTitle.key, label: titleName(firstTitle, locale), required: true } : undefined
-  const titleIssue = title && fieldProblem(title, fields, existingFieldKeys({}), conditions)
+  const titleIssue = title && fieldProblem(title, fields, existingFieldKeys({ settings }), conditions)
   const drafts = title && !titleIssue ? [title, ...fields] : fields
   const storage = useWorkspaceStorage()
   const [confirmed, setConfirmed] = useState(false)
@@ -787,6 +787,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
       definition={definitionWithPipeline()} onChange={changePipeline} />}
     {tab === 'settings' && <BuilderSettings dark={dark} csrfToken={csrfToken} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
+      contactObjects={data.objects.filter(target => data.relationTargets.includes(target.key) && setting(target, 'objectType')?.value === 'contact')}
       submittedFields={publish.isPending ? fields.filter(field => submitted?.objects[key]?.fields?.[field.key]) : accepted?.fields}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}

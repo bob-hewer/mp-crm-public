@@ -280,6 +280,28 @@ test('About opens from the rail for a regular user and returns focus without lea
   await expect(page).toHaveURL('/crm/profile')
 })
 
+test('link palette reaches dialogs and neutral uses the text tone in each scheme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  for (const mode of ['light', 'dark']) {
+    for (const linkColor of ['neutral', 'red']) {
+      iam.preferences = { mode, linkColor, locale: 'ru', [mode + '.roles.primary']: 'green' }
+      await page.goto('/crm')
+      await page.getByRole('button', { name: 'О программе' }).click()
+      const link = page.getByRole('dialog').getByRole('link').first()
+      const expected = linkColor === 'neutral' ? (mode === 'dark' ? 'neutral-50' : 'neutral-950')
+        : (mode === 'dark' ? 'red-300' : 'red-800')
+      await expect(link).toHaveCSS('color', await link.evaluate((el, key) => {
+        const sample = document.createElement('span')
+        sample.style.color = 'var(--color-' + key + ')'
+        el.append(sample)
+        const value = getComputedStyle(sample).color
+        sample.remove()
+        return value
+      }, expected))
+    }
+  }
+})
+
 test('About keeps the project links on one desktop row and reachable on narrow screens', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }
@@ -954,6 +976,17 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await expect.poll(() => iam.preferences).toEqual({ 'other.theme': true, 'light.roles.primary': 'emerald', 'dark.roles.primary': 'emerald' })
   await page.reload()
   await expect(accent).toHaveText('emerald')
+  const links = page.getByRole('button', { name: 'Цвет ссылок', exact: true })
+  await expect(links).toHaveText('blue')
+  for (const name of ['red', 'neutral']) {
+    await links.click()
+    await page.getByRole('group', { name: 'Цвета' }).getByRole('button', { name, exact: true }).click()
+    await expect.poll(() => iam.preferences).toMatchObject({ linkColor: name, 'light.roles.primary': 'emerald' })
+  }
+  await page.reload()
+  await expect(links).toHaveText('neutral')
+  await page.getByRole('button', { name: 'Сбросить · Цвет ссылок' }).click()
+  await expect(links).toHaveText('blue')
   const palette = () => page.getByTestId('work-area').evaluate(area => {
     const style = getComputedStyle(area)
     const primary = style.getPropertyValue('--primary').trim()

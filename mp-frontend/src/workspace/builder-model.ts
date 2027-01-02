@@ -343,8 +343,17 @@ export const relation = z.object({
 
 const reserved = ['id', 'tags', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
 
+export const standardLinkKeys = {
+  teamEnabled: ['team', 'teamIds', 'teamNames'],
+  contactEnabled: ['contact', 'contactId', 'contactName', 'contactParentType'],
+  contactsEnabled: ['contacts', 'contactsIds', 'contactsNames', 'contactsParentTypes'],
+}
+
 export function existingFieldKeys(source: Definition, item?: ObjectSummary) {
-  return new Set([...reserved, ...Object.keys(source.fields ?? {}), ...item?.fields?.map(field => field.key) ?? []])
+  // Reserve generated keys only on objects that opt in. Existing custom
+  // fields with these names remain ordinary editable fields.
+  const links = Object.entries(standardLinkKeys).flatMap(([setting, keys]) => source.settings?.[setting] === true ? keys : [])
+  return new Set([...reserved, ...links, ...Object.keys(source.fields ?? {}), ...item?.fields?.map(field => field.key) ?? []])
 }
 
 export function newField() {
