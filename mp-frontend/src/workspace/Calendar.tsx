@@ -104,7 +104,8 @@ type PageRequest = { streams: StreamPage['next']; previous?: StreamPage['scope']
 // A global event's UI key includes its source. Permissions and commands
 // must use the original object, UUID and version from that source.
 function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages: EventPage[], timeZone: string,
-  csrfToken: string, refresh: () => Promise<unknown>, backlog: EventPage[] = []) {
+  csrfToken: string, refresh: () => Promise<unknown>, backlog: EventPage[],
+  changeDay: (source: Source, id: string, version: number, range: CalendarRange, revert?: () => void) => void) {
   const sourcesByObject = new Map(sources.map(source => [source.object, source]))
   const writable = new Set(sources.filter(source => {
     const fields = schemas.find(schema => schema.object === source.object)?.fields
@@ -154,7 +155,11 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   })
   function reschedule(id: string, range: CalendarRange, _resource?: string, revert?: () => void) {
     const previous = records.find(item => item.id === id)
-    if (!previous?.editable || range.end <= range.date || range.allDay !== previous.allDay) return revert?.()
+    if (!previous?.editable || range.end <= range.date) return revert?.()
+    if (range.allDay !== previous.allDay) {
+      if (!previous.canChangeDay) return revert?.()
+      return changeDay(previous.source, previous.recordId, previous.version, range, revert)
+    }
     if (+range.date === +previous.date && +range.end === +previous.end) return revert?.()
     const source = previous.source
     const body = calendarMove(source, { ...previous, id: previous.recordId }, range, timeZone)
@@ -202,7 +207,6 @@ function useArrangement({ dark, csrfToken, sources, schemas, pages, calendarKey,
     getNextPageParam: page => page.next.length ? page.next : undefined,
   })
   const backlog = useCalendarPages(dark, queue, t('refresh'))
-  const moves = useCalendarMoves(sources, schemas, pages, timeZone, csrfToken, refresh, expanded ? backlog.pages : [])
   const booking = useBookingBacklog(csrfToken, canPlan && expanded)
   const [reservation, reserve] = useState<{ task: RecordRow; proposed?: Interval }>()
   function refreshBooking() {
@@ -218,6 +222,16 @@ function useArrangement({ dark, csrfToken, sources, schemas, pages, calendarKey,
       })),
     onSettled: () => refreshTaskViews(client),
   })
+  const moves = useCalendarMoves(sources, schemas, pages, timeZone, csrfToken, refresh, expanded ? backlog.pages : [],
+    (source, id, version, range, revert) => {
+      const schema = schemas.find(item => item.object === source.object)
+      if (!schema || !source.allDayField || !schema.fields[source.allDayField]?.update || schedule.isPending) return revert?.()
+      // Moving between lanes changes the flag and the interval in one versioned write.
+      const next = calendarClick(range.date, range.allDay, minutes, timeZone)
+      const values = calendarPreset(schema, source, timeZone, 'update')?.(next)
+      if (!values) return revert?.()
+      schedule.mutate({ object: source.object, id, version, values }, { onError: () => revert?.() })
+    })
   const drop: CalendarSetup['options']['drop'] = ({ draggedEl, date, allDay }) => {
     if (draggedEl.dataset.bookingTask) {
       const task = booking.isSuccess && booking.data.pages.flatMap(page => page.items).find(item => item.id === draggedEl.dataset.bookingTask)
@@ -246,7 +260,7 @@ function useArrangement({ dark, csrfToken, sources, schemas, pages, calendarKey,
   }
   const enabled = canPlan || streams.length > 0
   const toolbar = <CalendarMenu dark={dark} action={action} arrange={enabled ? () => expand(true) : undefined} settings={settings} />
-  const options = { droppable: enabled && expanded, dropAccept: '[data-calendar-record],[data-booking-task]', drop, eventDragStop }
+  const options = { defaultTimedEventDuration: { minutes }, allDayMaintainDuration: false, droppable: enabled && expanded, dropAccept: '[data-calendar-record],[data-booking-task]', drop, eventDragStop }
   const alerts = <>
     {reservation && canPlan && booking.isSuccess && booking.data.pages.some(page => page.items.some(row => row.id === reservation.task.id)) &&
       <TaskReservation dark={dark} csrfToken={csrfToken} day={range?.start ?? today} proposed={reservation.proposed}

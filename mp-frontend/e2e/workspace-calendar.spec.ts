@@ -1210,11 +1210,14 @@ test('calendar settings keep the record filter across a reload and a temporary s
 
 test('drags an unscheduled meeting from the side backlog to the calendar and back', async ({ page }) => {
   await useMeetingCalendar(page)
+  const allDay = { ...schema.fields.start, type: 'boolean', attributes: [{ ...schema.fields.start.attributes[0], key: 'allDay', kind: 'boolean' }] }
+  await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting',
+    schedule: { start: 'start', end: 'end', allDay: 'allDay' }, fields: { ...schema.fields, allDay } } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: { calendarTiming: [15, 45] } },
-    personal: { revision: 0, values: {} }, canManage: true,
+    personal: { revision: 0, values: { calendar: { display: { period: 'week', startHour: 8, endHour: 18 } } } }, canManage: true,
   } }))
-  const meeting = { id, version: 3, values: { name: 'Unscheduled meeting', start: null as string | null, end: null as string | null } }
+  const meeting = { id, version: 3, values: { name: 'Unscheduled meeting', allDay: false, start: null as string | null, end: null as string | null } }
   await page.route('**/api/web/records/Meeting/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ field: 'start', op: 'isNull' })
     return route.fulfill({ json: { items: meeting.values.start ? [] : [meeting] } })
@@ -1222,7 +1225,7 @@ test('drags an unscheduled meeting from the side backlog to the calendar and bac
   await page.route('**/api/web/records/Meeting/capabilities', route =>
     route.fulfill({ json: { revision: 'r', items: [{ id, version: meeting.version, actions }] } }))
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
-    scope, items: meeting.values.start ? [{ source: 0, allDay: false, row: meeting }] : [], sources: [{}],
+    scope, items: meeting.values.start ? [{ source: 0, allDay: meeting.values.allDay, row: meeting }] : [], sources: [{}],
   } }))
   await page.route('**/api/web/records/Meeting/' + id, route => {
     const req = route.request()
@@ -1240,11 +1243,25 @@ test('drags an unscheduled meeting from the side backlog to the calendar and bac
   expect((await backlog.boundingBox())!.x).toBeGreaterThan((await page.locator('.crm-calendar').boundingBox())!.x)
   const item = backlog.locator('[data-calendar-record]')
   await expect(item).toContainText(meeting.values.name)
-  const date = page.locator('.crm-calendar [data-date]').nth(12)
-  await item.dragTo(date, { steps: 16 })
+  await expect(item).toHaveCSS('height', '27px')
+  const day = page.locator('.calendar-all-day-row [data-date]').nth(2)
+  const slot = page.locator('.crm-calendar [data-time="11:00:00"]').last()
   const event = page.locator('.calendar-event').filter({ hasText: meeting.values.name })
-  await expect(event).toBeVisible()
+  await item.dragTo(day, { steps: 16 })
+  await expect(event).toHaveClass(/calendar-event--all-day/)
+  expect(meeting.values.allDay).toBe(true)
+  const from = (await event.boundingBox())!
+  const to = (await slot.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + 2, { steps: 16 })
+  await page.mouse.up()
+  await expect.poll(() => meeting.values.allDay).toBe(false)
   expect(Date.parse(meeting.values.end!) - Date.parse(meeting.values.start!)).toBe(45 * 60000)
+  await expect(event).not.toHaveClass(/calendar-event--all-day/)
+  await event.dragTo(day, { steps: 16 })
+  await expect.poll(() => meeting.values.allDay).toBe(true)
+  await expect(event).toHaveClass(/calendar-event--all-day/)
   await expect(item).toHaveCount(0)
   await event.dragTo(backlog, { steps: 16 })
   await expect(item).toContainText(meeting.values.name)

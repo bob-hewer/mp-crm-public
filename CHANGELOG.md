@@ -13,7 +13,7 @@ This pre-release is intended for functional testing on an isolated installation.
 
 ### Added
 
-- Arrange events, tasks and bookings from the calendar actions menu. Drag items between the right panel and the grid. Timed drops use the configured duration. Scheduled parents remain visible until their last subtask is scheduled. Returning a booking requires confirmation before resources are released.
+- Arrange events, tasks and bookings from the calendar actions menu. Drag items between the right panel and the grid. Drag previews and timed drops use the configured duration. Move events between time slots and the all-day row. Scheduled parents remain visible until their last subtask is scheduled. Returning a booking requires confirmation before resources are released.
 - Choose Basic, Contact or Catalog in object settings. New installations include an editable Contacts directory. Switching away from Catalog and back restores saved categories.
 - Enable Team independently of Assignee and access groups. Select multiple contact directories for Contact and Contacts. When both relations are enabled, the primary contact appears first in the collection.
 - Choose a link color independently of the accent. Blue is the default. Neutral follows the text color in each theme.
@@ -22,7 +22,7 @@ This pre-release is intended for functional testing on an isolated installation.
 
 - The global calendar reads schedule fields from object metadata. Personal visibility, display preferences and local calendar mappings remain available.
 - Configure Kanban on each board. Existing boards retain inherited settings until a view overrides them.
-- Object settings group general fields, sections and special relations separately.
+- Relation settings include separate switches for manual creation and creation from a relation field.
 
 ### Fixed
 
