@@ -553,7 +553,7 @@ test('object color autosaves, recovers from rejected and transient edits and sur
   await russianManager(page)
   let version = revision
   let attempts = 0
-  let document = { settings: { label: 'Deal', color: 'sky', icon: 'star' },
+  let document = { settings: { label: 'Deal', color: 'sky', icon: 'star', kanbanEnabled: false, kanbanColorColumns: false },
     fields: { code: { type: 'short_text', settings: { hidden: true } } } }
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: version, items: [{ ...object, color: document.settings.color, icon: document.settings.icon }],
@@ -583,6 +583,7 @@ test('object color autosaves, recovers from rejected and transient edits and sur
   const color = page.getByRole('button', { name: 'Выбрать цвет', exact: true })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   await expect(color).toHaveAttribute('aria-description', 'sky')
+  await expect(page.getByRole('button', { name: 'Настройки канбана по умолчанию' })).toHaveCount(0)
   await color.click()
   await page.getByRole('button', { name: 'emerald', exact: true }).click()
   await expect(page.getByRole('button', { name: /^(Предпросмотр|Опубликовать)$/ })).toHaveCount(0)
