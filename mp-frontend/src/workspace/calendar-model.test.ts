@@ -336,12 +336,11 @@ it('keeps date-only events at midnight in the selected zone when moving across a
 it('offers global calendar creation only with manual creation enabled and create permission', () => {
   const ends = field('ends')
   ends.attributes[0].operators.push('isNull')
-  const sources = [{ schema: { ...schema, fields: { ...schema.fields, ends } }, label: 'Order' }]
+  const sources = [{ schema: { ...schema, schedule: { start: 'starts', end: 'ends' }, fields: { ...schema.fields, ends } }, label: 'Order' }]
   const catalog = { object: 'Order', actions: ['read', 'create'], navigation: false }
-  const settings = { objects: { Order: { startField: 'starts', endField: 'ends' } } }
-  expect(calendarTargets(sources, [catalog], 'UTC', settings).map(item => item.key)).toEqual(['Order'])
-  expect(calendarTargets(sources, [{ ...catalog, allowCreateManual: false }], 'UTC', settings)).toEqual([])
-  expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC', settings)).toEqual([])
+  expect(calendarTargets(sources, [catalog], 'UTC').map(item => item.key)).toEqual(['Order'])
+  expect(calendarTargets(sources, [{ ...catalog, allowCreateManual: false }], 'UTC')).toEqual([])
+  expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC')).toEqual([])
 })
 
 it('pairs only active CRM list schedules and keeps a separate record deadline', () => {
@@ -352,6 +351,11 @@ it('pairs only active CRM list schedules and keeps a separate record deadline', 
   expect(workspaceSources([owner, list], {})).toMatchObject([
     { startField: 'starts', preferRoot: true }, { startField: 'details' }, { taskScope: 'crm-Order' },
   ])
+  const legacy = { objects: { Order: { startField: 'details', colorField: 'removed' } }, colorByObject: false }
+  expect(workspaceSources([owner, list], legacy)).toEqual(workspaceSources([owner, list], {}))
+  const partial = { ...owner, schema: { ...owner.schema, schedule: { deadline: 'details' } } }
+  expect(workspaceSources([partial], legacy)).toMatchObject([{ startField: 'details' }])
+  expect(workspaceSources([{ ...owner, schema }], {})).toEqual([])
   const hidden = workspaceSources([owner, list], { showRoots: false })
   expect(hidden[0].preferRoot).toBe(true)
   expect(hidden[1].preferRoot).toBeFalsy()
