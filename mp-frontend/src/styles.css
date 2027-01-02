@@ -150,13 +150,13 @@
 
 /* Resolve against the nearest color scheme, including live previews and portals. */
 @utility text-record-link {
-  color: light-dark(#1d4ed8, #93c5fd);
+  color: var(--record-link, light-dark(#1d4ed8, #93c5fd));
 }
 
 @utility crm-link {
   @apply font-medium text-record-link no-underline;
   @variant hover {
-    color: light-dark(#1e40af, #bfdbfe);
+    color: var(--record-link-hover, light-dark(#1e40af, #bfdbfe));
   }
 }
 

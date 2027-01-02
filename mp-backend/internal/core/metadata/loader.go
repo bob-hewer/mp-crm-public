@@ -62,6 +62,9 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys, compiler Com
 		}
 	}
 	catalog.installationObjects = definitions.installationObjects
+	if err := catalog.validateStandardLinks(); err != nil {
+		return nil, err
+	}
 	// A factory definition must never be round-tripped as an installation
 	// object. Retain only the override already filtered by trusted policies.
 	for key := range catalog.definitions.Objects {

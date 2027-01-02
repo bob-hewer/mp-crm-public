@@ -91,6 +91,7 @@
   "settings.backup": "Резервные копии",
   "settings.jobs": "Фоновые задания",
   "settings.audit": "Журнал событий",
+  "settings.linkColor": "Цвет ссылок",
   "settings.accentColor": "Акцентный цвет",
   "settings.customize": "Настроить оформление",
   "settings.browserDefault": "По настройкам браузера",

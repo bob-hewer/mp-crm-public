@@ -22,6 +22,10 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"openBoardCard":         {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"createBoardCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"assigneeEnabled":       {Kind: "boolean"},
+	"teamEnabled":           {Kind: "boolean"},
+	"contactEnabled":        {Kind: "boolean"},
+	"contactsEnabled":       {Kind: "boolean"},
+	"contactTargets":        {Kind: "textList"},
 	"groupEnabled":          {Kind: "boolean"},
 	"tasksEnabled":          {Kind: "boolean"},
 	"historyEnabled":        {Kind: "boolean"},
@@ -226,6 +230,13 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		}
 		if name == "objectType" && !c.InstanceObject(object) {
 			decl.Choices = []string{string(c.ObjectType(object))}
+		}
+		if name == "contactTargets" {
+			for _, key := range c.RelationTargetCandidates() {
+				if c.ObjectType(key) == ContactObject && c.ObjectAccess(key).Visible {
+					decl.Choices = append(decl.Choices, key)
+				}
+			}
 		}
 		if objectFieldSetting(name) || name == "searchFields" {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {

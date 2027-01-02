@@ -272,3 +272,18 @@ func TestTransitionMigratesCreationSwitches(t *testing.T) {
 		t.Fatal("accepted an unknown exclusion declaration")
 	}
 }
+
+func TestTransitionProtectsGeneratedLinks(t *testing.T) {
+	receipt := func(settings string) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, `{"settings":{`+settings+`},"fields":{"team":{"type":"relation_many"}},"relations":{"team":{"targets":["User"]}}}`).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	manual, generated := receipt(""), receipt(`"teamEnabled":true`)
+	if CheckTransition(manual, generated) == nil || CheckTransition(generated, manual) == nil {
+		t.Fatal("import reinterpreted an existing field")
+	}
+}

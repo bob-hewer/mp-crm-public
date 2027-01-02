@@ -89,3 +89,21 @@ func TestObjectTypeFactoryContact(t *testing.T) {
 		t.Fatal("factory Contact lost its identity")
 	}
 }
+
+func TestStandardLinkImports(t *testing.T) {
+	for _, doc := range []string{
+		`{"settings":{"contactTargets":["Contact"]}}`,
+		`{"settings":{"contactEnabled":true,"contactTargets":["Person"]},"fields":{"contact":{"type":"parent"}},"relations":{"contact":{"targets":["Contact"]}}}`,
+		`{"settings":{"teamEnabled":true},"fields":{"team":{"type":"relation_many"}},"relations":{"team":{"targets":["Group"]}}}`,
+		`{"settings":{"teamEnabled":false},"fields":{"team":{"type":"relation_many"}},"relations":{"team":{"targets":["User"]}}}`,
+	} {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Contact.json": `{}`,
+			"definition/objects/Person.json":  `{"settings":{"objectType":"contact"}}`,
+			"definition/objects/Deal.json":    doc,
+		}))
+		if err == nil {
+			t.Errorf("accepted invalid standard link: %s", doc)
+		}
+	}
+}

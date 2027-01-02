@@ -5385,6 +5385,56 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
   })
 }
 
+test('saving a main contact refreshes ordered contacts without exposing restricted links', async ({ page }) => {
+  const anna = { id: crypto.randomUUID(), name: 'Anna', parentType: 'Person', canOpen: true }
+  const beta = { id: crypto.randomUUID(), name: 'Beta', parentType: 'Company', canOpen: true }
+  const restricted = { name: 'Restricted', canOpen: false }
+  const targets = ['Person', 'Company']
+  const contact = { ...peopleField, targets, type: 'parent', relation: 'parent', multiple: false,
+    settings: { label: 'Contact' }, attributes: [
+      { key: 'contactId', role: 'id', kind: 'uuid', sortable: false },
+      { key: 'contactName', role: 'name', kind: 'text', sortable: false },
+      { key: 'contactParentType', role: 'type', kind: 'text', sortable: false },
+    ] }
+  const contacts = { ...peopleField, targets, type: 'parent_many', relation: 'parents',
+    settings: { label: 'Contacts' }, attributes: contact.attributes.map(attr =>
+      ({ ...attr, key: attr.key.replace('contact', 'contacts') + 's', kind: 'json' })) }
+  const owner = { ...schema, fields: { name: fields.name, contact, contacts } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['contact', 'contacts'], content: [{
+      title: 'Details', groups: [{ title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields',
+        rows: [['contact'], ['contacts']], settings: { contacts: { relationView: 'tags' } } }],
+    }] },
+  } }))
+  for (const member of [anna, beta]) {
+    await page.route('**/api/web/records/' + member.parentType + '/query', route => route.fulfill({ json: {
+      items: [{ id: member.id, version: 1, values: { name: member.name } }],
+    } }))
+  }
+  const row = { id, version: 1, values: { name: 'Order', contactId: anna.id, contactName: anna.name,
+    contactParentType: anna.parentType, contacts: [anna, restricted, beta] }, relationAccess: { contact: { canOpen: true } } }
+  const publish = await liveCard(page, () => row)
+  await page.route('**/api/web/records/Order/' + id, route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 1, values: { contactId: beta.id, contactParentType: 'Company' } })
+    row.version++
+    row.values = { name: 'Order', contactId: beta.id, contactName: beta.name, contactParentType: beta.parentType,
+      contacts: [beta, anna, restricted] }
+    publish()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const links = card.getByRole('link', { name: /Anna|Beta|Restricted/ })
+  await expect(links).toHaveText(['Anna', 'Anna', 'Beta'])
+  await card.getByRole('button', { name: 'Search', exact: true }).first().click()
+  const picker = page.getByRole('dialog', { name: 'Contact', exact: true })
+  await picker.getByRole('checkbox', { name: /Beta/ }).click()
+  await picker.getByRole('button', { name: 'Apply' }).click()
+  await expect(links).toHaveText(['Beta', 'Beta', 'Anna'])
+  await expect(card.getByText('Restricted', { exact: true })).toBeVisible()
+})
+
 async function polymorphicCreation(page: Page, createTargets: string[], table = false, mode?: 'panel' | 'dialog') {
   const targets = ['Person', 'Company', 'Place']
   const contact = { ...peopleField, type: table ? 'parent_many' : 'parent', relation: table ? 'parents' : 'parent',

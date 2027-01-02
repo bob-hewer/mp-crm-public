@@ -10,6 +10,8 @@
   {"scope": "object", "properties": ["kanbanColumns"], "editor": "column-publication.useColumnPublication", "save": "column-publication.useColumnPublication", "consumer": "core/expressions/columns.go"},
   {"scope": "object", "properties": ["searchFields", "titleField"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/metadata/object_views.go", "control": "fieldChoice"},
   {"scope": "object", "properties": ["assigneeEnabled", "groupEnabled"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/metadata/acl_files.go", "control": "capability"},
+  {"scope": "object", "properties": ["teamEnabled", "contactEnabled", "contactsEnabled"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/metadata/standard_links.go", "control": "capability"},
+  {"scope": "object", "properties": ["contactTargets"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/metadata/standard_links.go", "control": "fieldChoice"},
   {"scope": "object", "properties": ["taskFieldScopes"], "editor": "TaskFieldScope.TaskFieldScope", "save": "builder-publication.usePublication", "consumer": "postgres/task_field_scopes.go"},
   {"scope": "object", "properties": ["preventDeleteWhen"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/expressions/rules.go"},
   {"scope": "object", "properties": ["indexes"], "editor": "BuilderIndexes.BuilderIndexes", "save": "builder-publication.usePublication", "consumer": "core/metadata/indexes.go"},

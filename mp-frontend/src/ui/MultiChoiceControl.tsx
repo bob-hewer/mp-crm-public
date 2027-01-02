@@ -22,6 +22,7 @@ type MultiChoiceProps = {
   itemLabels?: Readonly<Record<string, string>>
   create?: ChoiceCreation
   width?: ChoiceWidth
+  fixedValues?: readonly string[]
   defaultValue?: string[]
   value?: string[]
   onValueChange?: (value: string[], details: Combobox.Root.ChangeEventDetails) => void
@@ -97,7 +98,7 @@ export function MultiChoiceEntry({
 }
 
 export function MultiChoiceControl({
-  appearance, label, items, itemLabels, leading, accent, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, create, endContent, ...root
+  appearance, label, items, fixedValues, itemLabels, leading, accent, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, onValueChange, create, endContent, ...root
 }: MultiChoiceProps) {
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   const disabled = useControlDisabled(root.disabled)
@@ -115,6 +116,8 @@ export function MultiChoiceControl({
       onValueChange={(next, details) => {
         // Base UI clears a closed combobox on Escape. Leave cancellation to the field.
         if (details.reason === 'escape-key') return details.cancel()
+        // Keyboard deletion can bypass the chip action and disabled list item.
+        if (fixedValues?.some(value => !next.includes(value))) return details.cancel()
         if (!creation?.handle(next.at(-1))) onValueChange?.(next, details)
       }}>
       <ChoiceActions {...{ appearance, width, disabled }} action={action && <Combobox.Trigger render={<ButtonControl {...action} />} />}>
@@ -128,7 +131,7 @@ export function MultiChoiceControl({
                 <Combobox.Chip key={value} className="inline-flex min-h-lh max-w-full items-center rounded-md">
                   <Tag shape="badge" label={display(value)} leading={leading?.(value)} accent={accent?.(value)}
                     appearance={accent?.(value) ? { ...badge, tone: 'accent' } : badge}
-                    trailingAction={{ label: `${removeLabel} ${display(value)}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
+                    trailingAction={fixedValues?.includes(value) ? undefined : { label: `${removeLabel} ${display(value)}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
                 </Combobox.Chip>
               ))}
             </MultiChoiceEntry>
@@ -137,7 +140,7 @@ export function MultiChoiceControl({
         <ComboboxPopup emptyLabel={emptyLabel}>
           <Combobox.List>
             {(value: string) => (
-              <ComboboxItem key={value} value={value}>
+              <ComboboxItem key={value} value={value} disabled={fixedValues?.includes(value)}>
                 {itemIcon(value)}
                 <span className="truncate">{creation?.caption(value) ?? display(value)}</span>
               </ComboboxItem>
