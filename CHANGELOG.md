@@ -2,6 +2,21 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Added
+
+- Open the booking backlog from the global calendar and return to the same date, view, search and filters.
+
+### Changed
+
+- The global calendar reads schedule fields directly from object metadata. Personal source visibility and display preferences remain available.
+- Configure Kanban in each board’s settings. Existing boards retain inherited settings when a view has no override.
+
+### Fixed
+
+- Text links stay blue across accent colors. Both rows of appearance settings tabs remain readable when the preview and application use different themes.
+
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.
