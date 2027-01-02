@@ -73,7 +73,7 @@ export const Formatting = memo(function Formatting({ editor, dark, t, commentLin
   )
 })
 
-export const documentClasses = '[&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:ps-5 [&_blockquote]:border-s-2 [&_blockquote]:border-accent ' +
+export const documentClasses = '[&_a]:crm-link [&_ul]:list-disc [&_ol]:list-decimal [&_:is(ul,ol)]:ps-5 [&_blockquote]:border-s-2 [&_blockquote]:border-accent ' +
   '[&_blockquote]:ps-2 [&_blockquote]:text-muted [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold ' +
   '[&_h1]:text-4xl [&_h2]:text-3xl [&_h3]:text-2xl [&_h4]:text-xl [&_h5]:text-lg [&_h6]:text-base ' +
   '[&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-elevated [&_pre]:p-2 [&_code]:rounded [&_code]:bg-elevated ' +

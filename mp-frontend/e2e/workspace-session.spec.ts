@@ -294,6 +294,7 @@ test('About keeps the project links on one desktop row and reachable on narrow s
   await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
   await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
   for (const link of await links.all()) {
+    await expect(link).toHaveCSS('color', 'rgb(147, 197, 253)')
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   }
@@ -786,6 +787,49 @@ test('an administrator edits phone defaults in General and finds currency settin
   await expect(page.getByRole('heading', { name: 'Валюты' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Объекты' })).toHaveAttribute('href', '/crm/settings')
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
+})
+
+test('appearance tabs stay readable across both application and preview schemes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const panel = page.locator('[data-slot=collapsible-content]')
+  const rows = panel.getByRole('tablist')
+  for (const mode of ['light', 'dark']) {
+    iam.preferences = { mode }
+    await page.goto('/crm/preferences')
+    await page.getByRole('button', { name: 'Настроить оформление' }).click()
+    for (const [scheme, name] of [['light', 'Светлая тема'], ['dark', 'Тёмная тема']]) {
+      await page.getByRole('button', { name, exact: true }).click()
+      await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', scheme)
+      await expect(rows).toHaveCount(2)
+      for (const row of await rows.all()) {
+        const idle = row.getByRole('tab', { selected: false }).first()
+        await idle.hover()
+        const contrast = () => row.evaluate(list => {
+          const pixel = document.createElement('canvas').getContext('2d')!
+          function luminance(color: string) {
+            pixel.fillStyle = color
+            pixel.fillRect(0, 0, 1, 1)
+            const [r, g, b] = Array.from(pixel.getImageData(0, 0, 1, 1).data, value => {
+              const channel = value / 255
+              return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+            })
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+          }
+          return Math.min(...Array.from(list.querySelectorAll('[role=tab]'), tab => {
+            const surface = tab.getAttribute('aria-selected') === 'true' ? list.querySelector('[data-tab-pill]')! : tab.parentElement!
+            luminance(getComputedStyle(list).backgroundColor)
+            const fill = luminance(getComputedStyle(surface).backgroundColor)
+            const ink = luminance(getComputedStyle(tab).color)
+            return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05)
+          }))
+        })
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5)
+        await idle.focus()
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
 })
 
 test('appearance previews the live shell, cancels and saves only personal changes for the selected scheme', async ({ page, iam }) => {

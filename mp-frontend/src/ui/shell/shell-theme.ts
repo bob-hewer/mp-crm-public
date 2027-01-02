@@ -100,7 +100,6 @@ function baseTones(dark: boolean) {
     crumb: primary('500'),
     updateDot: primary('500'),
     avatar: primary('500'),
-    recordLink: primary('500'),
     recordHeader: neutral(dark ? '800' : '100'),
     recordHeaderInk: neutral(dark ? '300' : '700'),
     recordRow: surface,
@@ -272,7 +271,7 @@ const groups = [
   {
     label: 'records',
     sizes: [],
-    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
+    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort'],
   },
 ] as const
 export const groupsByTab = {

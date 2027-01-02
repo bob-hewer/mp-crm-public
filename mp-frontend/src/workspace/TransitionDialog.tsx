@@ -30,7 +30,7 @@ export function TransitionFailure({ dark, error, fallback, onClick }: {
   const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') :
     code === 'TRANSITION_INPUT_UNAVAILABLE' ? t('inputUnavailable') :
     details[taskFailure] ?? details[transition] ?? (knownFailure ? problem(error) : fallback ?? details[0] ?? problem(error))
-  return <Alert tone="error" dark={dark} title={title} onClick={onClick}
+  return <Alert tone="error" dark={dark} title={title} titleLink onClick={onClick}
     description={[...new Set(details)].filter(detail => detail !== title).join(' ')} />
 }
 

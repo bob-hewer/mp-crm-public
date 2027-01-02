@@ -142,7 +142,7 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, initial
       items={regions.choices(draft.availableCountries)} labels={regions.labels}
       fallback={label('noRegion')} value={draft.defaultCountry} change={code => change('defaultCountry', code)} /></div>
     <p className="text-sm text-muted">{label('localeFields')}{' '}
-      <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
+      <Link className="crm-link" to="/crm/settings">{t('objects')}</Link>
     </p>
     <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
     <div ref={target('displayFormat')}><Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}

@@ -148,14 +148,15 @@
   box-shadow: inset 0 0 0.75rem 0.125rem color-mix(in oklab, var(--color-role-primary) 48%, transparent);
 }
 
-/* Field and tag accents can be local. Links always follow the shell's primary palette. */
+/* Resolve against the nearest color scheme, including live previews and portals. */
+@utility text-record-link {
+  color: light-dark(#1d4ed8, #93c5fd);
+}
+
 @utility crm-link {
-  @apply font-medium text-role-primary no-underline;
+  @apply font-medium text-record-link no-underline;
   @variant hover {
-    color: light-dark(
-      oklch(from var(--color-role-primary) calc(l - 0.06) calc(c * 1.12) h),
-      oklch(from var(--color-role-primary) calc(l + 0.07) calc(c * 1.25) h)
-    );
+    color: light-dark(#1e40af, #bfdbfe);
   }
 }
 
@@ -222,7 +223,6 @@
   --color-record-hover: var(--color-elevated);
   --color-record-divider: var(--color-divider);
   --color-record-sort: var(--color-accent);
-  --color-record-link: var(--color-accent);
   --color-record-selection: var(--color-accent);
   --color-action-normal-fill: var(--color-accent);
   --opacity-action-normal-fill: 100%;

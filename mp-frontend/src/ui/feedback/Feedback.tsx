@@ -59,8 +59,9 @@ function MessageIcon({ tone, dark }: ToneProps) {
 
 const closeStyle = 'cursor-pointer text-inherit'
 
-function MessagePanel({ tone, dark, title, description, onClick, close, floating, children }: ToneProps & Message<ReactNode> & {
+function MessagePanel({ tone, dark, title, description, onClick, titleLink, close, floating, children }: ToneProps & Message<ReactNode> & {
   onClick?: () => void
+  titleLink?: boolean
   close?: { label: string; onClick: () => void } | false
   floating: boolean
   children?: ReactNode
@@ -70,7 +71,7 @@ function MessagePanel({ tone, dark, title, description, onClick, close, floating
     className={floating ? 'min-w-0 max-w-2xl wrap-anywhere' : 'wrap-anywhere'}>
     <MessageIcon tone={tone} dark={dark} />
     <AlertTitle className="min-w-0">
-      {onClick ? <button type="button" className="cursor-pointer text-start hover:underline underline-offset-2"
+      {onClick ? <button type="button" className={`cursor-pointer text-start ${titleLink ? 'crm-link' : 'hover:underline underline-offset-2'}`}
         onClick={onClick}>{title}</button> : title}
     </AlertTitle>
     {(description || children) && <AlertDescription className="min-w-0">
@@ -84,10 +85,11 @@ function MessagePanel({ tone, dark, title, description, onClick, close, floating
   </MaiaAlert>
 }
 
-export function Alert({ tone, dark, title, description, dismiss, onClick, inline }: ToneProps & Message<string | ReactElement> & {
+export function Alert({ tone, dark, title, description, dismiss, onClick, titleLink, inline }: ToneProps & Message<string | ReactElement> & {
   inline?: boolean
   dismiss?: false | { label: string; onClick: () => void }
   onClick?: () => void
+  titleLink?: boolean
 }) {
   const host = useContext(FeedbackContext)
   const layer = inline ? undefined : host
@@ -95,7 +97,7 @@ export function Alert({ tone, dark, title, description, dismiss, onClick, inline
   const message = tone + title + (typeof description === 'string' ? description : '')
   if (hidden === message || layer && !layer.host) return null
   const close = dismiss ?? (layer && { label: layer.close, onClick: () => hide(message) })
-  const content = <MessagePanel {...{ tone, dark, title, description, onClick, close }} floating={!!layer} />
+  const content = <MessagePanel {...{ tone, dark, title, description, onClick, titleLink, close }} floating={!!layer} />
   return layer?.host ? createPortal(<FloatingMessage key={message} timeout={dismiss === false ? undefined : timeouts[tone]}
     className="w-fit max-w-full shrink-0"
     onClick={event => event.stopPropagation()}>{content}</FloatingMessage>, layer.host) : content

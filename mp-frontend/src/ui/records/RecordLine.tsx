@@ -59,7 +59,7 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   tags, topRight, bottomRight, workspace, muted, endBadge, notice, onOpen, selection, completion }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
-      <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium ${muted ? 'text-muted' : 'text-role-primary'}
+      <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium text-record-link
         ${completion?.checked && !completion.cancelled ? 'line-through' : 'no-underline'}`}
         onClick={onOpen}>{title}</Button>
     } />
