@@ -2,7 +2,7 @@ import { RowActionMenu } from '../ui/ActionMenu'
 import { Draggable } from '@fullcalendar/react/interaction'
 import { IconX } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { maxTaskDepth } from '@mp-crm/fullcalendar-gantt'
 import { getRecordFields, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -79,8 +79,8 @@ function Entries({ entries, csrfToken, open, dark }: {
       return <li key={item.row.id} className="min-w-0">
         <button type="button" data-booking-task={item.booking ? item.row.id : undefined}
           data-calendar-record={item.source !== undefined ? item.row.id : undefined} data-source={item.source}
-          className="block w-full truncate rounded-[3px] border-0 px-[5px] py-px text-start text-xs leading-4 text-record-ink select-none hover:brightness-95 data-calendar-record:cursor-grab data-booking-task:cursor-grab"
-          style={{ backgroundColor: 'color-mix(in srgb, ' + accent + ' 22%, var(--color-record-row))' }}
+          className="calendar-backlog-event block h-[27px] w-full truncate px-[5px] text-start text-sm leading-5 text-record-ink select-none hover:brightness-95 data-calendar-record:cursor-grab data-booking-task:cursor-grab"
+          style={{ '--fc-event-color': accent } as CSSProperties}
           onClick={item.open}>{item.name}</button>
         {children.has(item.row.id) && <ul className="mt-1 grid gap-1 ps-4">{branch(item.row.id, depth + 1)}</ul>}
       </li>

@@ -14,12 +14,12 @@ To retry after an interrupted start, run the wizard again and select the same di
 
 ## Install the application archive
 
-For a script-free installation, download the deployment archive and its checksum from the same GitHub release. In the download directory, verify and extract the package into a new directory. This example uses the beta.1 archive once published.
+For a script-free installation, download the deployment archive and its checksum from the same GitHub release. In the download directory, verify and extract the package into a new directory. This example uses the beta.2 archive once published.
 
 ```sh
-sha256sum -c mp-crm-0.1.0-beta.1-deployment.tar.gz.sha256
+sha256sum -c mp-crm-0.1.0-beta.2-deployment.tar.gz.sha256
 mkdir mp-crm
-tar -xzf mp-crm-0.1.0-beta.1-deployment.tar.gz -C mp-crm
+tar -xzf mp-crm-0.1.0-beta.2-deployment.tar.gz -C mp-crm
 cd mp-crm
 cp .env.example .env
 ```
@@ -41,16 +41,16 @@ Use `docker compose down` to stop without removing data. Restart in the same dir
 
 ## Builds with PostgreSQL metadata
 
-New source builds keep definitions and role policies in PostgreSQL. An update from file-based builds converts the existing catalog automatically. For a packaged upgrade, use the [beta.1 instructions](#update-to-beta1). Keep the original project, configuration, state and mounts throughout the update. Follow the [catalog migration procedure](../docs/OPERATIONS.md#catalog-migration), including a verified backup with the current tool and independent file store copies. Recovery to an earlier image requires the pre-upgrade backup.
+New source builds keep definitions and role policies in PostgreSQL. An update from file-based builds converts the existing catalog automatically. For a packaged upgrade, use the [beta.2 instructions](#update-to-beta2). Keep the original project, configuration, state and mounts throughout the update. Follow the [catalog migration procedure](../docs/OPERATIONS.md#catalog-migration), including a verified backup with the current tool and independent file store copies. Recovery to an earlier image requires the pre-upgrade backup.
 
-## Update to beta.1
+## Update to beta.2
 
-Use this procedure **only after release validation and publication of 0.1.0-beta.1**. The [upgrade checks](../docs/RELEASING.md#beta1-upgrade) cover direct upgrades from alpha.3 through alpha.7. Every source needs a one-way migration, including alpha.7. The installer moves accepted metadata to PostgreSQL and adds `Task.reminderOffsets` while retaining existing `reminderMinutes` values.
+Use this procedure **only after release validation and publication of 0.1.0-beta.2**. The [upgrade checks](../docs/RELEASING.md#beta2-upgrade) cover direct upgrades from alpha.3 through beta.1. All upgrades are forward-only. Beta.1 keeps its existing PostgreSQL catalog and schema. For alpha sources the installer moves accepted metadata to PostgreSQL and adds `Task.reminderOffsets` while retaining existing `reminderMinutes` values.
 
 1. Keep the original project, configuration and mounts. Keep a custom `METADATA_DIR` accessible at the same path. On alpha.3 and alpha.4, first review the [access changes](#update-to-alpha6) and [pipeline settings](#preserve-pipeline-exit-conditions).
-2. Block traffic, save the Compose files, private configuration and original images, then run `docker compose exec -T server mpcrm maintenance enter`. Use the verified beta.1 archive's `deploy/go-backup.py` in a separate directory to [back up and verify](../docs/OPERATIONS.md#backup-and-recovery) the original installation. **Copy all file stores separately during the same pause.** Back up external services and nonstandard layouts independently.
+2. Block traffic, save the Compose files, private configuration and original images, then run `docker compose exec -T server mpcrm maintenance enter`. Use the verified beta.2 archive's `deploy/go-backup.py` in a separate directory to [back up and verify](../docs/OPERATIONS.md#backup-and-recovery) the original installation. **Copy all file stores separately during the same pause.** Back up external services and nonstandard layouts independently.
 3. After verifying recovery, run `docker compose exec -T server mpcrm maintenance leave` and confirm `ready` with `docker compose exec -T server mpcrm status`. Keep traffic blocked.
-4. For an original alpha.3 archive, replace its pinned image using the [alpha.6 image selection instructions](#select-the-image-1). Keep the existing repository and set `MP_CRM_IMAGE_TAG=0.1.0-beta.1` once in the original `.env`. Run the following commands in that installation directory.
+4. For an original alpha.3 archive, replace its pinned image using the [alpha.6 image selection instructions](#select-the-image-1). Keep the existing repository and set `MP_CRM_IMAGE_TAG=0.1.0-beta.2` once in the original `.env`. Run the following commands in that installation directory.
 
 ```sh
 docker compose pull && docker compose up -d --wait --wait-timeout 600
@@ -63,9 +63,9 @@ docker compose exec -T server mpcrm status
 docker compose exec -T server mpcrm storage status
 ```
 
-Expect `install` to exit with code 0, version `0.1.0-beta.1`, migration status `current`, the accepted metadata revision and state `ready`. Check storage, sign-in, custom definitions, role permissions, records, attachments and existing task reminders before reopening traffic.
+Expect `install` to exit with code 0, version `0.1.0-beta.2`, migration status `current`, the accepted metadata revision and state `ready`. Check storage, sign-in, custom definitions, role permissions, records, attachments and existing task reminders before reopening traffic.
 
-If interrupted, keep all state and source files in place. Follow [catalog migration recovery](../docs/OPERATIONS.md#catalog-migration) and retry with the same project and beta.1 tag. **Do not point an older image at the upgraded data.** To return to the source version, [restore the verified backup](../docs/OPERATIONS.md#recover-to-a-new-installation) with the original images and matching file stores into a separate installation. Reconcile later writes before switching traffic.
+If interrupted, keep all state and source files in place. Follow [catalog migration recovery](../docs/OPERATIONS.md#catalog-migration) and retry with the same project and beta.2 tag. **Do not point an older image at the upgraded data.** To return to the source version, [restore the verified backup](../docs/OPERATIONS.md#recover-to-a-new-installation) with the original images and matching file stores into a separate installation. Reconcile later writes before switching traffic.
 
 ## Update to alpha.7
 

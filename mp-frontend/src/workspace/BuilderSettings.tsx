@@ -232,8 +232,14 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
-    {admin && ['groupEnabled', 'assigneeEnabled', 'teamEnabled', ...contactSwitches, 'contactTargets'].some(can) && <>
+    {admin && ['allowCreateManual', 'allowCreateRelation', 'groupEnabled', 'assigneeEnabled', 'teamEnabled', ...contactSwitches, 'contactTargets'].some(can) && <>
       <h3 className="font-semibold">{b('specialLinks')}</h3>
+      <div className={pairs}>
+        {can('allowCreateManual') && <Toggle dark={dark} label={b('allowCreateManual')} checked={settings.allowCreateManual !== false}
+          change={allowCreateManual => set({ allowCreateManual })} />}
+        {can('allowCreateRelation') && <Toggle dark={dark} label={b('allowCreateRelation')} checked={settings.allowCreateRelation !== false}
+          change={allowCreateRelation => set({ allowCreateRelation })} />}
+      </div>
       <div className={pairs}>
         {can('groupEnabled') && <Toggle dark={dark} label={b('groupEnabled')} checked={enabled('groupEnabled')}
           change={groupEnabled => set({ groupEnabled })} />}
@@ -246,10 +252,10 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
       <div className={pairs}>
         {contactSwitches.map(key => can(key) &&
           <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
-            disabled={conflict(key) || !contactTargets.length && !enabled(key)} change={value => set({ [key]: value })} />)}
+            disabled={conflict(key) || !contacts.length && !enabled(key)} change={value => set({ [key]: value })} />)}
       </div>
       {can('contactTargets') && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
-        label={b('contactTargets')} disabled={!contacts.length}>
+        label={b('contactTargets')} disabled={!contacts.length || !contactSwitches.some(enabled)}>
         {control => <MultiChoiceControl {...control} items={contacts.map(target => target.key)} width="full"
           itemLabels={Object.fromEntries(contacts.map(target => [target.key, caption(target)]))}
           value={contactTargets} fixedValues={fixedTargets} onValueChange={contactTargets => set({ contactTargets })}

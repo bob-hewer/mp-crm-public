@@ -431,7 +431,9 @@ export function workspaceEntries(sources: Source[], pages: EventPage[], zone = s
     const states = row.ruleStates
     const fieldsEditable = states?.[source.startField]?.editable !== false &&
       [source.endField, source.durationField].every(key => !key || states?.[key]?.visible !== false && states?.[key]?.editable !== false)
-    return { ...entry, source, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
+    const flag = source.allDayField
+    const canChangeDay = !!flag && states?.[flag]?.visible !== false && states?.[flag]?.editable !== false
+    return { ...entry, canChangeDay, source, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
   })
 }
 

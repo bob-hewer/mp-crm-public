@@ -271,7 +271,7 @@ export function ShellCalendar<T extends CalendarEntry>({ context, today, records
             }}
             events={events} eventOrder={setup.options.eventOrder ?? 'position'}
             eventOrderStrict={setup.options.eventOrderStrict ?? true} listDayHeaderContent={scheduleHeader}
-            editable={setup.options.editable ?? true} eventResizableFromStart forceEventDuration allDayMaintainDuration dragRevertDuration={0}
+            editable={setup.options.editable ?? true} eventResizableFromStart forceEventDuration allDayMaintainDuration={setup.options.allDayMaintainDuration ?? true} dragRevertDuration={0}
             eventChange={({ event, revert }) => {
               if (!event.start || !event.end || event.end <= event.start) return revert()
               const resource = resources ? event.getResources()[0] : undefined

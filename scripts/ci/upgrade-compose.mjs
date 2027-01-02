@@ -229,7 +229,7 @@ function checkDatabaseCatalog(compose, revision) {
 }
 
 function snapshot({ compose, cli }, version) {
-  const databaseCatalog = version === postgresCatalog;
+  const databaseCatalog = compareVersions(version, postgresCatalog) >= 0;
   // pg_dump writes a random psql restriction key around every plain dump.
   const schema = compose(
     'exec',
@@ -343,10 +343,13 @@ export async function exerciseTransition(
 ) {
   const directories = usesDirectoryLayout(source.version);
   const forwardOnly = route.rollback === null;
-  const databaseCatalog = candidate.version === postgresCatalog;
+  const databaseCatalog =
+    compareVersions(candidate.version, postgresCatalog) >= 0;
+  const convertCatalog =
+    databaseCatalog && compareVersions(source.version, postgresCatalog) < 0;
   // A direct upgrade across both changes still runs the standard installer once.
   const migrating =
-    forwardOnly && (preAccessMigration.has(source.version) || databaseCatalog);
+    forwardOnly && (preAccessMigration.has(source.version) || convertCatalog);
   const { compose, cli, verifyData, start } = instance;
   const file = join(directory, 'compose.yaml');
   const environment = join(directory, '.env');
@@ -365,7 +368,7 @@ export async function exerciseTransition(
   );
   verifyData('setup');
   verifyData('write');
-  if (databaseCatalog) {
+  if (convertCatalog) {
     compose(
       'exec',
       '-T',
@@ -376,8 +379,8 @@ export async function exerciseTransition(
       'catalog',
       legacyObject,
     );
-    verifyData('legacy-reminder');
   }
+  if (databaseCatalog) verifyData('legacy-reminder');
   if (forwardOnly) instance.backup();
   const initial = snapshot(instance, source.version);
   const files = upgradeFiles(

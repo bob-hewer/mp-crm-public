@@ -2,24 +2,31 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
-## Unreleased
+## 0.1.0-beta.2
+
+This pre-release is intended for functional testing on an isolated installation.
+
+### Upgrade requirements
+
+- Follow the [beta.2 upgrade procedure](deploy/INSTALL.md#update-to-beta2) from alpha.3 through beta.1. Update all services together. **This upgrade is one-way.** Verify a full backup and copy file stores separately before starting. Beta.1 requires no new installation migration. Alpha releases still require the [catalog migration](docs/OPERATIONS.md#catalog-migration).
+- Review objects named `Contact` or `Contacts`. Without an explicit type, both now default to Contact. Select Basic explicitly if an existing object serves another purpose.
 
 ### Added
 
-- Choose Basic, Contact or Catalog in object settings. Catalog records can be categorized. Switching away and back restores their categories.
-
-- Arrange events, tasks and bookings in the right panel of each calendar. Timed drops use the configured duration. Returning a booking asks for confirmation before releasing resources.
-- Find general settings, sections and special relations in separate groups. Clean installations include an editable Contacts directory. Existing Contact directories inherit the contact type unless explicitly configured.
+- Arrange events, tasks and bookings from the calendar actions menu. Drag items between the right panel and the grid. Drag previews and timed drops use the configured duration. Move events between time slots and the all-day row. Scheduled parents remain visible until their last subtask is scheduled. Returning a booking requires confirmation before resources are released.
+- Choose Basic, Contact or Catalog in object settings. New installations include an editable Contacts directory. Switching away from Catalog and back restores saved categories.
+- Enable Team independently of Assignee and access groups. Select multiple contact directories for Contact and Contacts. When both relations are enabled, the primary contact appears first in the collection.
+- Choose a link color independently of the accent. Blue is the default. Neutral follows the text color in each theme.
 
 ### Changed
 
-- The global calendar reads schedule fields directly from object metadata. Personal source visibility and display preferences remain available.
-- Configure Kanban in each board’s settings. Existing boards retain inherited settings when a view has no override.
+- The global calendar reads schedule fields from object metadata. Personal visibility, display preferences and local calendar mappings remain available.
+- Configure Kanban on each board. Existing boards retain inherited settings until a view overrides them.
+- Relation settings include separate switches for manual creation and creation from a relation field.
 
 ### Fixed
 
-- Enable Team separately from Assignee and Group. Link people and organizations through Contact and Contacts. The primary contact comes first in the list.
-- Choose a link color independently of the accent. Blue is the default and Neutral follows the text color. Both rows of appearance settings tabs remain readable when the preview and application use different themes.
+- Both rows of appearance settings tabs stay readable when the preview and application use different themes.
 
 ## 0.1.0-beta.1
 

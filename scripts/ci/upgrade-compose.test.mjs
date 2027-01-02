@@ -15,8 +15,9 @@ const candidate = { version: '0.1.0-alpha.4', id: 'new' };
 const alpha5 = { version: '0.1.0-alpha.5', id: 'access' };
 const alpha6 = { version: '0.1.0-alpha.6', id: 'latest' };
 const alpha7 = { version: '0.1.0-alpha.7', id: 'formula' };
+const beta2 = { version: '0.1.0-beta.2', id: 'calendar' };
 const beta1 = { version: '0.1.0-beta.1', id: 'catalog' };
-const directoryLayoutVersions = [alpha5, alpha6, alpha7];
+const directoryLayoutVersions = [alpha5, alpha6, alpha7, beta1, beta2];
 const directoryCompose = readFileSync(
   new URL('../../deploy/go-production/compose.yaml', import.meta.url),
   'utf8',
@@ -207,7 +208,7 @@ function fixture(
   let initial = true;
   let dumps = 0;
   let migrated = directories;
-  let catalog = false;
+  let catalog = previous === beta1;
   let applied = false;
   function selected() {
     const settings = readFileSync(join(directory, '.env'), 'utf8');
@@ -294,7 +295,7 @@ function fixture(
           return;
         case 'up':
           initial = false;
-          if (pulled === beta1 && !args.includes('server')) {
+          if ([beta1, beta2].includes(pulled) && !args.includes('server')) {
             applied = !catalog;
             catalog = true;
             migrated = true;
@@ -406,6 +407,24 @@ for (const [previous, next] of [
     },
   );
 }
+
+test('beta.2 retains the beta.1 catalog and schema across both starts', async (t) => {
+  const { run, actions } = fixture(t, beta1, beta2);
+  const { verification } = await run();
+  assert.equal(verification.sourceSchemaDigest, verification.schemaDigest);
+  assert.equal(verification.backupRecovery, 'passed');
+  assert.deepEqual(
+    actions.filter(([action]) =>
+      ['retired', 'legacy', 'check-reminder'].includes(action),
+    ),
+    [
+      ['retired', beta1.id],
+      ['retired', beta2.id],
+      ['retired', beta2.id],
+      ['check-reminder', beta2.id],
+    ],
+  );
+});
 
 test('beta.1 rejects an incomplete PostgreSQL catalog or missing task reminders after either start', async (t) => {
   for (const pass of [1, 2]) {

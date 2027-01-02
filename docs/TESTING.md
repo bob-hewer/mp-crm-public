@@ -929,6 +929,7 @@ For the production archive, run `node --test scripts/ci/upgrade-drill.test.mjs s
 - Alpha.6 to alpha.7 uses the source archive with its existing data directories. Verify backup recovery, retry after an interrupted server replacement, preserved identity, schema, metadata and writes, and zero migrations on both starts. Do not test or advertise an image-only rollback; alpha.7 is forward-only, and recovery to an earlier release requires restoring the backup and file stores separately.
 - Alpha.3 through alpha.6 each upgrade directly to alpha.7. Preserve existing data and file stores, interrupt and retry the update in the same project, verify that only alpha.3 and alpha.4 run the alpha.5 migration, and confirm the second start retains data without repeating it. Recovery to an older client requires the original backup and matching file stores.
 - Alpha.3 through alpha.7 each upgrade to beta.1 with a required backup. Apply the combined migration once. Verify the PostgreSQL catalog revision and removal of the verified legacy metadata files. Read a preserved `reminderMinutes` and save additional `reminderOffsets` via HTTP. Verify a second start without migration.
+- Beta.2 repeats the direct alpha routes and adds beta.1. From beta.1, verify the existing PostgreSQL catalog before the update, identical schema and metadata after interruption and retry, reminder edits after restart, backup recovery and zero installation migrations.
 
 Operational checks are performed in environments that reproduce supported installation and operating configurations.
 

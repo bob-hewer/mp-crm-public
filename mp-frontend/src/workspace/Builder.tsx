@@ -516,11 +516,15 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const conflict = publish.error instanceof RecordRequestError && publish.error.status === 409
   const canRetry = publish.isError && (dismissed === publish.error || !(publish.error instanceof RecordRequestError) || publish.error.status >= 500)
   const [prepare, setPrepare] = useState(false)
-  const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id && !graphProblem &&
+  // Enabling a contact link and choosing its targets form a single publication.
+  const selectedContactTargets = settings.contactTargets ?? setting(item, 'contactTargets')?.value
+  const missingTargets = (settings.contactEnabled === true || settings.contactsEnabled === true) &&
+    (!Array.isArray(selectedContactTargets) || !selectedContactTargets.length)
+  const waiting = !missingTargets && !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id && !graphProblem &&
     !(planFailure && failedPlanSnapshot === snapshot) &&
     !tablesPublication.isError && !conflict && !confirm
   const { attempted, isCurrent, sending } = useAutosave(snapshot, waiting, () => submit(!!background))
-  const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean) || !!graphProblem
+  const invalid = missingTargets || !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean) || !!graphProblem
   const needsInput = !!queuedReview || invalid || !!editingField || dialogs > 0 || paused ||
     !!planFailure && failedPlanSnapshot === snapshot ||
     publish.isError && (!conflict || review) || tablesPublication.isError || plan.start.isError

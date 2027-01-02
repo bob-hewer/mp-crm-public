@@ -176,7 +176,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
             toolbar: !timeline && <CalendarMenu dark={dark} action="arrangeBookings" settings={() => edit(true)}
               arrange={canPlanTasks ? () => expand(true) : undefined} />, options: { ...view.options, ...rangeOptions, timeZone,
             ...!timeline && { views: { timeGrid: { slotMinTime: hour(display.startHour), slotMaxTime: hour(display.endHour), slotDuration: '00:30:00' } } },
-            eventAllow: () => false,
+            defaultTimedEventDuration: { minutes }, eventAllow: () => false,
             eventDragStop: ({ event, jsEvent }) => {
               if (!arranging || !droppedOnPanel(panel.current, jsEvent)) return
               const item = events.find(item => item.id === event.id)

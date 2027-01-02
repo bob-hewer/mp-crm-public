@@ -24,7 +24,7 @@ export async function checkRecordBoard(page: Page, marker: string) {
   expect(published.status()).toBe(200)
   await page.goto('/crm/settings/Estimate')
   await expect(page.getByRole('switch', { name: /^(Show in navigation|Показывать в меню)$/ })).toBeVisible()
-  await expect(page.getByRole('switch', { name: /^(In lists|В списках)$/ })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: /^(Manual creation|Ручное создание)$/ })).not.toBeChecked()
 
   // Manual creation is a presentation setting. The same user can still write through the API.
   const path = '/api/web/records/Estimate'
