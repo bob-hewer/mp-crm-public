@@ -4407,13 +4407,17 @@ test('pipeline columns stay inside the workspace while a record card changes wid
   await expectBoardFit(panel)
 })
 
-test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
+for (const inherited of [false, true]) test('expanded related views keep the saved membership and filter in Kanban and calendar · ' +
+  (inherited ? 'object defaults' : 'explicit grouping'), async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const other = '2a8f0d78-a4fd-4a26-8f2e-053b7066517e'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { id: other, name: 'Annette', canOpen: true },
     { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
-  const customer = { ...schema, object: 'Person', fields: {
+  const defaultField = inherited ? 'stage' : 'priority'
+  const views = { kanbanField: defaultField, kanbanTotalField: defaultField, kanbanTotalOperation: 'count' }
+  const customer = { ...schema, object: 'Person', views, fields: {
+    priority: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], key: 'priority', operators: ['eq', 'isNull'] }] },
     name: { ...fields.name, update: false },
     stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] },
     day: { ...fields.name, update: false, type: 'date',
@@ -4426,7 +4430,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 3, values: { kanbanColumnWidth: 340, 'recordViews.Person': { tabs: {
-      board: { groupBy: 'stage', boardOrder: 'manual', boardTotal: { field: 'stage', op: 'count' } },
+      board: { boardOrder: 'manual', ...!inherited && { groupBy: 'stage', boardTotal: { field: 'stage', op: 'count' } } },
       calendar: { calendar: { startField: 'day', titleField: 'name' } },
     } } } }, personal: { revision: 2, values: { ['relatedTable.' + person]: { widths: { name: 368 } } } }, canManage: true,
   } }))

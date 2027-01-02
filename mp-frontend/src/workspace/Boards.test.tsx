@@ -61,17 +61,20 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   return { fetcher, open }
 }
 
-it('inherits board defaults and creates a draft only from an active allowed column', async () => {
+it.each([
+  { createInOptions: undefined, allowed: 'New', blocked: 'Done' },
+  { createInOptions: ['done'], allowed: 'Done', blocked: 'New' },
+])('allows creation in $allowed with inherited totals and createInOptions=$createInOptions', async ({ createInOptions, allowed, blocked }) => {
   const createInLane = vi.fn()
   const views = { kanbanEnabled: true, kanbanField: 'phase', kanbanCreateInOptions: ['new'],
     kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
   const { fetcher } = mount(Board, body => 'kind' in body ? { scope, groups: [] } :
     { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] },
-  { schema: { ...schema, views }, options: { boardTotal: undefined },
+  { schema: { ...schema, views }, options: { groupBy: 'phase', boardTotal: undefined, createInOptions },
     item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
-  fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
-  expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
-  expect(screen.getByRole('button', { name: 'New record · Done' })).toBeDisabled()
+  fireEvent.click(await screen.findByRole('button', { name: 'New record · ' + allowed }))
+  expect(createInLane).toHaveBeenCalledWith({ phase: allowed.toLowerCase() })
+  expect(screen.getByRole('button', { name: 'New record · ' + blocked })).toBeDisabled()
   const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
   expect(calls.find(call => call.kind === 'chart')).toMatchObject({ groupBy: ['phase'], measures: [{ op: 'count', field: 'name' }] })
 })
