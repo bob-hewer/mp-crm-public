@@ -188,6 +188,21 @@ test('the shipped deployment catalog ends at the manifest version', () => {
   composeTransitions(version, current);
 });
 
+test('beta.2 qualifies all alpha sources and beta.1 with forward recovery', () => {
+  const current = releaseCatalog();
+  const version = '0.1.0-beta.2';
+  assert.deepEqual(
+    composeTransitions(version, current).filter(
+      (route) => route.forward === version,
+    ),
+    [v3, v4, v5, v6, v7, beta].map((source) => ({
+      source,
+      forward: version,
+      rollback: null,
+    })),
+  );
+});
+
 test('beta.1 qualifies every alpha source and requires the one-way catalog and task migration', () => {
   const previous = catalog(releaseCatalog().transitions.slice(0, 4));
   const forward = {

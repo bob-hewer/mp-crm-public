@@ -47,6 +47,16 @@
         "recovery": "restore-backup-and-file-stores"
       },
       "reverse": null
+    },
+    {
+      "from": "0.1.0-beta.1",
+      "to": "0.1.0-beta.2",
+      "forward": {
+        "migrations": [],
+        "backupRequired": true,
+        "recovery": "restore-backup-and-file-stores"
+      },
+      "reverse": null
     }
   ]
 }

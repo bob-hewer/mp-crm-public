@@ -31,9 +31,13 @@ The drill uses one authenticated GitHub release listing for the matrix. It downl
 
 ### Beta.1 upgrade
 
-The deployment catalog must end at the product version. Its alpha.7 → beta.1 edge is forward-only. The new migration identifier `beta1-postgres-catalog-and-task-reminders` covers the [PostgreSQL catalog conversion](OPERATIONS.md#catalog-migration) and the nullable `Task.reminderOffsets` field. The standard installer applies all pending changes in one `mpcrm migrate --start`, including the alpha.5 changes on alpha.3 and alpha.4. Follow the [backup and recovery instructions](../deploy/INSTALL.md#update-to-beta1) for every source.
+The alpha.7 → beta.1 edge is forward-only. The new migration identifier `beta1-postgres-catalog-and-task-reminders` covers the [PostgreSQL catalog conversion](OPERATIONS.md#catalog-migration) and the nullable `Task.reminderOffsets` field. The standard installer applies all pending changes in one `mpcrm migrate --start`, including the alpha.5 changes on alpha.3 and alpha.4. Follow the [backup and recovery instructions](../deploy/INSTALL.md#update-to-beta2) for every source.
 
-Run `node --test scripts/ci/upgrade-drill.test.mjs scripts/ci/upgrade-compose.test.mjs` to check the matrix with controlled inputs. **Release validation must still run the real Compose upgrade drill against the candidate.** The matrix includes ten historical scenarios and five direct upgrades from alpha.3 through alpha.7. Each direct upgrade must survive interruption with migration pending, preserve the custom object in PostgreSQL, retire its legacy file, retain an existing task reminder and persist a second reminder through a fresh start without another migration.
+### Beta.2 upgrade
+
+The deployment catalog ends at beta.2. The beta.1 → beta.2 transition requires a verified backup and separate file store copies. It preserves the database schema and catalog. Earlier clients may reject new object and appearance settings. Use the [documented recovery procedure](../deploy/INSTALL.md#update-to-beta2) to restore the source installation.
+
+Run `node --test scripts/ci/upgrade-drill.test.mjs scripts/ci/upgrade-compose.test.mjs` to check the matrix with controlled inputs. **Release validation must still run the real Compose upgrade drill against the candidate.** The matrix includes 15 historical scenarios and six direct upgrades from alpha.3 through beta.1. The beta.1 route must preserve the catalog and schema across interruption and restart without a migration. Each direct alpha upgrade must survive interruption with migration pending, preserve the custom object in PostgreSQL, retire its legacy file, retain an existing task reminder and persist a second reminder through a fresh start without another migration.
 
 ## Go backend preview
 
