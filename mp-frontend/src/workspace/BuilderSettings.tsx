@@ -60,6 +60,9 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
     const value = field && item ? fieldCaption(item, field, locale, draft) : typeof label === 'string' ? label : key
     return value !== key ? value + ' · ' + key : key
   }
+  const typeSetting = setting(item, 'objectType')
+  const currentType = text('objectType') || String(typeSetting?.value ?? 'basic')
+  const typeLabel = (key: string) => b('objectType.' + key)
   const titleSetting = setting(item, 'titleField')
   const title = text('titleField') || String(titleSetting?.value ?? 'name')
   const titles = [
@@ -135,6 +138,10 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
     {item?.instance === false && <FactoryReset dark={dark} item={item} overrides={draft.settings}
       settings={draft.settings ?? {}} update={settings => update({ ...draft, settings })} />}
     <div className={columns}>
+      {can('objectType')
+        ? <Choice dark={dark} label={b('objectType')} items={typeSetting?.declaration?.choices ?? ['basic', 'contact', 'catalog']}
+          value={currentType} display={typeLabel} change={objectType => set({ objectType })} />
+        : typeSetting && <CrmValue fieldType="text" widthUnits="full" label={b('objectType')} value={typeLabel(currentType)} />}
       {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} /> :
         <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}
           issue={checked && keyIssue ? b(keyIssue) : undefined} />}

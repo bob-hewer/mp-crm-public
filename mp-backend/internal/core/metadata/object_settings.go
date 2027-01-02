@@ -12,6 +12,7 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
+	"objectType":            {Kind: "text", Choices: []string{string(BasicObject), string(ContactObject), string(CatalogObject)}},
 	"openCard":              {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"createCard":            {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"openRelatedCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
@@ -222,6 +223,9 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 	for name, decl := range baseObjectSettings {
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
+		}
+		if name == "objectType" && !c.InstanceObject(object) {
+			decl.Choices = []string{string(c.ObjectType(object))}
 		}
 		if objectFieldSetting(name) || name == "searchFields" {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {

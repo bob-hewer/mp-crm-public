@@ -3824,3 +3824,29 @@ for (const locale of ['ru', 'en']) {
     expect(kept).toEqual([[], keys, []])
   })
 }
+
+test('changing object type preserves independent capabilities and survives reload', async ({ page }) => {
+  const document = { settings: { label: 'Deal', tasksEnabled: true, calendarEnabled: true },
+    fields: { code: { type: 'short_text' } } }
+  const entry = savedDealEntry(document)
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: document }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [{ ...entry, properties: [...entry.properties,
+      { path: '/settings/objectType', editable: true, value: 'basic', declaration: { choices: ['basic', 'contact', 'catalog'] } }] }],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const type = page.getByRole('combobox', { name: 'Object type' })
+  await expect(type).toHaveText('Basic')
+  const saved = await saveDeal(page, { change: async () => {
+    await type.click()
+    await expect(page.getByRole('option', { name: 'System' })).toHaveCount(0)
+    await page.getByRole('option', { name: 'Catalog', exact: true }).click()
+  } })
+  expect(saved.settings).toEqual({ ...document.settings, objectType: 'catalog' })
+  expect(saved.fields).toEqual(document.fields)
+  await page.reload()
+  await expect(type).toHaveText('Catalog')
+})
