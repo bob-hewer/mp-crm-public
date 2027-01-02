@@ -214,6 +214,9 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 	declarations, _ := c.AvailableObjectSettings(object)
 	for key, desc := range declarations {
 		raw := o.Settings[key]
+		if key == "objectType" {
+			raw, _ = json.Marshal(c.ObjectType(object))
+		}
 		if raw == nil {
 			for _, r := range ownershipRelations {
 				if key == r.setting && r.field(c.policies[object]) != "" {

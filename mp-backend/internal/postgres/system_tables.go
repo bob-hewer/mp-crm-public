@@ -398,7 +398,18 @@ func (s systemSnapshot) initialInstallation() bool {
 			return false
 		}
 	}
-	for path := range s.Custom {
+	for path, raw := range s.Custom {
+		// Only the untouched installation document is disposable. Any edit
+		// must keep the normal transfer review, even in an empty directory.
+		if path == "definition/objects/Contact.json" {
+			var body map[string]any
+			if json.Unmarshal([]byte(metadata.InitialContact), &body) != nil {
+				return false
+			}
+			if initial, err := metadata.CanonicalDocument(body, 1, 1); err == nil && bytes.Equal(raw, initial) {
+				continue
+			}
+		}
 		if !strings.HasPrefix(path, "acl/") {
 			return false
 		}

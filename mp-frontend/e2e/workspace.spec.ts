@@ -3295,7 +3295,8 @@ test('layout fields travel through tiles, a linear widget and an empty main bloc
   expect(errors).toEqual([])
 })
 
-test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page }) => {
+test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark' }
   const model = await useHeadline(page)
   const owner = { ...model, fields: { ...model.fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -3341,8 +3342,7 @@ test('layout moves a multi-relation as tags and adds a main field without replac
   const tags = main.locator('[data-placement=people] .tag-frame')
   await expect(tags).toHaveText(['Anna', 'Restricted'])
   await expect(tags.first()).toHaveCSS('--color-control-accent', '#16a34a')
-  const ink = await tags.first().evaluate(tag => getComputedStyle(tag).color)
-  await expect(tags.first().getByRole('link')).toHaveCSS('color', ink)
+  await expect(tags.first().getByRole('link')).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await expect(source).toHaveCount(0)
   await expect(main.locator('[data-placement=people] [data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await main.locator('[data-placement=people]').hover()
@@ -4407,13 +4407,17 @@ test('pipeline columns stay inside the workspace while a record card changes wid
   await expectBoardFit(panel)
 })
 
-test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
+for (const inherited of [false, true]) test('expanded related views keep the saved membership and filter in Kanban and calendar · ' +
+  (inherited ? 'object defaults' : 'explicit grouping'), async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const other = '2a8f0d78-a4fd-4a26-8f2e-053b7066517e'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { id: other, name: 'Annette', canOpen: true },
     { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
-  const customer = { ...schema, object: 'Person', fields: {
+  const defaultField = inherited ? 'stage' : 'priority'
+  const views = { kanbanField: defaultField, kanbanTotalField: defaultField, kanbanTotalOperation: 'count' }
+  const customer = { ...schema, object: 'Person', views, fields: {
+    priority: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], key: 'priority', operators: ['eq', 'isNull'] }] },
     name: { ...fields.name, update: false },
     stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] },
     day: { ...fields.name, update: false, type: 'date',
@@ -4426,7 +4430,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 3, values: { kanbanColumnWidth: 340, 'recordViews.Person': { tabs: {
-      board: { groupBy: 'stage', boardOrder: 'manual', boardTotal: { field: 'stage', op: 'count' } },
+      board: { boardOrder: 'manual', ...!inherited && { groupBy: 'stage', boardTotal: { field: 'stage', op: 'count' } } },
       calendar: { calendar: { startField: 'day', titleField: 'name' } },
     } } } }, personal: { revision: 2, values: { ['relatedTable.' + person]: { widths: { name: 368 } } } }, canManage: true,
   } }))
@@ -5380,6 +5384,56 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     } else if (!single) await expect(field).toContainText('Anna')
   })
 }
+
+test('saving a main contact refreshes ordered contacts without exposing restricted links', async ({ page }) => {
+  const anna = { id: crypto.randomUUID(), name: 'Anna', parentType: 'Person', canOpen: true }
+  const beta = { id: crypto.randomUUID(), name: 'Beta', parentType: 'Company', canOpen: true }
+  const restricted = { name: 'Restricted', canOpen: false }
+  const targets = ['Person', 'Company']
+  const contact = { ...peopleField, targets, type: 'parent', relation: 'parent', multiple: false,
+    settings: { label: 'Contact' }, attributes: [
+      { key: 'contactId', role: 'id', kind: 'uuid', sortable: false },
+      { key: 'contactName', role: 'name', kind: 'text', sortable: false },
+      { key: 'contactParentType', role: 'type', kind: 'text', sortable: false },
+    ] }
+  const contacts = { ...peopleField, targets, type: 'parent_many', relation: 'parents',
+    settings: { label: 'Contacts' }, attributes: contact.attributes.map(attr =>
+      ({ ...attr, key: attr.key.replace('contact', 'contacts') + 's', kind: 'json' })) }
+  const owner = { ...schema, fields: { name: fields.name, contact, contacts } }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['contact', 'contacts'], content: [{
+      title: 'Details', groups: [{ title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields',
+        rows: [['contact'], ['contacts']], settings: { contacts: { relationView: 'tags' } } }],
+    }] },
+  } }))
+  for (const member of [anna, beta]) {
+    await page.route('**/api/web/records/' + member.parentType + '/query', route => route.fulfill({ json: {
+      items: [{ id: member.id, version: 1, values: { name: member.name } }],
+    } }))
+  }
+  const row = { id, version: 1, values: { name: 'Order', contactId: anna.id, contactName: anna.name,
+    contactParentType: anna.parentType, contacts: [anna, restricted, beta] }, relationAccess: { contact: { canOpen: true } } }
+  const publish = await liveCard(page, () => row)
+  await page.route('**/api/web/records/Order/' + id, route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 1, values: { contactId: beta.id, contactParentType: 'Company' } })
+    row.version++
+    row.values = { name: 'Order', contactId: beta.id, contactName: beta.name, contactParentType: beta.parentType,
+      contacts: [beta, anna, restricted] }
+    publish()
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const links = card.getByRole('link', { name: /Anna|Beta|Restricted/ })
+  await expect(links).toHaveText(['Anna', 'Anna', 'Beta'])
+  await card.getByRole('button', { name: 'Search', exact: true }).first().click()
+  const picker = page.getByRole('dialog', { name: 'Contact', exact: true })
+  await picker.getByRole('checkbox', { name: /Beta/ }).click()
+  await picker.getByRole('button', { name: 'Apply' }).click()
+  await expect(links).toHaveText(['Beta', 'Beta', 'Anna'])
+  await expect(card.getByText('Restricted', { exact: true })).toBeVisible()
+})
 
 async function polymorphicCreation(page: Page, createTargets: string[], table = false, mode?: 'panel' | 'dialog') {
   const targets = ['Person', 'Company', 'Place']

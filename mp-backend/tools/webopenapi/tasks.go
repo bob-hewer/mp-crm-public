@@ -68,7 +68,7 @@ func taskSchemas(recordQuery obj) map[string]obj {
 			"timeZone":     obj{"type": "string", "minLength": 1, "maxLength": 128, "description": "IANA time zone for today, week, deadlineWeek and weekday grouping. Defaults to UTC."},
 			"weekStart":    obj{"type": "string", "enum": []string{"monday", "sunday", "today"}, "description": "First day for week and deadlineWeek. Defaults to Monday."},
 			"treeSections": obj{"type": "boolean", "default": false, "description": "Return accessible root completion for list children whose parent is on another page. Requires explicit parentTask and status fields without groupBy."},
-			"excludeRoots": obj{"type": "boolean", "default": false, "description": "Exclude confirmed record roots before paging a CRM calendar window."},
+			"excludeRoots": obj{"type": "boolean", "default": false, "description": "Exclude confirmed record roots before paging a CRM calendar window or its unscheduled backlog (start isNull)."},
 			"deadlineWeek": obj{"type": "boolean", "default": false, "description": "Within the selected scope include only readable deadlines in the local week or explicitly empty deadlines."},
 			"from":         obj{"type": "string", "format": "date-time", "description": "Inclusive schedule range start. Supply with to, except in today and week."},
 			"to":           obj{"type": "string", "format": "date-time", "description": "Exclusive schedule range end."},

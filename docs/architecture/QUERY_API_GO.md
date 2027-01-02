@@ -248,6 +248,8 @@ For a card or schema, append `?relatedFields=buyer.phone,buyer.office.city` to `
 
 ## Saved views
 
+[System objects](GO_METADATA.md#object-types) cannot host ordinary named views. The [validator](../../mp-backend/internal/postgres/views_access.go) keeps task board bindings, task tabs and smart filters for tasks and the dedicated administration directories. Directory table bindings remain available. Existing incompatible definitions stay stored and are omitted from the visible list. Query and relation permissions still apply independently.
+
 A saved view holds the criteria for a repeatable selection and optional table settings for one object. Both APIs use the following paths under `/api/web` or `/api/v1`. Every operation requires read access to the object. A reader can manage personal views even when they cannot edit the records.
 
 For `contains` and `notContains` on [tags](FIELD_VALUES_GO.md#system-tags), v1 accepts a known name or translation and returns the current base name. [Saved predicates](../../mp-backend/internal/postgres/views_access.go) store internal keys, so a rename preserves the selection. An unknown name on save returns HTTP 400 without creating a tag. If a referenced tag was deleted, v1 omits the view and its preference references to avoid disclosing a key or silently widening the filter. The browser continues to use the stored keys.

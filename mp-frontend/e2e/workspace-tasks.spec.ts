@@ -245,6 +245,7 @@ for (const mode of ['light', 'dark']) test('task boards share favorite filters w
 })
 
 test('opening a service-only task keeps All tasks mounted and reads its filter catalog once', async ({ page, iam }) => {
+  iam.preferences = { mode: 'light' }
   iam.state = 'authenticated'
   await page.setViewportSize({ width: 1650, height: 900 })
   const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
@@ -374,7 +375,7 @@ test('opening a service-only task keeps All tasks mounted and reads its filter c
   await expect(tag).toHaveCSS('height', '24px')
   await expect(tag).toHaveCSS('font-size', '12px')
   await expect(tag).toHaveCSS('--color-control-accent', '#16a34a')
-  await expect(contact).toHaveCSS('color', await tag.evaluate(el => getComputedStyle(el).color))
+  await expect(contact).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await contact.click()
   await expect(page).toHaveURL('/crm/Deal/record/' + deal.id)
   const linked = page.getByRole('dialog')
@@ -517,7 +518,9 @@ for (const mode of ['light', 'dark']) test('task sections keep completed rows an
   const color = (item: Locator) => item.evaluate(node => getComputedStyle(node).color)
   expect(await background(row('Draft'))).not.toBe(await background(row('Print')))
   expect(await background(row('Sketch'))).toBe(await background(row('Draft')))
-  expect(await color(button('Draft'))).not.toBe(await color(button('Print')))
+  expect(await color(button('Print'))).toBe('oklch(0.623 0.214 259.815)')
+  expect(await color(button('Draft'))).toBe(await color(button('Print')))
+  await expect(button('Draft')).toHaveCSS('text-decoration-line', 'line-through')
   expect(await color(button('Sketch'))).toBe(await color(button('Draft')))
   const mark = (name: string) => row(name).getByRole('checkbox').locator(':scope > span')
   expect(await background(mark('Draft'))).toBe(await background(mark('Sketch')))
@@ -2803,6 +2806,7 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
     scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, items: [], sources: [{}],
   } }))
+  await page.route('**/api/web/records/Task/query', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/tasks/all')
   const request = page.waitForRequest('**/api/web/presentation/calendar')
   await page.getByRole('button', { name: 'View options' }).click()
@@ -2816,6 +2820,9 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-shell=filters]').getByRole('button', { name: 'Next day' })).toBeVisible()
   await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
+  await page.getByRole('button', { name: 'Calendar actions' }).click()
+  await page.getByRole('menuitem', { name: 'Arrange tasks' }).click()
+  await expect(page.getByRole('complementary', { name: 'Arrange tasks' })).toBeVisible()
 })
 
 test('the task menu creates a private list, separates CRM actions and applies the week setting', async ({ page, iam }) => {

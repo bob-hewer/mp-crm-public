@@ -80,7 +80,7 @@ export function useCommentDraft(post: (comment: CardComment) => void | Promise<v
 
 export type Discussion = { messages: CardComment[]; composer: ReturnType<typeof useCommentDraft> }
 
-const prose = `${documentClasses} min-w-0 wrap-anywhere whitespace-pre-wrap outline-none [&_a]:crm-link`
+const prose = `${documentClasses} min-w-0 wrap-anywhere whitespace-pre-wrap outline-none`
 
 const commentKit = StarterKit.configure({
   trailingNode: false, link: { openOnClick: false, isAllowedUri: commentLinkAllowed }, underline: false,

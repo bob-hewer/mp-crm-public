@@ -73,11 +73,33 @@ func (v *viewValidator) builtin(key string) ([]records.Ref, error) {
 	return nil, records.ErrInvalid
 }
 
+// Dedicated task tabs and administration directories persist their own
+// selections. They do not turn a service into an ordinary CRM view source.
+func (t *recordTx) supportsViews(object string) bool {
+	return t.cat.ObjectType(object) != metadata.SystemObject || object == "Task" || !t.cat.ObjectUse(object).ServiceOnly
+}
+
 func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
 	t := v.tx
+	if t.cat.ObjectType(v.object) == metadata.SystemObject {
+		if !t.supportsViews(v.object) {
+			return nil, records.ErrInvalid
+		}
+		if v.object == "Task" {
+			if !spec.SmartFilter && spec.TaskBoard == "" && !strings.HasPrefix(spec.Builtin, "task:") {
+				return nil, records.ErrInvalid
+			}
+		} else if spec.Builtin != "table" && !spec.SmartFilter {
+			// Older directory tables store their column layout without a
+			// builtin key. Keep personal layouts usable during system transfer.
+			if spec.Builtin != "" || spec.Scope != records.PersonalView || len(spec.Columns) == 0 || len(spec.Filter) != 0 || len(spec.Display) != 0 {
+				return nil, records.ErrInvalid
+			}
+		}
+	}
 	if len(spec.Columns) > 0 && v.attrs == nil {
 		v.attrs = make(map[string][]metadata.Attribute)
 		v.columns = make(map[string]bool)

@@ -324,6 +324,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	}); err != nil {
 		return nil, err
 	}
+	if err := o.validateTypeFields(); err != nil {
+		return nil, err
+	}
 	byKey := map[string]Attribute{}
 	for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
 		field := o.Fields[key]

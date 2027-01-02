@@ -56,6 +56,7 @@ function usePreferenceLabels(dark: boolean, locale: InterfaceLocale) {
   const text = useLabels(locale)
   const shell = useShellLabels(locale)
   const fields: Record<string, string> = {
+    linkColor: label('linkColor'),
     'light.roles.primary': label('accentColor') + ' · ' + text('light'),
     'dark.roles.primary': label('accentColor') + ' · ' + text('dark'),
     mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),

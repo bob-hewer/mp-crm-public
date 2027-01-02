@@ -11,6 +11,7 @@ const neutral = z.enum(palettes)
 const shade = z.enum(shades)
 const binding = z.union([z.object({ role: z.enum(colorRoles), shade }), z.object({ palette, shade })])
 const keys = new Set([
+  'linkColor',
   ...sizeKeys.map(key => 'sizes.' + key),
   ...schemes.flatMap(mode => [
     ...colorRoles.map(key => mode + '.roles.' + key),
@@ -35,6 +36,7 @@ export function resolveShell(snapshot?: ThemeSnapshot, accent?: Tone['palette'])
     return fallback
   }
   const shell = structuredClone(initialShell)
+  shell.linkColor = read('linkColor', palette, 'blue')
   // Resolve parents first. Changing their dimensions also constrains child
   // buttons and icons without writing inferred sizes into the document.
   for (const key of sizeKeys) {

@@ -91,6 +91,7 @@
   "settings.backup": "Backups",
   "settings.jobs": "Background jobs",
   "settings.audit": "Audit log",
+  "settings.linkColor": "Link color",
   "settings.accentColor": "Accent color",
   "settings.customize": "Customize appearance",
   "settings.browserDefault": "Use browser settings",

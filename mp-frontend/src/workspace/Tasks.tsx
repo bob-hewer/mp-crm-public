@@ -61,6 +61,7 @@ const Calendar = lazy(() => import('./Calendar').then(module => ({ default: modu
 const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
 
 type Props = {
+  taskList?: { label: string; color?: string }
   dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
   smart?: TaskSmartSelection
   assignments?: ReactNode; weekStart?: WeekStart
@@ -69,7 +70,7 @@ type Props = {
   renderCreateAction?: (preset?: RecordValues, source?: 'board') => ReactNode
   createAt?: (values: RecordValues) => void
 }
-export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
+export function Tasks({ dark, csrfToken, taskList, scope, smart, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -353,9 +354,6 @@ export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalo
       { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor, onClick: () => showListSettings(true) },
       { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
     ] : [],
-    selected === 'calendar' && viewFilter && !filterBlock ? [{
-      id: 'settings', label: t('viewSettings'), icon: <IconSettings />, onClick: () => setConfigure(filterKey),
-    }] : [],
     boardModel && boardSelection && !filterBlock ? [{ id: 'fields', content: <BoardVisibleFields
       dark={dark} schema={boardModel} groupBy={boardGroup}
       extra={boardSettings.extra ?? (usesPresentation ? undefined : [scheduleKey(boardModel) ?? 'deadline'])}
@@ -447,9 +445,9 @@ export function Tasks({ dark, csrfToken, scope, smart, open, assignments, catalo
             order={sort} updateSettings={updateBoard}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? filterBlock ??
-              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
+              <Calendar taskList={taskList} preferences={preferences} dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
                 createAt={canCreate && createAt ? values => createAt({ ...initial, ...values }) : undefined}
-                settingsOpen={configure === filterKey} onCloseSettings={() => setConfigure(undefined)} viewFilter={viewFilter}
+                viewFilter={viewFilter}
                 updateSettings={patch => personal.update('calendar', patch)}
                 calendarKey={'tasks.' + scope} taskScope={scope} criteria={criteria} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}

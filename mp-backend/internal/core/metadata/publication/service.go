@@ -3,6 +3,7 @@ package publication
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -191,6 +192,18 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
 	}
+	// Seed an editable directory only on clean installs. An import or a
+	// later publication must never replace or recreate a user's directory.
+	if firstAllowed && src.database && src.accepted == "" && len(src.observed) == 0 && !c.HasRecordObject("Contact") && !c.HasRecordObject("Contacts") {
+		if changes.Objects == nil {
+			changes.Objects = map[string]json.RawMessage{}
+		}
+		changes.Objects["Contact"] = json.RawMessage(metadata.InitialContact)
+		c, err = src.candidate(changes)
+		if err != nil {
+			return nil, err
+		}
+	}
 	c, err = src.completeInverses(c, nil, &changes)
 	if err != nil {
 		return nil, err
@@ -228,7 +241,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 			newObjects[name] = src.prior[metadata.ObjectACLPath(name)] == nil
 		} else if firstAllowed || src.prior != nil {
 			file := "definition/objects/" + name + ".json"
-			newObjects[name] = src.observed[file] != nil && src.prior[file] == nil
+			newObjects[name] = (src.observed[file] != nil || changes.Objects[name] != nil) && src.prior[file] == nil
 		}
 		if !newObjects[name] {
 			delete(newObjects, name)

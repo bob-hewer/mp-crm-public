@@ -343,8 +343,17 @@ export const relation = z.object({
 
 const reserved = ['id', 'tags', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
 
+export const standardLinkKeys = {
+  teamEnabled: ['team', 'teamIds', 'teamNames'],
+  contactEnabled: ['contact', 'contactId', 'contactName', 'contactParentType'],
+  contactsEnabled: ['contacts', 'contactsIds', 'contactsNames', 'contactsParentTypes'],
+}
+
 export function existingFieldKeys(source: Definition, item?: ObjectSummary) {
-  return new Set([...reserved, ...Object.keys(source.fields ?? {}), ...item?.fields?.map(field => field.key) ?? []])
+  // Reserve generated keys only on objects that opt in. Existing custom
+  // fields with these names remain ordinary editable fields.
+  const links = Object.entries(standardLinkKeys).flatMap(([setting, keys]) => source.settings?.[setting] === true ? keys : [])
+  return new Set([...reserved, ...links, ...Object.keys(source.fields ?? {}), ...item?.fields?.map(field => field.key) ?? []])
 }
 
 export function newField() {
@@ -512,7 +521,7 @@ export function compileFields(source: Definition, label: string | undefined, add
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
 }
 
-export function boardFieldAvailable({ settings }: FieldDefinition) {
+function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
 }
@@ -521,14 +530,13 @@ export function canGroupBoard(field: FieldDefinition) {
   return boardFieldAvailable(field) && field.type === 'enum'
 }
 
-export function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
-  const type = summary?.program?.result ?? summary?.attributes?.find(attr => attr.role === 'value')?.kind ?? field?.type
-  if (field?.type === 'currency' && !field.settings?.currency) return ['count']
+function boardTotalOperations({ type, settings }: FieldDefinition) {
+  if (type === 'currency' && !settings?.currency) return ['count']
   if (type && ['integer', 'decimal', 'duration', 'currency'].includes(type)) {
     return ['sum', 'avg', 'min', 'max', 'count']
   }
   if (type === 'date' || type === 'datetime') return ['min', 'max', 'count']
-  if (summary || type && ['text', 'short_text', 'long_text', 'email', 'phone', 'url', 'enum', 'boolean', 'uuid', 'auto_number'].includes(type)) return ['count']
+  if (type && ['text', 'short_text', 'long_text', 'email', 'phone', 'url', 'enum', 'boolean', 'uuid', 'auto_number'].includes(type)) return ['count']
   return []
 }
 

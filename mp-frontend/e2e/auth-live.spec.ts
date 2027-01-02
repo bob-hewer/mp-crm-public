@@ -866,8 +866,12 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await saveDraft()
   const copy = new URL(page.url()).pathname.split('/').at(-1)!
   expect(copy).not.toBe(key)
+  // Leave the editor before subscribing so its in-flight read cannot
+  // satisfy the assertion for the persisted copy on the next page.
+  const copyURL = page.url()
+  await page.goto('about:blank')
   const read = page.waitForResponse('**/api/web/admin/workflows/' + copy)
-  await page.reload()
+  await page.goto(copyURL)
   expect(await (await read).json()).toMatchObject({ published: 0, definition: {
     label: 'Review copy', nodes: { http: { http: { body: { draft: { kind: 'json', source: '' } } } } },
   } })
@@ -1153,7 +1157,10 @@ if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync acr
   const general = await page.context().newPage()
   const duration = (tab: Page) => tab.getByRole('combobox', { name: /^(Default duration|Длительность по умолчанию)$/ })
   const step = (tab: Page) => tab.getByRole('combobox', { name: /^(Resize step|Шаг растяжки)$/ })
-  const open = page.getByRole('button', { name: /^(Calendar settings|Настройки календаря)$/ })
+  async function openSettings() {
+    await page.getByRole('button', { name: /^(Calendar actions|Действия календаря)$/ }).click()
+    await page.getByRole('menuitem', { name: /^(Calendar settings|Настройки календаря)$/ }).click()
+  }
   async function save(tab: Page, button: RegExp, expected: number[]) {
     const response = tab.waitForResponse('**/api/web/admin/workspace')
     await tab.getByRole('button', { name: button }).click()
@@ -1166,7 +1173,7 @@ if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync acr
   await general.goto('/crm/general')
   await expect(step(general)).toHaveText(/^15 (min|мин)$/)
   await page.goto('/crm/calendar')
-  await open.click()
+  await openSettings()
   await duration(page).click()
   await page.getByRole('option', { name: /^45 (min|мин)$/ }).click()
   await save(page, /^(Apply|Применить)$/, [15, 45])
@@ -1175,10 +1182,10 @@ if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync acr
   await general.getByRole('option', { name: /^10 (min|мин)$/ }).click()
   await expect(duration(general)).toHaveText(/^50 (min|мин)$/)
   await save(general, /^(Save|Сохранить)$/, [10, 50])
-  await open.click()
+  await openSettings()
   await expect(duration(page)).toHaveText(/^50 (min|мин)$/)
   await page.reload()
-  await open.click()
+  await openSettings()
   await expect(step(page)).toHaveText(/^10 (min|мин)$/)
   await expect(duration(page)).toHaveText(/^50 (min|мин)$/)
   await step(page).click()

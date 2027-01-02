@@ -22,8 +22,8 @@ type Props = Context & {
   optionValues?: Settings[string][]
 }
 
-export function Predicate({ object, owner, dark, csrfToken, label, value, change, editability }: Context & {
-  owner?: string; editability?: boolean
+export function Predicate({ object, owner, dark, csrfToken, label, value, change, editability, tagEditingOnly }: Context & {
+  owner?: string; editability?: boolean; tagEditingOnly?: boolean
   label: string; value?: Settings[string]; change: (next?: Settings[]) => void
 }) {
   const subject = useSubject()
@@ -47,7 +47,7 @@ export function Predicate({ object, owner, dark, csrfToken, label, value, change
   }
   return <>
     <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : schema}
-      sourceSchema={source.data} label={label} value={terms}
+      sourceSchema={source.data} label={label} value={terms} tagEditingOnly={tagEditingOnly}
       change={next => change(link ? [...next ?? [], link] : next)} />
     {owner && <div className="grid gap-2">
       <LinkPath dark={dark} object={owner} path={path} allowMany change={key => match(key, candidate)} />

@@ -272,11 +272,19 @@ func (c *Catalog) ApplyGeneratedFields(objects map[string]json.RawMessage, hasVa
 			}
 			changed = changed || update
 		}
+		links, err := c.applyStandardLinks(name, doc)
+		if err != nil {
+			return AtObjectSource(name, err)
+		}
 		calendar, err := c.applyCalendarSwitch(name, doc, hasValues)
 		if err != nil {
 			return AtObjectSource(name, err)
 		}
-		if changed || calendar {
+		typed, err := c.applyObjectType(name, doc)
+		if err != nil {
+			return AtObjectSource(name, err)
+		}
+		if changed || links || calendar || typed {
 			objects[name], err = json.Marshal(doc)
 			if err != nil {
 				return err

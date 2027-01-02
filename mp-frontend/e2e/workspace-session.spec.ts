@@ -280,6 +280,28 @@ test('About opens from the rail for a regular user and returns focus without lea
   await expect(page).toHaveURL('/crm/profile')
 })
 
+test('link palette reaches dialogs and neutral uses the text tone in each scheme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  for (const mode of ['light', 'dark']) {
+    for (const linkColor of ['neutral', 'red']) {
+      iam.preferences = { mode, linkColor, locale: 'ru', [mode + '.roles.primary']: 'green' }
+      await page.goto('/crm')
+      await page.getByRole('button', { name: 'О программе' }).click()
+      const link = page.getByRole('dialog').getByRole('link').first()
+      const expected = linkColor === 'neutral' ? (mode === 'dark' ? 'neutral-50' : 'neutral-950')
+        : 'red-500'
+      await expect(link).toHaveCSS('color', await link.evaluate((el, key) => {
+        const sample = document.createElement('span')
+        sample.style.color = 'var(--color-' + key + ')'
+        el.append(sample)
+        const value = getComputedStyle(sample).color
+        sample.remove()
+        return value
+      }, expected))
+    }
+  }
+})
+
 test('About keeps the project links on one desktop row and reachable on narrow screens', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }
@@ -294,6 +316,7 @@ test('About keeps the project links on one desktop row and reachable on narrow s
   await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
   await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
   for (const link of await links.all()) {
+    await expect(link).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   }
@@ -788,6 +811,49 @@ test('an administrator edits phone defaults in General and finds currency settin
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
 })
 
+test('appearance tabs stay readable across both application and preview schemes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const panel = page.locator('[data-slot=collapsible-content]')
+  const rows = panel.getByRole('tablist')
+  for (const mode of ['light', 'dark']) {
+    iam.preferences = { mode }
+    await page.goto('/crm/preferences')
+    await page.getByRole('button', { name: 'Настроить оформление' }).click()
+    for (const [scheme, name] of [['light', 'Светлая тема'], ['dark', 'Тёмная тема']]) {
+      await page.getByRole('button', { name, exact: true }).click()
+      await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', scheme)
+      await expect(rows).toHaveCount(2)
+      for (const row of await rows.all()) {
+        const idle = row.getByRole('tab', { selected: false }).first()
+        await idle.hover()
+        const contrast = () => row.evaluate(list => {
+          const pixel = document.createElement('canvas').getContext('2d')!
+          function luminance(color: string) {
+            pixel.fillStyle = color
+            pixel.fillRect(0, 0, 1, 1)
+            const [r, g, b] = Array.from(pixel.getImageData(0, 0, 1, 1).data, value => {
+              const channel = value / 255
+              return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+            })
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+          }
+          return Math.min(...Array.from(list.querySelectorAll('[role=tab]'), tab => {
+            const surface = tab.getAttribute('aria-selected') === 'true' ? list.querySelector('[data-tab-pill]')! : tab.parentElement!
+            luminance(getComputedStyle(list).backgroundColor)
+            const fill = luminance(getComputedStyle(surface).backgroundColor)
+            const ink = luminance(getComputedStyle(tab).color)
+            return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05)
+          }))
+        })
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5)
+        await idle.focus()
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
+})
+
 test('appearance previews the live shell, cancels and saves only personal changes for the selected scheme', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', 'sizes.menu': 340, 'other.theme': true }
@@ -910,6 +976,19 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await expect.poll(() => iam.preferences).toEqual({ 'other.theme': true, 'light.roles.primary': 'emerald', 'dark.roles.primary': 'emerald' })
   await page.reload()
   await expect(accent).toHaveText('emerald')
+  const links = page.getByRole('button', { name: 'Цвет ссылок', exact: true })
+  await expect(links).toHaveText('blue')
+  expect((await links.boundingBox())!.y).toBeGreaterThan((await accent.boundingBox())!.y)
+  for (const name of ['red', 'neutral']) {
+    await links.click()
+    await page.getByRole('group', { name: 'Цвета' }).getByRole('button', { name, exact: true }).click()
+    await expect.poll(() => iam.preferences).toMatchObject({ linkColor: name, 'light.roles.primary': 'emerald' })
+  }
+  await page.reload()
+  await expect(links).toHaveText('neutral')
+  await page.getByRole('button', { name: 'Сбросить · Цвет ссылок' }).click()
+  await expect(links).toHaveText('blue')
+  expect((await links.boundingBox())!.y).toBeGreaterThan((await accent.boundingBox())!.y)
   const palette = () => page.getByTestId('work-area').evaluate(area => {
     const style = getComputedStyle(area)
     const primary = style.getPropertyValue('--primary').trim()

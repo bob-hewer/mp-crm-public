@@ -553,7 +553,7 @@ test('object color autosaves, recovers from rejected and transient edits and sur
   await russianManager(page)
   let version = revision
   let attempts = 0
-  let document = { settings: { label: 'Deal', color: 'sky', icon: 'star' },
+  let document = { settings: { label: 'Deal', color: 'sky', icon: 'star', kanbanEnabled: false, kanbanColorColumns: false },
     fields: { code: { type: 'short_text', settings: { hidden: true } } } }
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: version, items: [{ ...object, color: document.settings.color, icon: document.settings.icon }],
@@ -583,6 +583,7 @@ test('object color autosaves, recovers from rejected and transient edits and sur
   const color = page.getByRole('button', { name: 'Выбрать цвет', exact: true })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   await expect(color).toHaveAttribute('aria-description', 'sky')
+  await expect(page.getByRole('button', { name: 'Настройки канбана по умолчанию' })).toHaveCount(0)
   await color.click()
   await page.getByRole('button', { name: 'emerald', exact: true }).click()
   await expect(page.getByRole('button', { name: /^(Предпросмотр|Опубликовать)$/ })).toHaveCount(0)
@@ -1162,7 +1163,8 @@ test('unavailable Kanban and analytics keep the view tabs and retry only the fai
   await expect(dialog.getByRole('link', { name: 'Acme' })).toBeVisible()
 })
 
-test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
+test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page, iam }) => {
+  iam.preferences = { mode: 'light' }
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
   let blocked = true
@@ -1229,6 +1231,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   const won = page.getByRole('region', { name: 'Won', exact: true })
   const title = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
   const body = page.locator('body')
+  await expect(title).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await title.hover()
   await page.mouse.down()
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
@@ -1279,7 +1282,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   } finally { resolveRead() }
   await expect(page.getByRole('alert')).toHaveText('The transition conditions are not met.')
   const reason = page.getByRole('alert').getByRole('button', { name: 'The transition conditions are not met.' })
-  await expect(reason).toHaveCSS('color', await page.getByRole('alert').evaluate(node => getComputedStyle(node).color))
+  await expect(reason).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(row.version).toBe(1)
   blocked = false
@@ -3821,3 +3824,29 @@ for (const locale of ['ru', 'en']) {
     expect(kept).toEqual([[], keys, []])
   })
 }
+
+test('changing object type preserves independent capabilities and survives reload', async ({ page }) => {
+  const document = { settings: { label: 'Deal', tasksEnabled: true, calendarEnabled: true },
+    fields: { code: { type: 'short_text' } } }
+  const entry = savedDealEntry(document)
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: document }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [{ ...entry, properties: [...entry.properties,
+      { path: '/settings/objectType', editable: true, value: 'basic', declaration: { choices: ['basic', 'contact', 'catalog'] } }] }],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const type = page.getByRole('combobox', { name: 'Object type' })
+  await expect(type).toHaveText('Basic')
+  const saved = await saveDeal(page, { change: async () => {
+    await type.click()
+    await expect(page.getByRole('option', { name: 'System' })).toHaveCount(0)
+    await page.getByRole('option', { name: 'Catalog', exact: true }).click()
+  } })
+  expect(saved.settings).toEqual({ ...document.settings, objectType: 'catalog' })
+  expect(saved.fields).toEqual(document.fields)
+  await page.reload()
+  await expect(type).toHaveText('Catalog')
+})

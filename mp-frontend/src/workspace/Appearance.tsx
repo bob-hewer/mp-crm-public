@@ -199,24 +199,31 @@ export function Appearance({ general, appearance, accent }: Props) {
   </Collapsible>
   const saveCollapsed = !mode && dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>
   if (!general) {
-    const key = label('accentColor')
-    const selected = resolveShell(snapshot, accent).roles[dark ? 'dark' : 'light'].primary
-    const palette = themePalettes.find(name => name === selected)
-    const setAccent = (value?: Tone['palette']) => appearance.autosave.edit({
-      'light.roles.primary': value, 'dark.roles.primary': value,
-    })
-    const inherited = !schemes.some(scheme => Object.hasOwn(base.values, scheme + '.roles.primary'))
-    return <>
-      {error}
-      <div ref={target('accentColor')} className="flex flex-wrap items-center gap-2" inert={!!mode || dirty || saving || !!issue}>
+    const resolved = resolveShell(snapshot, accent)
+    const scheme = dark ? 'dark' : 'light'
+    const picker = (id: 'accentColor' | 'linkColor', selected: Tone['palette'], keys: string[]) => {
+      const key = label(id)
+      const palette = themePalettes.find(name => name === selected)
+      const change = (value?: Tone['palette']) => appearance.autosave.edit(Object.fromEntries(keys.map(k => [k, value])))
+      const inherited = !keys.some(k => Object.hasOwn(base.values, k))
+      const swatch = id === 'linkColor' && selected === 'neutral'
+        ? color(shellColors(resolved, scheme).text) : color({ palette: selected, shade: '500' })
+      return <div ref={target(id)} className="flex flex-wrap items-center gap-2">
         <span className="me-auto">{key}</span>
-        <ColorPicker dark={dark} value={selected} onChange={setAccent} trigger={
+        <ColorPicker dark={dark} value={selected} onChange={change} trigger={
           <ButtonControl appearance={action} aria-label={key} className="capitalize"
             label={palette ? colorName(palette) : selected} trailing={<IconChevronDown />}
-            leading={<span className="size-3 rounded-sm" style={{ backgroundColor: color({ palette: selected, shade: '500' }) }} />} />
+            leading={<span className="size-3 rounded-sm" style={{ backgroundColor: swatch }} />} />
         } />
         <ButtonControl label={label('reset') + ' · ' + key} iconOnly leading={<IconRestore />} appearance={action}
-          disabled={inherited} onClick={() => setAccent()} />
+          disabled={inherited} onClick={() => change()} />
+      </div>
+    }
+    return <>
+      {error}
+      <div className="grid gap-3" inert={!!mode || dirty || saving || !!issue}>
+        {picker('accentColor', resolved.roles[scheme].primary, schemes.map(mode => mode + '.roles.primary'))}
+        {picker('linkColor', resolved.linkColor ?? 'blue', ['linkColor'])}
       </div>
       {customize}
       {saveCollapsed}

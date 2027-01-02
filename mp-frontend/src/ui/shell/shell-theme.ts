@@ -100,7 +100,6 @@ function baseTones(dark: boolean) {
     crumb: primary('500'),
     updateDot: primary('500'),
     avatar: primary('500'),
-    recordLink: primary('500'),
     recordHeader: neutral(dark ? '800' : '100'),
     recordHeaderInk: neutral(dark ? '300' : '700'),
     recordRow: surface,
@@ -148,6 +147,7 @@ function tones(dark: boolean) {
 }
 
 export type ShellSettingsValue = {
+  linkColor?: Tone['palette']
   sizes: Sizes
   roles: Record<Mode, RolePalettes>
   colors: Record<Mode, ReturnType<typeof tones>>
@@ -204,6 +204,9 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const { page, surface, text, muted, divider, ...bindings } = colors
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
+  const link = settings.linkColor ?? 'blue'
+  tokens['--record-link'] = link === 'neutral' ? color(text) : color({ palette: link, shade: '500' })
+  if (link === 'neutral') tokens['--record-link-hover'] = color(text)
   for (const role of colorRoles) {
     tokens['--color-role-' + role] = color({ palette: settings.roles[colorScheme][role], shade: '500' })
   }
@@ -272,7 +275,7 @@ const groups = [
   {
     label: 'records',
     sizes: [],
-    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort', 'recordLink'],
+    colors: ['recordHeader', 'recordHeaderInk', 'recordRow', 'recordInk', 'recordHover', 'recordDivider', 'recordSelection', 'recordSort'],
   },
 ] as const
 export const groupsByTab = {

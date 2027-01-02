@@ -753,6 +753,60 @@ test('card opening matrix publishes independent settings and restores them on re
   await expect(modes).toHaveText([dialog, panel, panel, dialog, panel, dialog, dialog, panel])
 })
 
+test('team and contact switches use only selected contact object types independently of the assignee', async ({ page }) => {
+  const objects = ['Person', 'Company', 'Private', 'Project'].map(key => ({
+    ...savedDealEntry({ settings: { label: key, objectType: key === 'Project' ? 'basic' : 'contact' } }), key,
+  }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: ['User', 'Person', 'Company', 'Project'], objects, fieldTypes: [],
+  } }))
+  await page.goto('/crm/settings/new')
+  await page.getByRole('textbox', { name: 'Object key', exact: true }).fill('Deal')
+  await page.getByRole('textbox', { name: 'Singular name', exact: true }).fill('Deal')
+  const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
+  await expect(toggle('Contact')).toBeDisabled()
+  await expect(toggle('In lists')).toHaveCount(0)
+  await expect(toggle('In relations')).toHaveCount(0)
+  for (const [a, b] of [['Assignee', 'Team'], ['Contact', 'Contacts']]) {
+    const left = await toggle(a).boundingBox()
+    const right = await toggle(b).boundingBox()
+    expect(left!.y).toBeCloseTo(right!.y, 0)
+    expect(left!.x).toBeLessThan(right!.x)
+  }
+  await toggle('Team').click()
+  await expect(toggle('Assignee')).not.toBeChecked()
+  await page.getByRole('combobox', { name: 'Contact objects' }).click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await page.getByRole('option', { name: 'Person' }).click()
+  await page.keyboard.press('Escape')
+  await toggle('Contacts').click()
+  await expect(toggle('Contact')).not.toBeChecked()
+  await toggle('Contact').click()
+  const { settings } = await saveDeal(page)
+  expect(settings).toMatchObject({ teamEnabled: true, contactEnabled: true, contactsEnabled: true, contactTargets: ['Person'] })
+})
+
+test('existing custom fields block only the conflicting switch and disabled links retain their targets', async ({ page }) => {
+  const document = { settings: { label: 'Deal', contactsEnabled: false, contactTargets: ['Person'] },
+    fields: { contacts: { type: 'parent_many', settings: { hidden: true } }, teamIds: { type: 'short_text' } } }
+  const entry = savedDealEntry(document)
+  const person = { ...savedDealEntry({ settings: { objectType: 'contact' } }), key: 'Person' }
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: document }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: ['User', 'Person'], fieldTypes: [], objects: [person, { ...entry, properties: [
+      ...entry.properties, { path: '/settings/teamEnabled', editable: true },
+    ] }],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  await expect(page.getByRole('switch', { name: 'Team', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: /Remove.*Person/ })).toHaveCount(0)
+  const saved = await saveDeal(page, { change: () => page.getByRole('switch', { name: 'Contacts', exact: true }).click() })
+  expect(saved.settings).toMatchObject({ contactsEnabled: true, contactTargets: ['Person'] })
+  expect(saved.fields.teamIds).toEqual(document.fields.teamIds)
+})
+
 test('ownership and calendar switches are independent and reserve their field keys', async ({ page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,

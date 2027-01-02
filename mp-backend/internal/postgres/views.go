@@ -21,6 +21,7 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 		if err != nil {
 			return err
 		}
+		write = write && t.supportsViews(object)
 		list.CanCreatePersonal = write
 		list.CanCreateShared = write && t.decisions[object].Admin
 		list.Items, err = t.listViews(object, write, nil, &list.Unavailable)

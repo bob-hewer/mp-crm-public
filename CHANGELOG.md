@@ -2,6 +2,25 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Added
+
+- Choose Basic, Contact or Catalog in object settings. Catalog records can be categorized. Switching away and back restores their categories.
+
+- Arrange events, tasks and bookings in the right panel of each calendar. Timed drops use the configured duration. Returning a booking asks for confirmation before releasing resources.
+- Find general settings, sections and special relations in separate groups. Clean installations include an editable Contacts directory. Existing Contact directories inherit the contact type unless explicitly configured.
+
+### Changed
+
+- The global calendar reads schedule fields directly from object metadata. Personal source visibility and display preferences remain available.
+- Configure Kanban in each board’s settings. Existing boards retain inherited settings when a view has no override.
+
+### Fixed
+
+- Enable Team separately from Assignee and Group. Link people and organizations through Contact and Contacts. The primary contact comes first in the list.
+- Choose a link color independently of the accent. Blue is the default and Neutral follows the text color. Both rows of appearance settings tabs remain readable when the preview and application use different themes.
+
 ## 0.1.0-beta.1
 
 This pre-release is intended for functional testing on an isolated installation.

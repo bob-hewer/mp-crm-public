@@ -104,7 +104,11 @@ case $1 in
         # application tests, even through database-wide LISTEN channels.
         docker exec "$pg" createdb -U postgres -O "$DB_USER" fixture_cli
         DB_NAME=fixture_cli run_tests ./cmd -services
-        run_tests ./internal/app
+        # Transfer tests bootstrap multiple complete installations. Keep
+        # both sets in this job with the same race and timeout guards.
+        transfers='^TestSystemTransfer'
+        run_tests -skip "$transfers" ./internal/app
+        run_tests -run "$transfers" ./internal/app
         ;;
     postgres)
         # Partition top-level tests, never subtests. Check the actual run so

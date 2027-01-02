@@ -12,6 +12,7 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
+	"objectType":            {Kind: "text", Choices: []string{string(BasicObject), string(ContactObject), string(CatalogObject)}},
 	"openCard":              {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"createCard":            {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"openRelatedCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
@@ -21,6 +22,10 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"openBoardCard":         {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"createBoardCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"assigneeEnabled":       {Kind: "boolean"},
+	"teamEnabled":           {Kind: "boolean"},
+	"contactEnabled":        {Kind: "boolean"},
+	"contactsEnabled":       {Kind: "boolean"},
+	"contactTargets":        {Kind: "textList"},
 	"groupEnabled":          {Kind: "boolean"},
 	"tasksEnabled":          {Kind: "boolean"},
 	"historyEnabled":        {Kind: "boolean"},
@@ -222,6 +227,16 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 	for name, decl := range baseObjectSettings {
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
+		}
+		if name == "objectType" && !c.InstanceObject(object) {
+			decl.Choices = []string{string(c.ObjectType(object))}
+		}
+		if name == "contactTargets" {
+			for _, key := range c.RelationTargetCandidates() {
+				if c.ObjectType(key) == ContactObject && c.ObjectAccess(key).Visible {
+					decl.Choices = append(decl.Choices, key)
+				}
+			}
 		}
 		if objectFieldSetting(name) || name == "searchFields" {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {

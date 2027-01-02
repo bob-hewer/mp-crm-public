@@ -246,7 +246,18 @@ func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
 	if c.ObjectDeleted(object) {
 		return SettingAccess{Visible: path == "/settings/deleted" && c.ObjectAccess(object).Visible}
 	}
-	if path == "/settings/deleted" || path == "/settings/assigneeEnabled" || path == "/settings/groupEnabled" {
+	for _, f := range objectTypeFields {
+		if path == "/settings/"+f.binding {
+			return SettingAccess{Visible: c.ObjectAccess(object).Open && c.definitions.Objects[object].Settings[f.binding] != nil}
+		}
+	}
+	if path == "/settings/objectType" {
+		if !c.InstanceObject(object) {
+			return SettingAccess{Visible: c.ObjectAccess(object).Open}
+		}
+		path = "/settings/archived"
+	}
+	if path == "/settings/deleted" || path == "/settings/assigneeEnabled" || path == "/settings/groupEnabled" || linkSetting(strings.TrimPrefix(path, "/settings/")) {
 		if !c.InstanceObject(object) {
 			return SettingAccess{}
 		}
@@ -277,6 +288,15 @@ func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 		return SettingAccess{Visible: fieldKeyVisible(local, typ)}
 	}
 	access := nodeSetting(local, path).intersect(wholeProperty(typ.Settings, path, typ.SettingDefault))
+	if c.definitions.Objects[object].standardLink(field) {
+		if strings.HasPrefix(path, "/relation/") {
+			return SettingAccess{}
+		}
+		switch path {
+		case "/type", "/relation", "/settings/hidden", "/settings/archived", "/settings/deleted":
+			access.Editable = false
+		}
+	}
 	switch path {
 	case "/settings/descriptionEnabled":
 		access = access.intersect(c.FieldSetting(object, field, "/settings/description"))
@@ -288,6 +308,9 @@ func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 	}
 	switch path {
 	case "/type", "/settings/hidden", "/settings/archived", "/settings/deleted":
+		if c.definitions.Objects[object].typeField(field) {
+			access.Editable = false
+		}
 		s := c.TaskSchedule(object)
 		switch field {
 		case s.Start, s.End, s.AllDay, s.Duration, s.Deadline:

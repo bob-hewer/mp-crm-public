@@ -49,6 +49,9 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	if err := fresh.LoadAccepted(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if fresh.Snapshot().ObjectType("Contact") != metadata.ContactObject || !fresh.Snapshot().InstanceObject("Contact") {
+		t.Fatal("missing editable contact directory after restart")
+	}
 	if fresh.Snapshot().Digest() != digest {
 		t.Fatal("stale revision")
 	}

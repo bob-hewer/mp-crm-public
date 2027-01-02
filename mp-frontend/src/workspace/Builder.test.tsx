@@ -606,6 +606,11 @@ it('creates one translated title and requests the standard calendar when tasks a
     Response.json({ revision: candidate }), undefined, {}, 'ru')
   await input('Ключ объекта', 'Order')
   await input('Название в единственном числе', 'Заказ')
+  const type = screen.getByRole('combobox', { name: 'Тип объекта' })
+  expect(type).toHaveTextContent('Базовый')
+  await userEvent.click(type)
+  expect(screen.queryByRole('option', { name: 'Системный' })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: 'Каталог' }))
   expect(screen.getByRole('textbox', { name: 'Название поля заголовка' })).toHaveValue('Название')
   await input('Ключ поля заголовка', 'createdAt')
   await userEvent.click(await screen.findByRole('button', { name: 'Сохранить' }))
@@ -621,7 +626,7 @@ it('creates one translated title and requests the standard calendar when tasks a
   expect(doc.fields).not.toHaveProperty('name')
   expect(doc.fields.orderNumber).toEqual({ type: 'short_text', settings: { label: 'Order number', required: true } })
   expect(doc.settings.translations.ru.fields).toEqual({ orderNumber: 'Номер заказа' })
-  expect(doc.settings).toMatchObject({ calendarEnabled: true, tasksEnabled: true })
+  expect(doc.settings).toMatchObject({ objectType: 'catalog', calendarEnabled: true, tasksEnabled: true })
   expect(doc.settings).not.toHaveProperty('scheduleStartField')
   expect(Object.keys(doc.fields)).toEqual(['orderNumber'])
 })
@@ -2084,18 +2089,14 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   fireEvent.click(screen.getByRole('button', { name: 'Choose color' }))
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
   await user.click(screen.getByRole('switch', { name: 'Show in navigation' }))
-  const relations = screen.getByRole('switch', { name: 'In relations' })
-  expect(relations).toBeChecked()
-  fireEvent.click(relations)
-  const manual = screen.getByRole('switch', { name: 'In lists' })
-  expect(manual).toBeChecked()
-  await user.click(manual)
+  expect(screen.queryByRole('switch', { name: 'In relations' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'In lists' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
   await click('Save')
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [path, 'POST']])
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
-    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowCreateManual: false, allowCreateRelation: false,
+    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false,
     calendarEnabled: false, titleField: 'name',
   })
 })
@@ -3151,7 +3152,7 @@ it('publishes only the chosen additional global search fields and keeps the titl
   }, 'Order')
   const user = userEvent.setup()
   const keys = inventory.filter(item => item.control === 'fieldChoice').flatMap(item => item.properties)
-  expect(keys).toEqual(['searchFields', 'titleField'])
+  expect(keys).toEqual(['searchFields', 'titleField', 'contactTargets'])
   const i18n = createI18n(['en'])
   const selector = await screen.findByRole('combobox', { name: i18n._('builder.' + keys[0]) })
   await user.click(selector)
@@ -3279,49 +3280,46 @@ it('publishes the inventoried object permissions and task feature switches', asy
   const i18n = createI18n(['en'])
   for (const key of keys) {
     const control = await screen.findByRole('switch', { name: i18n._('builder.' + key) })
+    if (key === 'contactEnabled' || key === 'contactsEnabled') {
+      expect(control).toBeDisabled()
+      continue
+    }
     expect(control).toBeEnabled()
     fireEvent.click(control)
   }
   expect((await latestObject(calls)).settings).toMatchObject({
-    allowCreateManual: false, allowCreateRelation: false, historyEnabled: false,
-    assigneeEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
+    historyEnabled: false,
+    assigneeEnabled: true, teamEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
   })
 })
 
-it('sets board defaults without configuring a pipeline or changing a board tab', async () => {
-  const keys = inventory.filter(row => row.control === 'board').flatMap(row => row.properties)
+it('preserves legacy Kanban settings without offering them when renaming the object', async () => {
+  const legacy = { kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
+    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg' }
+  const keys = inventory.filter(row => row.control === 'legacyBoard').flatMap(row => row.properties)
   const item = { ...custom, properties: [...custom.properties,
     ...keys.map(key => ({ path: '/settings/' + key, editable: true }))] }
   const { calls } = mount((url, init) => {
     if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
+      format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored, settings: { ...authored.settings, ...legacy },
         fields: { ...authored.fields, amount: { type: 'decimal', settings: { label: 'Amount' } }, stage: { type: 'enum', settings: { options: ['new', 'done'] } } } } },
     })
     return Response.json({ revision: candidate })
   }, 'Order')
-  fireEvent.click(await screen.findByRole('button', { name: 'Kanban defaults' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Kanban' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Column colors' }))
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('combobox', { name: 'Kanban field' }))
-  await user.click(await screen.findByRole('option', { name: /stage/i }))
-  await user.click(screen.getByRole('combobox', { name: 'Create in columns' }))
-  await user.click(await screen.findByRole('option', { name: 'new' }))
-  await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('combobox', { name: 'Column total field' }))
-  await user.click(await screen.findByRole('option', { name: /Amount/ }))
-  await user.click(screen.getByRole('combobox', { name: 'Operation' }))
-  await user.click(await screen.findByRole('option', { name: 'Average' }))
-  expect((await latestObject(calls)).settings).toEqual({
-    ...authored.settings, kanbanEnabled: true, kanbanField: 'stage', kanbanColorColumns: false,
-    kanbanCreateInOptions: ['new'], kanbanTotalField: 'amount', kanbanTotalOperation: 'avg',
+  await input('Singular name', 'Purchases')
+  expect(screen.queryByRole('button', { name: 'Kanban defaults' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
+  await autosaved(calls)
+  const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(write?.[1].body)).objects.Order.settings).toEqual({
+    ...authored.settings, ...legacy, label: 'Purchases',
   })
 })
 
 const inventory = z.array(z.object({
   scope: z.enum(['field', 'object']), editor: z.string(), save: z.string(),
-  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'board', 'capability']).optional(),
+  properties: z.string().array(), control: z.enum(['switch', 'fieldChoice', 'parameters', 'technical', 'default', 'legacyBoard', 'capability']).optional(),
 })).parse(JSON.parse(readFileSync('../mp-backend/resources/testdata/editor-inventory.json', 'utf8')))
 
 it('connects every server-declared editor and submitter to a client component or hook', async () => {
