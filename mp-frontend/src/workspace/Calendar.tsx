@@ -5,7 +5,7 @@ import { useContext, useState, useTransition, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
-import { displayKeys, listFields, type RelationTable } from './schema'
+import { displayKeys, listFields, type CatalogItem, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
 import { recordRow, RecordRequestError, request, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -13,6 +13,7 @@ import { standard } from '../ui/calendar/calendar-layouts'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { ShellCalendar, timeSlots, type CalendarSetup } from '../ui/shell/ShellCalendar'
+import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
@@ -21,7 +22,8 @@ import {
 } from './calendar-model'
 import { CalendarAlert, useCalendarPages } from './CalendarFeedback'
 import { CalendarSettings } from './CalendarSettings'
-import { useBookingAccess } from './useBookingAccess'
+import { canReadBookingBacklog } from './BookingBacklog'
+import { bookingAccess, useBookingAccess } from './useBookingAccess'
 import { Planning } from './Planning'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { usePresentationUpdates } from './presentation'
@@ -166,8 +168,8 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   return { records, reschedule, retry, retrying, error: rights.find(item => item.error)?.error ?? move.error }
 }
 
-export function WorkspaceCalendar({ dark, csrfToken, preferences, available, open, createAt, settings, update, failure, reload }: {
-  dark: boolean; csrfToken: string; available: CalendarSource[]; open: (object: string, id: string) => void
+export function WorkspaceCalendar({ dark, csrfToken, preferences, catalog, available, open, createAt, settings, update, failure, reload }: {
+  dark: boolean; csrfToken: string; catalog: CatalogItem[]; available: CalendarSource[]; open: (object: string, id: string) => void
   preferences?: WorkspacePreferences
   createAt?: (range: CalendarRange) => void
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
@@ -176,7 +178,8 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
   const setup = useCalendarSetup(settings.display, createAt)
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
-  const [dialog, show] = useState(false)
+  const [dialog, show] = useState<'settings' | 'backlog'>()
+  const canPlan = bookingAccess(catalog) && canReadBookingBacklog(catalog)
   const active = available.filter(item => !settings.hidden?.includes(calendarSourceKey(item)))
   const sources = workspaceSources(active, settings)
   const result = useInfiniteQuery({
@@ -191,8 +194,16 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
   return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
-    {dialog && <CalendarSettings dark={dark} preferences={preferences} global sources={available.filter(item => !item.taskScope)}
-      initial={settings} close={() => show(false)} apply={update} />}
+    {dialog === 'backlog' && canPlan && <Modal title={t('bookingBacklog')} open variant="fullscreen" onClose={() => show(undefined)}>
+      <FieldSet usage="admin" stretch locale={context.locale}>
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          <ButtonControl label={t('close')} appearance={input} className="self-end" onClick={() => show(undefined)} />
+          <Planning dark={dark} csrfToken={csrfToken} calendarKey="main.backlog" />
+        </div>
+      </FieldSet>
+    </Modal>}
+    {dialog === 'settings' && <CalendarSettings dark={dark} preferences={preferences}
+      initial={settings} close={() => show(undefined)} apply={update} />}
     {!!failure && <CalendarAlert dark={dark} title={t('saveFailed')} retry={reload} />}
     {sources.length < active.length && <Alert dark={dark} tone="warning" title={t('missingField')} />}
     {notice}
@@ -203,8 +214,11 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
     <ShellCalendar failure={unavailable} key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
       sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
       setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' },
-        toolbar: <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
-          leading={<IconSettings />} onClick={() => show(true)} /> }} />
+        toolbar: <>
+          {canPlan && <ButtonControl label={t('bookingBacklog')} appearance={{ ...input, size: 'sm' }} onClick={() => show('backlog')} />}
+          <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
+            leading={<IconSettings />} onClick={() => show('settings')} />
+        </> }} />
   </div>
 }
 
@@ -226,7 +240,7 @@ export function Calendar(props: Props) {
   return <FieldSet usage="admin" stretch>
     <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${props.membersOf ? 'bg-surface p-3' : ''}`}>
       {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark} preferences={props.preferences} viewFilter={props.viewFilter}
-        sources={[{ schema, label: schema.object }]} initial={{ display: props.options?.display, objects: { [schema.object]: mapping } }}
+        schema={schema} initial={{ display: props.options?.display, objects: { [schema.object]: mapping } }}
         close={props.onCloseSettings} apply={next => {
           setPlanning(false)
           props.updateSettings?.({ display: next.display, calendar: next.objects?.[schema.object] ?? defaultMapping(schema) })

@@ -550,3 +550,73 @@ test('dragging a task from the booking backlog proposes the chosen slot without 
   await expect(queue).toContainText('No tasks awaiting booking')
   expect(saved).toBe(true)
 })
+
+test('global calendar opens the independent booking backlog and returns to the selected week', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark', locale: 'en' }
+  await bookingCatalog(page)
+  const schema = descriptor('Task', ['name', 'start', 'end'])
+  for (const key of ['start', 'end']) {
+    schema.fields[key].type = 'datetime'
+    schema.fields[key].attributes[0].kind = 'datetime'
+  }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  const wanted = { ...requestTask, values: { ...requestTask.values, start: '2026-06-03T13:15:00Z', end: '2026-06-03T14:45:00Z' } }
+  let attempts = 0
+  await page.route('**/api/web/planning/**', route => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
+    if (request.url().endsWith('/backlog')) {
+      expect(body).toEqual({ limit: 200 })
+      return route.fulfill({ json: { items: attempts === 2 ? [] : [wanted] } })
+    }
+    if (request.url().endsWith('/availability')) {
+      expect(Date.parse(body.start)).toEqual(Date.parse(wanted.values.start))
+      return route.fulfill({ json: [{ start: body.start, end: body.end }] })
+    }
+    expect(request.url()).toContain('/reservations/create')
+    expect(body).toMatchObject({ taskId: task, taskVersion: 5 })
+    if (++attempts === 1) return route.fulfill({ status: 409, json: {} })
+    return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
+  })
+  await page.goto('/crm/calendar')
+  const calendar = page.getByRole('region', { name: 'Calendar', exact: true })
+  const period = calendar.getByRole('combobox', { name: 'Calendar range' })
+  await period.click()
+  await page.getByRole('option', { name: 'Week', exact: true }).click()
+  await calendar.getByRole('button', { name: 'Next week' }).click()
+  const heading = calendar.getByRole('heading', { level: 2 })
+  const week = await heading.innerText()
+  const menu = page.locator('[data-shell=menu]')
+  const inbox = menu.getByRole('checkbox', { name: 'Inbox' })
+  await inbox.click()
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  const search = menu.getByRole('combobox', { name: 'Global search' })
+  await search.fill('Inb')
+  await search.press('Escape')
+  const command = page.getByRole('button', { name: 'Booking backlog' })
+  await expect(command).toBeVisible()
+  await command.click()
+  const queue = page.getByRole('complementary', { name: 'Booking backlog' })
+  const card = queue.getByRole('button', { name: 'Demo session' })
+  const form = page.getByRole('dialog', { name: 'New booking' })
+  await card.click()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  for (const conflict of [true, false]) {
+    await card.click()
+    await form.getByRole('textbox', { name: 'Booking name' }).fill('Practice')
+    await form.getByRole('button', { name: 'Check availability' }).click()
+    await form.getByRole('button', { name: 'Reserve', exact: true }).click()
+    if (conflict) {
+      await expect(form).toContainText('The schedule changed')
+      await form.getByRole('button', { name: 'Cancel' }).click()
+    }
+  }
+  await expect(queue).toContainText('No tasks awaiting booking')
+  await page.getByRole('dialog', { name: 'Booking backlog' }).getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(search).toHaveValue('Inb')
+  await expect(inbox).not.toBeChecked()
+  await expect(heading).toHaveText(week)
+  await expect(period).toHaveText('Week', { useInnerText: true })
+})

@@ -63,9 +63,20 @@ it('inherits the first day from the workspace and keeps explicit legacy task wee
   expect(resolvePreferences(snapshot({ firstDayOfWeek: 'sunday', taskNavigation: { weekStart: 'monday' } })).firstDayOfWeek).toBe('sunday')
 })
 
+it('offers the global booking backlog only with read access to each required object', () => {
+  const objects = ['Booking', 'Occupancy', 'PlanningResource', 'Task', 'TaskBoard']
+  for (const denied of [...objects, undefined]) {
+    const catalog = objects.map(object => ({ object, navigation: false, actions: object === denied ? [] : ['read'] }))
+    const view = mount(<WorkspaceCalendar {...props} catalog={catalog} settings={{}} available={[]}
+      open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />)
+    expect(!!screen.queryByRole('button', { name: 'Booking backlog' })).toBe(!denied)
+    view.unmount()
+  }
+})
+
 it('restores the global calendar week, layout and date without carrying it to another user', async () => {
   const show = (subject: string) => mount(<WorkspaceStorageContext value={workspaceStorage(subject)}>
-    <WorkspaceCalendar {...props} settings={{}} available={[]} open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />
+    <WorkspaceCalendar {...props} catalog={[]} settings={{}} available={[]} open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />
   </WorkspaceStorageContext>)
   const first = show(id)
   const user = userEvent.setup()

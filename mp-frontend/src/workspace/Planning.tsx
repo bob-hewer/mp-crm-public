@@ -122,6 +122,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
       show(undefined)
       refresh()
       void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
+      void client.invalidateQueries({ queryKey: ['crm', 'workspace-calendar'] })
     },
   }
   const resourceError = !scope && (resources.error ?? additional.error)

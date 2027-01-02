@@ -10,7 +10,7 @@ import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  calendarFields, configuredSource, defaultMapping, initialDisplay, timeFields, titleFields, type CalendarSource,
+  calendarFields, configuredSource, defaultMapping, initialDisplay, timeFields, titleFields,
   type GlobalCalendar, type Mapping,
 } from './calendar-model'
 import { CalendarTimingFields } from './CalendarTimingFields'
@@ -19,23 +19,22 @@ import { resolvePreferences, type CalendarTiming } from './preferences'
 import type { WorkspacePreferences } from './record-view-settings'
 import { usePlanningLabels } from './planning-labels'
 import { enumColors } from './record-colors'
-import { label } from './schema'
+import { label, type Schema } from './schema'
 
 const periods = ['month', 'week', 'day', 'schedule', 'year'] as const
 const hours = Array.from({ length: 25 }, (_, n) => String(n))
 const time = (hour: string) => hour.padStart(2, '0') + ':00'
 type Props = {
   dark: boolean
-  sources: CalendarSource[]
+  schema?: Schema
   preferences?: WorkspacePreferences
   initial: GlobalCalendar
-  global?: boolean
   viewFilter?: ReactNode
   close: () => void
   apply: (next: GlobalCalendar) => void
 }
 
-export function CalendarSettings({ dark, sources, initial, global, preferences, viewFilter, close, apply }: Props) {
+export function CalendarSettings({ dark, schema, initial, preferences, viewFilter, close, apply }: Props) {
   const { i18n } = useBuilderLabels(dark)
   const { t, primary, context } = usePlanningLabels(dark)
   const [edit, setEdit] = useState<{ original: CalendarTiming; value: CalendarTiming }>()
@@ -54,17 +53,13 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
   const [objects, change] = useState(original.objects)
   const [colorByObject, setColor] = useState(original.colorByObject)
   const [showRoots, setShowRoots] = useState(original.showRoots)
-  const [active, select] = useState(sources[0]?.schema.object)
-  const source = sources.find(item => item.schema.object === active) ?? sources[0]
-  const object = source?.schema.object
-  const mapping = source && (objects[object] ?? defaultMapping(source.schema))
-  const valid = !source || !!mapping && !!configuredSource(source.schema, mapping)
-  const names = new Map(sources.map(item => [item.schema.object, item.label]))
+  const mapping = schema && (objects[schema.object] ?? defaultMapping(schema))
+  const valid = !schema || !!mapping && !!configuredSource(schema, mapping)
   function update(patch: Partial<Mapping>) {
-    if (!mapping) return
+    if (!schema || !mapping) return
     // Omit cleared optional keys from the JSON preference document.
     const next = { ...mapping, ...patch }
-    if (patch.startField && source.schema.fields[patch.startField]?.attributes[0]?.kind !== 'datetime') {
+    if (patch.startField && schema.fields[patch.startField]?.attributes[0]?.kind !== 'datetime') {
       delete next.durationField
       delete next.allDayField
     }
@@ -73,9 +68,10 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
     if (!next.colorField) delete next.colorField
     if (!next.durationField) delete next.durationField
     if (!next.allDayField) delete next.allDayField
-    change({ ...objects, [object]: next })
+    change({ ...objects, [schema.object]: next })
   }
   function fields(key: keyof Mapping, choices: string[]) {
+    if (!schema) return null
     const value = mapping?.[key]
     if (!choices.length && !value) return null
     const start = key === 'startField'
@@ -83,7 +79,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
       key === 'colorField' ? 'noColor' : 'noMapping'
     return <Choice dark={dark} label={t(key)} items={start ? choices : ['$none', ...choices]}
       value={value && choices.includes(value) ? value : value || start ? '' : '$none'}
-      display={id => id === '$none' ? t(none) : label(id, source.schema.fields[id])}
+      display={id => id === '$none' ? t(none) : label(id, schema.fields[id])}
       change={id => update(start ? { startField: id, endField: undefined } : { [key]: id === '$none' ? undefined : id })} />
   }
   async function save(choice?: 'local' | 'remote') {
@@ -123,9 +119,9 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
     // view. Compare against the opened dialog, not that newer snapshot.
     const view = {
       ...(!edit || display !== original.display) && { display },
-      ...(!edit || objects !== original.objects) && { objects },
-      ...global && (!edit || colorByObject !== original.colorByObject) && { colorByObject },
-      ...global && (!edit || showRoots !== original.showRoots) && { showRoots },
+      ...schema && (!edit || objects !== original.objects) && { objects },
+      ...!schema && (!edit || colorByObject !== original.colorByObject) && { colorByObject },
+      ...!schema && (!edit || showRoots !== original.showRoots) && { showRoots },
     }
     if (Object.keys(view).length) apply({ ...initial, ...view })
     close()
@@ -158,23 +154,21 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
               }} />}
           </CrmField>
           {viewFilter}
-          {global && <>
+          {!schema && <>
             <Toggle dark={dark} label={t('colorByObject')} checked={colorByObject} change={setColor} />
             <Toggle dark={dark} label={t('showRoots')} checked={showRoots} change={setShowRoots} />
-            {!!source && <Choice dark={dark} label={t('source')} items={[...names.keys()]} value={object}
-              display={key => names.get(key) ?? key} change={select} />}
           </>}
-          {source && mapping && <>
+          {schema && mapping && <>
             {!valid && <Alert dark={dark} tone="warning" title={t('missingField')} />}
-            {fields('startField', calendarFields(source.schema))}
-            {fields('endField', calendarFields(source.schema, mapping.startField))}
-            {fields('durationField', timeFields(source.schema, mapping.startField, 'integer'))}
-            {fields('allDayField', timeFields(source.schema, mapping.startField, 'boolean'))}
-            {fields('titleField', titleFields(source.schema))}
-            {(!global || !colorByObject) && fields('colorField', enumColors(source.schema))}
+            {fields('startField', calendarFields(schema))}
+            {fields('endField', calendarFields(schema, mapping.startField))}
+            {fields('durationField', timeFields(schema, mapping.startField, 'integer'))}
+            {fields('allDayField', timeFields(schema, mapping.startField, 'boolean'))}
+            {fields('titleField', titleFields(schema))}
+            {fields('colorField', enumColors(schema))}
             <ButtonControl label={t('resetMapping')} appearance={dialogSecondary(dark)} onClick={() => {
               const next = { ...objects }
-              delete next[object]
+              delete next[schema.object]
               change(next)
             }} />
           </>}

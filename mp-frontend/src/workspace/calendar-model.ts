@@ -57,20 +57,30 @@ export const globalCalendar = z.strictObject({
 export type GlobalCalendar = z.infer<typeof globalCalendar>
 export type CalendarSource = { schema: Schema; label: string; color?: string; icon?: string; taskScope?: string }
 
+// Older schemas publish the schedule in views. Never substitute a different
+// date (including a saved personal mapping) when a schedule role is hidden.
+export function workspaceSchedule(schema: Schema) {
+  const start = schema.schedule ? schema.schedule.start : schema.views?.scheduleStartField
+  if (!start) return
+  const source = defaultCalendarSource(schema)
+  return source && source.startField === start ? source : undefined
+}
+
 export function workspaceSources(active: CalendarSource[], settings: GlobalCalendar): Source[] {
   const sources = active.flatMap(({ schema, label, color, taskScope }): Source[] => {
-    const mapping = settings.objects?.[schema.object] ?? (taskScope ? undefined : defaultMapping(schema))
-    const fields = mapping && settings.colorByObject !== false ? { ...mapping, colorField: undefined } : mapping
-    const source = taskScope ? taskCalendarSource(schema, taskScope, fields) : fields && configuredSource(schema, fields)
-    const style = { label, color: settings.colorByObject === false ? undefined : color }
+    const legacy = settings.objects?.[schema.object]
+    const savedColor = legacy?.colorField
+    const colorField = settings.colorByObject === false && savedColor && enumColors(schema).includes(savedColor) ? savedColor : undefined
+    const source = taskScope ? taskCalendarSource(schema, taskScope) : workspaceSchedule(schema)
+    const titleField = legacy?.titleField && titleFields(schema).includes(legacy.titleField) ? legacy.titleField : source?.titleField
+    const style = { label, titleField, colorField, colors: calendarColors(schema, colorField), color: settings.colorByObject === false ? undefined : color }
     if (taskScope) return source ? [{ ...source, ...style,
       excludeRoots: taskScope.startsWith('crm-') && settings.showRoots === false || undefined }] : []
     const result: Source[] = []
     if (source) result.push({ ...source, ...style })
     const deadline = schema.schedule?.deadline
-    if (deadline && deadline !== source?.startField && calendarFields(schema).includes(deadline)) {
-      result.push({ ...style, object: schema.object, revision: schema.revision, startField: deadline,
-        titleField: source?.titleField, colorField: source?.colorField, colors: source?.colors })
+    if (schema.views?.calendarEnabled !== false && deadline && deadline !== source?.startField && calendarFields(schema).includes(deadline)) {
+      result.push({ ...style, object: schema.object, revision: schema.revision, startField: deadline })
     }
     return result
   })
