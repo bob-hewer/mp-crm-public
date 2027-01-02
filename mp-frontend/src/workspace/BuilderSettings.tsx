@@ -1,15 +1,13 @@
 import { Table, TableBody, TableRow, TableHead, TableCell, TableHeader } from '../components/ui/table'
 import { factorySettings, FactoryReset } from './FactoryReset'
 import { useState } from 'react'
-import { CardSection } from '../ui/card/CardSection'
-import { stageOptions } from './pipeline-editor'
 import { ColorIconField } from '../ui/ColorIconField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
-  boardFieldAvailable, boardTotalOperations, canGroupBoard, captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
+  captionTarget, compileFields, fieldCaption, newField, objectValue, primaryCardFields,
   priorityCatalog, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
@@ -133,19 +131,6 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
       catalog: priorityId, settings: { defaultValue: 'normal' } }])
     set({ priorityEnabled: true, priorityField: key })
   }
-  // These defaults are independent of each tab's grouping and pipeline.
-  const boards = active.flatMap(([key, field]) => {
-    if (!canGroupBoard(field)) return []
-    const count = stageOptions(definition, key, catalogs).length
-    return count > 0 && count <= 31 ? [key] : []
-  })
-  const group = text('kanbanField')
-  const lanes = group ? stageOptions(definition, group, catalogs, locale).filter(option => option.active) : []
-  const creation = settings.kanbanCreateInOptions
-  const total = text('kanbanTotalField')
-  const operations = (key: string) => boardTotalOperations(definition.fields[key], item?.fields?.find(entry => entry.key === key))
-  const totals = active.flatMap(([key, field]) => boardFieldAvailable(field) && operations(key).length ? [key] : [])
-  const display = (key: string) => key === '$none' ? '—' : fieldLabel(key)
   return <section className="@container grid min-w-0 gap-4">
     {item?.instance === false && <FactoryReset dark={dark} item={item} overrides={draft.settings}
       settings={draft.settings ?? {}} update={settings => update({ ...draft, settings })} />}
@@ -217,32 +202,6 @@ export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, s
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
-    {item?.properties?.some(p => p.editable && p.path.startsWith('/settings/kanban') && p.path !== '/settings/kanbanColumns') &&
-      <CardSection dark={dark} title={b('boardSettings')} expanded={false}>
-        <div className={columns}>
-          {can('kanbanEnabled') && <Toggle dark={dark} label={b('kanbanEnabled')} checked={settings.kanbanEnabled === true}
-            change={kanbanEnabled => set({ kanbanEnabled, ...kanbanEnabled && !group && { kanbanField: boards[0] } })} />}
-          {can('kanbanField') && <Choice dark={dark} label={b('kanbanField')} value={group || '$none'}
-            items={['$none', ...boards]} display={display}
-            change={key => set({ kanbanField: key === '$none' ? undefined : key, kanbanCreateInOptions: undefined })} />}
-          {can('kanbanColorColumns') && <Toggle dark={dark} label={b('kanbanColorColumns')} checked={settings.kanbanColorColumns !== false}
-            change={kanbanColorColumns => set({ kanbanColorColumns })} />}
-          {lanes.length > 0 && can('kanbanCreateInOptions') && <CrmField dark={dark} standalone widthUnits="full"
-            label={b('kanbanCreateInOptions')} fieldType="multi_enum">
-            {control => <MultiChoiceControl {...control} items={lanes.map(lane => lane.key)}
-              itemLabels={Object.fromEntries(lanes.map(lane => [lane.key, lane.label]))}
-              value={Array.isArray(creation) ? creation.filter(item => typeof item === 'string') : []}
-              emptyLabel={b('allColumns')} removeLabel={b('removeValue')}
-              onValueChange={keys => set({ kanbanCreateInOptions: keys.length ? keys : undefined })} />}
-          </CrmField>}
-          {can('kanbanTotalField') && <Choice dark={dark} label={b('kanbanTotalField')} value={total || '$none'}
-            items={['$none', ...totals]} display={display} change={key => set({ kanbanTotalField: key === '$none' ? undefined : key,
-              kanbanTotalOperation: key === '$none' ? undefined : operations(key)[0] })} />}
-          {total && can('kanbanTotalOperation') && <Choice dark={dark} label={b('kanbanTotalOperation')} items={operations(total)}
-            display={key => b('total.' + key)} value={text('kanbanTotalOperation') || operations(total)[0]}
-            change={kanbanTotalOperation => set({ kanbanTotalOperation })} />}
-        </div>
-      </CardSection>}
     {Object.keys(cardDefaults).some(can) && <div className="max-w-full overflow-x-auto">
       <Table className="choice-matrix w-full min-w-[44rem] table-fixed caption-top text-start">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
