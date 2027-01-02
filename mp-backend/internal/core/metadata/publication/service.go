@@ -198,7 +198,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 		if changes.Objects == nil {
 			changes.Objects = map[string]json.RawMessage{}
 		}
-		changes.Objects["Contact"] = json.RawMessage(`{"settings":{"objectType":"contact","label":"Contact","pluralLabel":"Contacts","translations":{"ru":{"label":"Контакт","pluralLabel":"Контакты"}}}}`)
+		changes.Objects["Contact"] = json.RawMessage(metadata.InitialContact)
 		c, err = src.candidate(changes)
 		if err != nil {
 			return nil, err

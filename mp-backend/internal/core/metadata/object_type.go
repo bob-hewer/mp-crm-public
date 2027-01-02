@@ -2,6 +2,9 @@ package metadata
 
 import "encoding/json"
 
+// InitialContact is the editable directory installed before the first publication.
+const InitialContact = `{"settings":{"objectType":"contact","label":"Contact","pluralLabel":"Contacts","translations":{"ru":{"label":"Контакт","pluralLabel":"Контакты"}}}}`
+
 type ObjectType string
 
 const (
