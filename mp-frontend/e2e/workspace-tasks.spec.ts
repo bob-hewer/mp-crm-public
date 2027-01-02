@@ -2806,6 +2806,7 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
     scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, items: [], sources: [{}],
   } }))
+  await page.route('**/api/web/records/Task/query', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/tasks/all')
   const request = page.waitForRequest('**/api/web/presentation/calendar')
   await page.getByRole('button', { name: 'View options' }).click()
@@ -2819,6 +2820,9 @@ test('the task calendar uses the imported date and priority fields without remov
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-shell=filters]').getByRole('button', { name: 'Next day' })).toBeVisible()
   await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
+  await page.getByRole('button', { name: 'Calendar actions' }).click()
+  await page.getByRole('menuitem', { name: 'Arrange tasks' }).click()
+  await expect(page.getByRole('complementary', { name: 'Arrange tasks' })).toBeVisible()
 })
 
 test('the task menu creates a private list, separates CRM actions and applies the week setting', async ({ page, iam }) => {

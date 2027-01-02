@@ -42,6 +42,7 @@ type Props = {
   missingResources?: boolean
   refresh?: () => void
   bookingId?: string
+  release?: boolean
   close: () => void
   done: (status: BookingNotice) => void
 }
@@ -83,7 +84,7 @@ function Existing(props: Props & { bookingId: string }) {
   const { bookingId, dark, close } = props
   const { t, problem, primary } = usePlanningLabels(dark)
   const write = useBookingWrite(props)
-  const [confirm, setConfirm] = useState(false)
+  const [requested, setConfirm] = useState(!!props.release)
   const booking = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'booking', bookingId], refetchOnWindowFocus: false,
     queryFn: ({ signal }) => bookingSnapshot(bookingId, signal),
@@ -96,6 +97,7 @@ function Existing(props: Props & { bookingId: string }) {
   const closed = isClosedTask(data?.task)
   const board = useBoardResources(bookingBoard(data?.task), props.csrfToken)
   const canRelease = data && data.row.bookingActions?.includes('delete') && (data.row.values.taskId === null || !!data.task)
+  const confirm = requested && canRelease
   const canEdit = data && data.row.bookingActions?.includes('update') && range && !closed && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
     (data.row.values.taskId === null || !!data.task && board.ids.size > 0) &&

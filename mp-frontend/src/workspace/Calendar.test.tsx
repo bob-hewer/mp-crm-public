@@ -63,13 +63,15 @@ it('inherits the first day from the workspace and keeps explicit legacy task wee
   expect(resolvePreferences(snapshot({ firstDayOfWeek: 'sunday', taskNavigation: { weekStart: 'monday' } })).firstDayOfWeek).toBe('sunday')
 })
 
-it('offers the global booking backlog only with read access to each required object', () => {
+it('offers the global booking backlog only with read access to each required object', async () => {
   const objects = ['Booking', 'Occupancy', 'PlanningResource', 'Task', 'TaskBoard']
   for (const denied of [...objects, undefined]) {
     const catalog = objects.map(object => ({ object, navigation: false, actions: object === denied ? [] : ['read'] }))
     const view = mount(<WorkspaceCalendar {...props} catalog={catalog} settings={{}} available={[]}
       open={vi.fn()} update={vi.fn()} failure={null} reload={vi.fn()} />)
-    expect(!!screen.queryByRole('button', { name: 'Booking backlog' })).toBe(!denied)
+    await userEvent.click(screen.getByRole('button', { name: 'Calendar actions' }))
+    expect(!!screen.queryByRole('menuitem', { name: 'Arrange events' })).toBe(!denied)
+    await userEvent.keyboard('{Escape}')
     view.unmount()
   }
 })
@@ -315,7 +317,9 @@ it('keeps a requested slot in the resource queue after a conflict and books it o
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <FieldSet locale="en" usage="admin"><Planning {...props} scope={{ category, resources: [room] }} /></FieldSet>
   </QueryClientProvider></I18nProvider>)
-  const queue = within(await screen.findByRole('complementary', { name: 'Booking backlog' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Calendar actions' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Arrange bookings' }))
+  const queue = within(await screen.findByRole('complementary', { name: 'Arrange bookings' }))
   for (const previous of [0, 1]) {
     await userEvent.click(await queue.findByRole('button', { name: 'Rehearsal' }))
     const form = within(await screen.findByRole('dialog'))

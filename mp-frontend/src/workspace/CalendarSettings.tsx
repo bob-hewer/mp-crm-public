@@ -26,6 +26,7 @@ const hours = Array.from({ length: 25 }, (_, n) => String(n))
 const time = (hour: string) => hour.padStart(2, '0') + ':00'
 type Props = {
   dark: boolean
+  resources?: boolean
   schema?: Schema
   preferences?: WorkspacePreferences
   initial: GlobalCalendar
@@ -34,7 +35,7 @@ type Props = {
   apply: (next: GlobalCalendar) => void
 }
 
-export function CalendarSettings({ dark, schema, initial, preferences, viewFilter, close, apply }: Props) {
+export function CalendarSettings({ dark, resources, schema, initial, preferences, viewFilter, close, apply }: Props) {
   const { i18n } = useBuilderLabels(dark)
   const { t, primary, context } = usePlanningLabels(dark)
   const [edit, setEdit] = useState<{ original: CalendarTiming; value: CalendarTiming }>()
@@ -133,7 +134,7 @@ export function CalendarSettings({ dark, schema, initial, preferences, viewFilte
         <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1" inert={saving}>
           {current && <CalendarTimingFields dark={dark} value={edit?.value ?? current}
             change={value => setEdit({ original: edit?.original ?? current, value })} />}
-          <Choice dark={dark} label={t('defaultView')} items={periods} value={display.period}
+          <Choice dark={dark} label={t('defaultView')} items={resources ? ['day', 'week'] : periods} value={display.period}
             display={id => context.t(periods.find(key => key === id)!)}
             change={id => setDisplay({ ...display, period: periods.find(key => key === id) ?? display.period })} />
           <div className="grid grid-cols-2 gap-3">
@@ -154,7 +155,7 @@ export function CalendarSettings({ dark, schema, initial, preferences, viewFilte
               }} />}
           </CrmField>
           {viewFilter}
-          {!schema && <>
+          {!resources && !schema && <>
             <Toggle dark={dark} label={t('colorByObject')} checked={colorByObject} change={setColor} />
             <Toggle dark={dark} label={t('showRoots')} checked={showRoots} change={setShowRoots} />
           </>}

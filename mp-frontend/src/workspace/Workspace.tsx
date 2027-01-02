@@ -740,7 +740,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
-              {smart.blocked ?? <Tasks key={taskScope} {...screen} assignments={assigned} renderCreateAction={renderCreateAction}
+              {smart.blocked ?? <Tasks key={taskScope} {...screen} taskList={lists.items.find(item => item.id === selectionScope)} assignments={assigned} renderCreateAction={renderCreateAction}
                 scope={selectionScope} smart={smart.selected} open={(id, source) => open('Task', id, source)}
                 createAt={createItem?.actions.includes('create') && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}

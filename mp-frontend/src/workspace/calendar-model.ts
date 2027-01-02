@@ -231,7 +231,7 @@ export function taskCalendarSource(schema: Schema, taskScope: string, mapping?: 
   }
 }
 
-type Stream = { index: number; limit: number; cursor?: string; offset?: number }
+type Stream = { hierarchy?: boolean; index: number; limit: number; cursor?: string; offset?: number }
 const pageSize = 200
 const batchSize = 16
 
@@ -261,30 +261,35 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   return result
 }
 
-async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, range: Interval | undefined, csrfToken: string,
+async function taskWindow(source: Source, { index, limit, offset = 0, hierarchy }: Stream, range: Interval | undefined, csrfToken: string,
   signal?: AbortSignal) {
   const value = taskScopeKey.parse(source.taskScope)
   const selection = value === 'inbox' ? { scope: 'inbox' }
     : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4), excludeRoots: source.excludeRoots } : { scope: 'list', id: value }
   const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
     .filter(field => field !== undefined)
+  if (hierarchy) fields.push('parentTask')
   const body = { ...selection, ...source.criteria, fields, limit, offset, from: range?.start.toISOString(), to: range?.end.toISOString() }
   const result = taskPage.parse(await request('tasks/query', { method: 'POST', body, csrfToken }, signal))
   if (result.nextOffset !== undefined && result.nextOffset <= offset) throw new RecordRequestError(409)
   const key = source.allDayField
   const items = result.items.map(row => ({ source: index, row,
     allDay: !!key && row.ruleStates?.[key]?.visible !== false && row.values[key] === true }))
-  return { items, next: result.nextOffset === undefined ? undefined : { index, limit, offset: result.nextOffset } }
+  return { items, next: result.nextOffset === undefined ? undefined : { index, limit, hierarchy, offset: result.nextOffset } }
 }
 
 // Backlog streams keep the same indices as the grid, but only the main
 // schedule participates. An empty deadline is not an unscheduled record.
-export function backlogStreams(sources: Source[], schemas: Schema[]) {
+export function backlogStreams(sources: Source[], schemas: Schema[]): Stream[] {
   return calendarStreams(sources).filter(({ index }) => {
     const source = sources[index]
     const schema = schemas.find(item => item.object === source.object)
     if (!schema || !schema.fields[source.startField]?.attributes[0]?.operators?.includes('isNull')) return false
-    return source.taskScope || source.startField === (schema.schedule?.start ?? schema.views?.scheduleStartField)
+    return source.taskScope || source.object === 'Task' && source.startField === 'start' || source.startField === (schema.schedule?.start ?? schema.views?.scheduleStartField)
+  }).map(stream => {
+    const source = sources[stream.index]
+    const hierarchy = source.object === 'Task' && !!schemas.find(schema => schema.object === source.object)?.fields.parentTask
+    return { ...stream, hierarchy }
   })
 }
 
@@ -292,15 +297,16 @@ export async function loadBacklog(sources: Source[], streams: Stream[], csrfToke
   const results = await Promise.all(streams.slice(0, batchSize).map(async stream => {
     const { index, limit, cursor } = stream
     const source = sources[index]
-    const filter = { field: source.startField, op: 'isNull' }
+    const missing = { field: source.startField, op: 'isNull' }
+    const filter = source.criteria?.filter ? { op: 'and', args: [source.criteria.filter, missing] } : missing
     if (source.taskScope) {
       // Keep the owning record in the queue and omit its mirrored root.
       const excludeRoots = source.excludeRoots || sources.some(owner => owner.preferRoot && source.taskScope === 'crm-' + owner.object)
-      return taskWindow({ ...source, excludeRoots, criteria: { filter } }, stream, undefined, csrfToken, signal)
+      return taskWindow({ ...source, excludeRoots, criteria: { ...source.criteria, filter } }, stream, undefined, csrfToken, signal)
     }
-    const fields = [source.titleField, source.startField, source.endField, source.durationField, source.allDayField]
+    const fields = [stream.hierarchy ? 'parentTask' : undefined, source.titleField, source.startField, source.endField, source.durationField, source.allDayField]
       .filter(field => field !== undefined)
-    const result = await queryRecords(source.object, { filter, fields, limit, cursor, includeAvatar: false, includeCover: false }, csrfToken, signal)
+    const result = await queryRecords(source.object, { ...source.criteria, filter, fields, limit, cursor, includeAvatar: false, includeCover: false }, csrfToken, signal)
     return { items: result.items.map(row => ({ source: index, row, allDay: false })),
       next: result.nextCursor ? { index, limit, cursor: result.nextCursor } : undefined }
   }))

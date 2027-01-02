@@ -328,6 +328,7 @@ test('resource calendar finds a new interval and assigns the selected performer 
 })
 
 test('resource calendar reloads the full booking, preserves the performer and edits the quantity before release', async ({ page }) => {
+  await bookingCatalog(page)
   let version = 5
   let quantity = 1
   let released = false
@@ -345,6 +346,7 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   })
   await page.route('**/api/web/planning/**', route => {
     const request = route.request()
+    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: released ? [requestTask] : [] } })
     if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: released ? [] : [occupancy()] } })
     expect(request.headers()['idempotency-key']).toBeTruthy()
     if (request.url().endsWith('/change')) {
@@ -367,12 +369,15 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   await expect(dialog.getByRole('combobox', { name: 'Performer' })).toContainText('Technician')
   await dialog.getByRole('textbox', { name: 'Units per resource' }).fill('2')
   await dialog.getByRole('button', { name: 'Save changes' }).click()
-  await page.getByText('Session · 2', { exact: true }).click()
-  await page.getByRole('button', { name: 'Release booking' }).click()
+  await page.getByRole('button', { name: 'Calendar actions' }).click()
+  await page.getByRole('menuitem', { name: 'Arrange bookings' }).click()
+  const panel = page.getByRole('complementary', { name: 'Arrange bookings' })
+  await page.getByText('Session · 2', { exact: true }).dragTo(panel, { steps: 16 })
   expect(released).toBe(false)
   await page.getByRole('dialog', { name: 'Release booking' }).getByRole('button', { name: 'Release booking' }).click()
   await expect(page.getByText('Booking released.')).toBeVisible()
   expect(released).toBe(true)
+  await expect(panel.getByRole('button', { name: 'Demo session' })).toBeVisible()
 })
 
 test('timeline offers the next available time and keeps the draft to compare a later conflict', async ({ page }) => {
@@ -471,7 +476,7 @@ test('dragging a task from the booking backlog proposes the chosen slot without 
   await bookingCatalog(page)
   await page.clock.setFixedTime(new Date('2026-06-02T09:00:00Z'))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: {} },
+    workspace: { formatVersion: 1, revision: 1, values: { calendarTiming: [15, 45] } },
     personal: { revision: 1, values: { timeZone: 'Europe/Moscow' } }, canManage: false,
   } }))
   await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, shift]) }))
@@ -487,20 +492,22 @@ test('dragging a task from the booking backlog proposes the chosen slot without 
     if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
     if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: saved ? [] : [wanted] } })
     if (request.url().endsWith('/availability')) {
-      expect(body).toMatchObject({ start: '2026-06-02T07:00:00.000Z', durationSeconds: 5400, requirements: [{ resourceId: resource, quantity: 1 }] })
+      expect(body).toMatchObject({ start: '2026-06-02T07:00:00.000Z', durationSeconds: 2700, requirements: [{ resourceId: resource, quantity: 1 }] })
       return route.fulfill({ json: [{ start: body.start, end: body.end }] })
     }
     expect(request.url()).toContain('/reservations/create')
     expect(body).toMatchObject({ taskId: task, taskVersion: 5, name: 'Practice', start: '2026-06-02T07:00:00.000Z',
-      end: '2026-06-02T08:30:00.000Z', allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
+      end: '2026-06-02T07:45:00.000Z', allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
     saved = true
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
   await page.goto('/crm/PlanningResource')
   await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
-  const queue = page.getByRole('complementary', { name: 'Booking backlog' })
+  await page.getByRole('button', { name: 'Calendar actions' }).click()
+  await page.getByRole('menuitem', { name: 'Arrange bookings' }).click()
+  const queue = page.getByRole('complementary', { name: 'Arrange bookings' })
   const card = queue.getByRole('button', { name: 'Demo session' })
-  await expect(queue).toContainText('4:15')
+  await expect(card).toBeVisible()
   const drop = async () => {
     const lane = page.locator('.crm-calendar [data-time="10:00:00"]').last()
     await lane.scrollIntoViewIfNeeded()
@@ -526,7 +533,7 @@ test('dragging a task from the booking backlog proposes the chosen slot without 
   await expect(name).toBeFocused()
   await form.getByRole('button', { name: 'Cancel' }).click()
   await expect(card).toBeVisible()
-  await expect(queue).toContainText('4:15')
+  await expect(card).toBeVisible()
   expect(saved).toBe(false)
   await page.setViewportSize({ width: 390, height: 720 })
   await card.press('Enter')
@@ -595,10 +602,11 @@ test('global calendar opens the independent booking backlog and returns to the s
   const search = menu.getByRole('combobox', { name: 'Global search' })
   await search.fill('Inb')
   await search.press('Escape')
-  const command = page.getByRole('button', { name: 'Booking backlog' })
+  const command = page.getByRole('button', { name: 'Calendar actions' })
   await expect(command).toBeVisible()
   await command.click()
-  const queue = page.getByRole('complementary', { name: 'Booking backlog' })
+  await page.getByRole('menuitem', { name: 'Arrange events' }).click()
+  const queue = page.getByRole('complementary', { name: 'Arrange events' })
   const card = queue.getByRole('button', { name: 'Demo session' })
   const form = page.getByRole('dialog', { name: 'New booking' })
   await card.click()
@@ -615,7 +623,7 @@ test('global calendar opens the independent booking backlog and returns to the s
   }
   await expect(queue).toContainText('No tasks awaiting booking')
   await expect(calendar).toBeVisible()
-  await command.click()
+  await queue.getByRole('button', { name: 'Close' }).click()
   await expect(queue).toHaveCount(0)
   await expect(search).toHaveValue('Inb')
   await expect(inbox).not.toBeChecked()

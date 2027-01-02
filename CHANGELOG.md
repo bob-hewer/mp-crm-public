@@ -8,7 +8,7 @@ Published sections describe their respective releases. For current installation 
 
 - Choose Basic, Contact or Catalog in object settings. Catalog records can be categorized. Switching away and back restores their categories.
 
-- Drag records between the global calendar and its side backlog. The separate booking queue opens alongside the calendar without changing the date, view, search or filters.
+- Arrange events, tasks and bookings in the right panel of each calendar. Timed drops use the configured duration. Returning a booking asks for confirmation before releasing resources.
 - Find general settings, sections and special relations in separate groups. Clean installations include an editable Contacts directory. Existing Contact directories inherit the contact type unless explicitly configured.
 
 ### Changed
