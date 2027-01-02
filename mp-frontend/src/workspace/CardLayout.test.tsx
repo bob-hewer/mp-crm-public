@@ -1337,7 +1337,7 @@ it('gives a legacy single collection one visible-fields menu and the target obje
   expect(section.querySelectorAll('[data-layout-menu=widget]')).toHaveLength(0)
   expect(section.querySelectorAll('[data-layout-menu=field]')).toHaveLength(1)
   expect(link.closest<HTMLElement>('.tag-frame')!.style.getPropertyValue('--color-control-accent')).toBe('#16a34a')
-  expect(link).not.toHaveClass('crm-link')
+  expect(link).toHaveClass('crm-link')
   await click('Section menu · Artists')
   await userEvent.hover(screen.getByRole('menuitem', { name: 'Visible fields' }))
   expect(await screen.findByRole('button', { name: 'Artists', pressed: true })).toBeVisible()

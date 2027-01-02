@@ -245,6 +245,7 @@ for (const mode of ['light', 'dark']) test('task boards share favorite filters w
 })
 
 test('opening a service-only task keeps All tasks mounted and reads its filter catalog once', async ({ page, iam }) => {
+  iam.preferences = { mode: 'light' }
   iam.state = 'authenticated'
   await page.setViewportSize({ width: 1650, height: 900 })
   const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
@@ -374,7 +375,7 @@ test('opening a service-only task keeps All tasks mounted and reads its filter c
   await expect(tag).toHaveCSS('height', '24px')
   await expect(tag).toHaveCSS('font-size', '12px')
   await expect(tag).toHaveCSS('--color-control-accent', '#16a34a')
-  await expect(contact).toHaveCSS('color', await tag.evaluate(el => getComputedStyle(el).color))
+  await expect(contact).toHaveCSS('color', 'rgb(29, 78, 216)')
   await contact.click()
   await expect(page).toHaveURL('/crm/Deal/record/' + deal.id)
   const linked = page.getByRole('dialog')
@@ -517,7 +518,9 @@ for (const mode of ['light', 'dark']) test('task sections keep completed rows an
   const color = (item: Locator) => item.evaluate(node => getComputedStyle(node).color)
   expect(await background(row('Draft'))).not.toBe(await background(row('Print')))
   expect(await background(row('Sketch'))).toBe(await background(row('Draft')))
-  expect(await color(button('Draft'))).not.toBe(await color(button('Print')))
+  expect(await color(button('Print'))).toBe(mode === 'dark' ? 'rgb(147, 197, 253)' : 'rgb(29, 78, 216)')
+  expect(await color(button('Draft'))).toBe(await color(button('Print')))
+  await expect(button('Draft')).toHaveCSS('text-decoration-line', 'line-through')
   expect(await color(button('Sketch'))).toBe(await color(button('Draft')))
   const mark = (name: string) => row(name).getByRole('checkbox').locator(':scope > span')
   expect(await background(mark('Draft'))).toBe(await background(mark('Sketch')))
