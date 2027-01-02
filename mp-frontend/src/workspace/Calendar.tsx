@@ -1,28 +1,31 @@
 import type { PluginInput } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
-import { useContext, useState, useTransition, type ReactNode } from 'react'
+import { useInfiniteQuery, useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
+import { useContext, useRef, useState, useTransition, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
 import { displayKeys, listFields, type CatalogItem, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
-import { recordRow, RecordRequestError, request, type RecordValues } from '../records'
+import { recordRow, RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { standard } from '../ui/calendar/calendar-layouts'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { ShellCalendar, timeSlots, type CalendarSetup } from '../ui/shell/ShellCalendar'
-import { Modal } from '../ui/Modal'
+import { CalendarBacklog } from './CalendarBacklog'
+import { TaskReservation } from './TaskResources'
+import { refreshTaskViews, useTaskCommandKey } from './task-model'
+import { projectedRange } from './booking-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarClick, calendarMove, calendarPreset, calendarSourceKey, workspaceSources, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  backlogStreams, loadBacklog, type Interval, calendarClick, calendarMove, calendarPreset, calendarSourceKey, workspaceSources, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
   loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarAlert, useCalendarPages } from './CalendarFeedback'
 import { CalendarSettings } from './CalendarSettings'
-import { canReadBookingBacklog } from './BookingBacklog'
+import { BookingBacklog, canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
 import { bookingAccess, useBookingAccess } from './useBookingAccess'
 import { Planning } from './Planning'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
@@ -102,14 +105,14 @@ type PageRequest = { streams: StreamPage['next']; previous?: StreamPage['scope']
 // A global event's UI key includes its source. Permissions and commands
 // must use the original object, UUID and version from that source.
 function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages: EventPage[], timeZone: string,
-  csrfToken: string, refresh: () => Promise<unknown>) {
+  csrfToken: string, refresh: () => Promise<unknown>, backlog: EventPage[] = []) {
   const sourcesByObject = new Map(sources.map(source => [source.object, source]))
   const writable = new Set(sources.filter(source => {
     const fields = schemas.find(schema => schema.object === source.object)?.fields
     return [source.startField, source.endField, source.durationField].every(key => !key || fields?.[key]?.update)
   }))
   const seen = new Set<string>()
-  const batches = pages.flatMap(({ items, scope }) => {
+  const batches = [...pages, ...backlog].flatMap(({ items, scope }) => {
     const groups = new Map<string, [string, number][]>()
     for (const { source, row } of items) {
       const { object } = sources[source]
@@ -165,7 +168,17 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
       await Promise.all([refresh(), ...rights.filter(grant => grant.isError).map(grant => grant.refetch())])
     })
   }
-  return { records, reschedule, retry, retrying, error: rights.find(item => item.error)?.error ?? move.error }
+  const queue = backlog.flatMap(page => page.items).map(item => {
+    const source = sources[item.source]
+    const { row } = item
+    const editable = writable.has(source) && (!source.allDayField ||
+      schemas.find(schema => schema.object === source.object)?.fields[source.allDayField]?.update === true) &&
+      allowed.get(source.object + ':' + row.id) === row.version &&
+      [source.startField, source.endField, source.durationField, source.allDayField].every(key =>
+        !key || row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key]?.editable !== false)
+    return { ...item, editable }
+  })
+  return { records, queue, reschedule, retry, retrying, error: rights.find(item => item.error)?.error ?? move.error }
 }
 
 export function WorkspaceCalendar({ dark, csrfToken, preferences, catalog, available, open, createAt, settings, update, failure, reload }: {
@@ -177,7 +190,7 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, catalog, avail
   const { context, input, t } = usePlanningLabels(dark)
   const setup = useCalendarSetup(settings.display, createAt)
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
-  const { timeZone, taskDayStart } = useContext(PreferencesContext)
+  const { timeZone, taskDayStart, calendarTiming: [, minutes] } = useContext(PreferencesContext)
   const [dialog, show] = useState<'settings' | 'backlog'>()
   const canPlan = bookingAccess(catalog) && canReadBookingBacklog(catalog)
   const active = available.filter(item => !settings.hidden?.includes(calendarSourceKey(item)))
@@ -192,16 +205,71 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, catalog, avail
   })
   const { pages, notice, failure: unavailable } = useCalendarPages(dark, result, t('refresh'))
   usePresentationUpdates(pages.at(-1)?.scope, csrfToken, () => { void result.refetch() })
-  const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
+  const client = useQueryClient()
+  const schemas = active.map(item => item.schema)
+  const streams = backlogStreams(sources, schemas)
+  const [expanded, expand] = useWorkspaceState('calendar.backlog.main', z.boolean(), false)
+  const panel = useRef<HTMLElement>(null)
+  const queue = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'workspace-calendar', 'backlog', sources], enabled: expanded && !!streams.length,
+    initialPageParam: streams, refetchInterval: 15000,
+    queryFn: ({ pageParam, signal }) => loadBacklog(sources, pageParam, csrfToken, signal),
+    getNextPageParam: page => page.next.length ? page.next : undefined,
+  })
+  const backlog = useCalendarPages(dark, queue, t('refresh'))
+  const refresh = () => client.invalidateQueries({ queryKey: ['crm', 'workspace-calendar'] })
+  const moves = useCalendarMoves(sources, schemas, pages, timeZone, csrfToken, refresh, expanded ? backlog.pages : [])
+  const booking = useBookingBacklog(csrfToken, canPlan && dialog === 'backlog')
+  const [reservation, reserve] = useState<{ task: RecordRow; proposed?: Interval }>()
+  function refreshBooking() {
+    reserve(undefined)
+    void refreshTaskViews(client)
+  }
+  const keyFor = useTaskCommandKey()
+  const schedule = useMutation({
+    ...quiet,
+    mutationFn: async ({ object, id, version, values }: { object: string; id: string; version: number; values: RecordValues }) =>
+      recordRow.parse(await request('records/' + object + '/' + id, {
+        method: 'PATCH', csrfToken, idempotencyKey: keyFor({ object, id, version, values }), body: { version, values },
+      })),
+    onSettled: () => refreshTaskViews(client),
+  })
+  const drop: CalendarSetup['options']['drop'] = ({ draggedEl, date, allDay }) => {
+    if (draggedEl.dataset.bookingTask) {
+      const task = booking.isSuccess && booking.data.pages.flatMap(page => page.items).find(item => item.id === draggedEl.dataset.bookingTask)
+      if (!task) return
+      const requested = projectedRange(task)
+      reserve({ task, proposed: { start: date, end: new Date(+date + (requested ? +requested.end - +requested.start : minutes * 60000)) } })
+      return
+    }
+    const item = moves.queue.find(item => item.source === Number(draggedEl.dataset.source) && item.row.id === draggedEl.dataset.calendarRecord)
+    if (!item?.editable || schedule.isPending) return
+    const source = sources[item.source]
+    const schema = schemas.find(schema => schema.object === source.object)!
+    const civil = schema.fields[source.startField].attributes[0].kind === 'date'
+    const range = calendarClick(date, allDay && (civil || !!source.allDayField), minutes, timeZone)
+    const values = calendarPreset(schema, source, timeZone, 'update')?.(range)
+    if (values) schedule.mutate({ object: source.object, id: item.row.id, version: item.row.version, values })
+  }
+  const eventDragStop: CalendarSetup['options']['eventDragStop'] = ({ event, jsEvent }) => {
+    const point = typeof TouchEvent !== 'undefined' && jsEvent instanceof TouchEvent ? jsEvent.changedTouches[0] : jsEvent
+    const box = panel.current?.getBoundingClientRect()
+    if (!point || !box || schedule.isPending || point.clientX < box.left || point.clientX > box.right ||
+      point.clientY < box.top || point.clientY > box.bottom) return
+    const row = moves.records.find(item => item.id === event.id)
+    if (!row?.editable || !streams.some(stream => sources[stream.index] === row.source)) return
+    const { startField, endField, durationField, allDayField } = row.source
+    const values = { [startField]: null, ...endField && { [endField]: null },
+      ...durationField && { [durationField]: null }, ...allDayField && { [allDayField]: false } }
+    show(undefined)
+    expand(true)
+    schedule.mutate({ object: row.object, id: row.recordId, version: row.version, values })
+  }
   return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
-    {dialog === 'backlog' && canPlan && <Modal title={t('bookingBacklog')} open variant="fullscreen" onClose={() => show(undefined)}>
-      <FieldSet usage="admin" stretch locale={context.locale}>
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
-          <ButtonControl label={t('close')} appearance={input} className="self-end" onClick={() => show(undefined)} />
-          <Planning dark={dark} csrfToken={csrfToken} calendarKey="main.backlog" />
-        </div>
-      </FieldSet>
-    </Modal>}
+    {reservation && canPlan && booking.isSuccess && booking.data.pages.some(page => page.items.some(row => row.id === reservation.task.id)) &&
+      <TaskReservation dark={dark} csrfToken={csrfToken} day={range?.start ?? today} proposed={reservation.proposed}
+        dialog={{ task: { ...reservation.task, object: 'Task' } }} close={() => reserve(undefined)} refresh={refreshBooking} done={refreshBooking} />}
+    {schedule.error && <CalendarAlert dark={dark} error={schedule.error} retry={() => { schedule.reset(); void refresh() }} />}
     {dialog === 'settings' && <CalendarSettings dark={dark} preferences={preferences}
       initial={settings} close={() => show(undefined)} apply={update} />}
     {!!failure && <CalendarAlert dark={dark} title={t('saveFailed')} retry={reload} />}
@@ -211,14 +279,27 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, catalog, avail
     {(result.isLoading || result.isFetchingNextPage || moves.retrying) && <ShellLoading foreground>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
-    <ShellCalendar failure={unavailable} key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
-      sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
-      setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00' },
-        toolbar: <>
-          {canPlan && <ButtonControl label={t('bookingBacklog')} appearance={{ ...input, size: 'sm' }} onClick={() => show('backlog')} />}
-          <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
-            leading={<IconSettings />} onClick={() => show('settings')} />
-        </> }} />
+    <div className="flex min-h-96 min-w-0 flex-1 gap-2">
+      {!!streams.length && <CalendarBacklog dark={dark} panel={panel} expanded={expanded}
+        toggle={() => { show(undefined); expand(value => !value) }} sources={sources} items={moves.queue} open={open}>
+        {backlog.failure ?? backlog.notice}
+        {queue.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
+        {queue.isSuccess && !moves.queue.length && !queue.hasNextPage && <p>{t('empty')}</p>}
+        {queue.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input}
+          disabled={queue.isFetching} onClick={() => void queue.fetchNextPage()} />}
+      </CalendarBacklog>}
+      {dialog === 'backlog' && canPlan && <BookingBacklog dark={dark} backlog={booking} open={task => reserve({ task })} />}
+      <ShellCalendar failure={unavailable} key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
+        sourceLabel={item => item.sourceLabel} open={item => open(item.object, item.recordId)}
+        setup={{ ...setup, initialView, options: { ...setup.options, ...rangeOptions, timeZone, scrollTime: taskDayStart + ':00',
+          droppable: expanded || dialog === 'backlog', dropAccept: '[data-calendar-record],[data-booking-task]', drop, eventDragStop },
+          toolbar: <>
+            {canPlan && <ButtonControl label={t('bookingBacklog')} appearance={{ ...input, size: 'sm' }} aria-expanded={dialog === 'backlog'}
+              onClick={() => { expand(false); show(dialog === 'backlog' ? undefined : 'backlog') }} />}
+            <ButtonControl label={t('calendarSettings')} appearance={{ ...input, size: 'sm' }} iconOnly
+              leading={<IconSettings />} onClick={() => show('settings')} />
+          </> }} />
+    </div>
   </div>
 }
 

@@ -221,7 +221,7 @@ export function Appearance({ general, appearance, accent }: Props) {
     }
     return <>
       {error}
-      <div className="grid gap-3 @xl:grid-cols-2" inert={!!mode || dirty || saving || !!issue}>
+      <div className="grid gap-3" inert={!!mode || dirty || saving || !!issue}>
         {picker('accentColor', resolved.roles[scheme].primary, schemes.map(mode => mode + '.roles.primary'))}
         {picker('linkColor', resolved.linkColor ?? 'blue', ['linkColor'])}
       </div>

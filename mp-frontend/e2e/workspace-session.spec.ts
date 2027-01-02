@@ -289,7 +289,7 @@ test('link palette reaches dialogs and neutral uses the text tone in each scheme
       await page.getByRole('button', { name: 'О программе' }).click()
       const link = page.getByRole('dialog').getByRole('link').first()
       const expected = linkColor === 'neutral' ? (mode === 'dark' ? 'neutral-50' : 'neutral-950')
-        : (mode === 'dark' ? 'red-300' : 'red-800')
+        : 'red-500'
       await expect(link).toHaveCSS('color', await link.evaluate((el, key) => {
         const sample = document.createElement('span')
         sample.style.color = 'var(--color-' + key + ')'
@@ -316,7 +316,7 @@ test('About keeps the project links on one desktop row and reachable on narrow s
   await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
   await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
   for (const link of await links.all()) {
-    await expect(link).toHaveCSS('color', 'rgb(147, 197, 253)')
+    await expect(link).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   }
@@ -978,6 +978,7 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await expect(accent).toHaveText('emerald')
   const links = page.getByRole('button', { name: 'Цвет ссылок', exact: true })
   await expect(links).toHaveText('blue')
+  expect((await links.boundingBox())!.y).toBeGreaterThan((await accent.boundingBox())!.y)
   for (const name of ['red', 'neutral']) {
     await links.click()
     await page.getByRole('group', { name: 'Цвета' }).getByRole('button', { name, exact: true }).click()
@@ -987,6 +988,7 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await expect(links).toHaveText('neutral')
   await page.getByRole('button', { name: 'Сбросить · Цвет ссылок' }).click()
   await expect(links).toHaveText('blue')
+  expect((await links.boundingBox())!.y).toBeGreaterThan((await accent.boundingBox())!.y)
   const palette = () => page.getByTestId('work-area').evaluate(area => {
     const style = getComputedStyle(area)
     const primary = style.getPropertyValue('--primary').trim()

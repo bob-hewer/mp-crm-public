@@ -93,7 +93,11 @@ func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 				return nil, records.ErrInvalid
 			}
 		} else if spec.Builtin != "table" && !spec.SmartFilter {
-			return nil, records.ErrInvalid
+			// Older directory tables store their column layout without a
+			// builtin key. Keep personal layouts usable during system transfer.
+			if spec.Builtin != "" || spec.Scope != records.PersonalView || len(spec.Columns) == 0 || len(spec.Filter) != 0 || len(spec.Display) != 0 {
+				return nil, records.ErrInvalid
+			}
 		}
 	}
 	if len(spec.Columns) > 0 && v.attrs == nil {

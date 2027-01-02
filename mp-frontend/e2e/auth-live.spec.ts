@@ -866,8 +866,12 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await saveDraft()
   const copy = new URL(page.url()).pathname.split('/').at(-1)!
   expect(copy).not.toBe(key)
+  // Leave the editor before subscribing so its in-flight read cannot
+  // satisfy the assertion for the persisted copy on the next page.
+  const copyURL = page.url()
+  await page.goto('about:blank')
   const read = page.waitForResponse('**/api/web/admin/workflows/' + copy)
-  await page.reload()
+  await page.goto(copyURL)
   expect(await (await read).json()).toMatchObject({ published: 0, definition: {
     label: 'Review copy', nodes: { http: { http: { body: { draft: { kind: 'json', source: '' } } } } },
   } })

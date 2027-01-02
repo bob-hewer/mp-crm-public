@@ -8,7 +8,8 @@ import { terms } from './filter-model'
 import { usePipelineLabels } from './pipeline-labels'
 import type { Schema } from './schema'
 
-export function Conditions({ dark, schema, sourceSchema, taskColumn, csrfToken, label, value = [], change }: {
+export function Conditions({ dark, schema, sourceSchema, taskColumn, csrfToken, label, value = [], change, tagEditingOnly }: {
+  tagEditingOnly?: boolean
   taskColumn?: { listId?: string }
   dark: boolean; schema?: Schema; sourceSchema?: Schema; csrfToken: string
   label: string; value: Settings[] | undefined; change: (value: Settings[] | undefined) => void
@@ -33,7 +34,7 @@ export function Conditions({ dark, schema, sourceSchema, taskColumn, csrfToken, 
         {schema ? <FilterTags taskRelations={!!taskColumn} dark={dark} schema={schema} sourceSchema={sourceSchema} value={rule} active={[]} favorites={[]}
           edit={() => edit(i)} change={({ filter }) => apply(i, filter)} /> : <span>{label} · {i + 1}</span>}
       </div>
-      <ButtonControl label={t('editCondition')} appearance={action} disabled={!schema} onClick={() => edit(i)} />
+      {!tagEditingOnly && <ButtonControl label={t('editCondition')} appearance={action} disabled={!schema} onClick={() => edit(i)} />}
       {(!schema || terms(rule).length > 1) && <ButtonControl label={t('remove')} appearance={{ ...action, tone: 'danger' }} iconOnly
         leading={<IconTrash />} onClick={() => apply(i)} />}
     </div>)}

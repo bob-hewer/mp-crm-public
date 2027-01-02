@@ -765,6 +765,14 @@ test('team and contact switches use only selected contact object types independe
   await page.getByRole('textbox', { name: 'Singular name', exact: true }).fill('Deal')
   const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
   await expect(toggle('Contact')).toBeDisabled()
+  await expect(toggle('In lists')).toHaveCount(0)
+  await expect(toggle('In relations')).toHaveCount(0)
+  for (const [a, b] of [['Assignee', 'Team'], ['Contact', 'Contacts']]) {
+    const left = await toggle(a).boundingBox()
+    const right = await toggle(b).boundingBox()
+    expect(left!.y).toBeCloseTo(right!.y, 0)
+    expect(left!.x).toBeLessThan(right!.x)
+  }
   await toggle('Team').click()
   await expect(toggle('Assignee')).not.toBeChecked()
   await page.getByRole('combobox', { name: 'Contact objects' }).click()

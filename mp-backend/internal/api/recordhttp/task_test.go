@@ -115,6 +115,9 @@ func TestTaskQueryPeriods(t *testing.T) {
 			t.Fatal("wrong week boundaries", tc.start, from, to, err)
 		}
 	}
+	if _, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "excludeRoots": true, "filter": map[string]any{"field": "start", "op": "isNull"}}); err != nil {
+		t.Fatal(err)
+	}
 	const first, last = "2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"
 	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "excludeRoots": true, "from": first, "to": last,
 		"fields": []any{"start", "end"}, "relatedFields": []any{"list.name"}})
@@ -123,6 +126,8 @@ func TestTaskQueryPeriods(t *testing.T) {
 		t.Fatal(q, err)
 	}
 	for _, body := range []map[string]any{
+		{"scope": "crm", "object": "Order", "excludeRoots": true},
+		{"scope": "crm", "object": "Order", "excludeRoots": true, "filter": map[string]any{"field": "end", "op": "isNull"}},
 		{"scope": "mine", "fields": nil}, {"scope": "mine", "fields": []any{true}},
 		{"scope": "all", "filter": nil}, {"scope": "all", "filter": false},
 		{"scope": "all", "search": nil}, {"scope": "all", "search": "  "},

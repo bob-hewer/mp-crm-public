@@ -8,7 +8,8 @@ Published sections describe their respective releases. For current installation 
 
 - Choose Basic, Contact or Catalog in object settings. Catalog records can be categorized. Switching away and back restores their categories.
 
-- Open the booking backlog from the global calendar and return to the same date, view, search and filters.
+- Drag records between the global calendar and its side backlog. The separate booking queue opens alongside the calendar without changing the date, view, search or filters.
+- Find general settings, sections and special relations in separate groups. Clean installations include an editable Contacts directory. Existing Contact directories inherit the contact type unless explicitly configured.
 
 ### Changed
 

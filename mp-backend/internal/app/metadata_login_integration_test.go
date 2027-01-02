@@ -548,7 +548,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			"key": "workspaceMember", "name": "Workspace member", "users": []map[string]string{{"id": who.SubjectID}, {"id": key.UserID}},
 		}}), 201, &role)
 		const endpoint = "/api/web/admin/acl/roles/workspaceMember"
-		read := func() metadata.RoleInspection {
+		read := func(t *testing.T, admin browserIAMClient) metadata.RoleInspection {
 			t.Helper()
 			var view metadata.RoleInspection
 			admin.call("GET", endpoint, "", nil, 200, &view)
@@ -564,7 +564,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			}
 			return view
 		}
-		assertEmptyRole(t, read())
+		assertEmptyRole(t, read(t, admin))
 		member.call("GET", "/api/web/records/ProjectSite", "", nil, 403, nil)
 		public.call("GET", public.recordsPath("ProjectSite"), nil, 403, nil)
 		// A resource restriction is part of the role publication for both
@@ -573,7 +573,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("POST", "/api/web/records/PlanningResource", operator.CSRFToken, []byte(`{"values":{"name":"Studio","capacity":1,"kind":"place","timeZone":"UTC"}}`), 201, &studio)
 		grantBooking := func(enabled bool, denied []string) {
 			t.Helper()
-			view := read()
+			view := read(t, admin)
 			view.Definition.Admin["tasks"]["read"] = true
 			view.Definition.DeniedBookingResources = denied
 			bookings := []metadata.RoleGrant{}
@@ -586,7 +586,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				"policies": map[string][]metadata.RoleGrant{
 					"PlanningResource": {{RoleID: role.ID, Action: "read", Scope: "all"}}, "Booking": bookings, "Occupancy": bookings,
 				}}), 204, nil)
-			if !slices.Equal(read().Definition.DeniedBookingResources, denied) {
+			if !slices.Equal(read(t, admin).Definition.DeniedBookingResources, denied) {
 				t.Fatal("lost booking exception")
 			}
 			for _, viaAPI := range []bool{false, true} {
@@ -609,7 +609,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		const collection = "/api/web/records/ProjectSite"
 		publicPath := public.recordsPath("ProjectSite")
 		for _, readable := range []bool{false, true} {
-			view := read()
+			view := read(t, admin)
 			view.Definition.Admin["crm"]["read"] = true
 			actions := []metadata.RoleGrant{{RoleID: role.ID, Action: "create", Scope: "all"}}
 			status := 403
@@ -641,7 +641,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		// A single role grants both principals the same field permissions.
 		// Each can see both titles and only its own amount, even after the
 		// administrator publishes changes for a different object.
-		admin.call("POST", manager, operator.CSRFToken, save(read().Revision, "FieldInvoice", `{"fields":{
+		admin.call("POST", manager, operator.CSRFToken, save(read(t, admin).Revision, "FieldInvoice", `{"fields":{
 			"amount":{"type":"currency"},"memo":{"type":"short_text"},"hidden":{"type":"short_text"},
 			"privateNote":{"type":"short_text","settings":{"protected":true}}
 		}}`), 200, nil)
@@ -672,7 +672,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		publishRows := func(object string, rows []metadata.RoleGrant) {
 			t.Helper()
-			view := read()
+			view := read(t, admin)
 			admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{
 				"revision": view.Revision, "definition": view.Definition, "policies": map[string][]metadata.RoleGrant{object: rows},
 			}), 204, nil)
@@ -766,7 +766,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				if view.DefaultRoleID != metadata.GeneralRoleID || len(grantsForRole(view.ObjectACL, metadata.GeneralRoleID)) == 0 {
 					t.Fatal("object editor lost General")
 				}
-				if !reflect.DeepEqual(grantsForRole(view.ObjectACL, role.ID), read().Policies["FieldInvoice"].Grants) {
+				if !reflect.DeepEqual(grantsForRole(view.ObjectACL, role.ID), read(t, admin).Policies["FieldInvoice"].Grants) {
 					t.Fatal("role and object projections differ")
 				}
 				return view
@@ -824,7 +824,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
 		changes := watchWorkspace(t, member)
 		for _, enabled := range [][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
-			base := read()
+			base := read(t, admin)
 			base.Definition.Admin["crm"]["read"] = enabled[0]
 			base.Definition.Admin["tasks"]["read"] = enabled[1]
 			base.Definition.Settings["schema"] = metadata.SectionAccess{Read: true, DenyRead: []string{"catalogs", "localization"}}
@@ -832,7 +832,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				"policies": map[string][]metadata.RoleGrant{"ProjectSite": grants, "Task": grants}}
 			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
 			changes("resync")
-			current := read()
+			current := read(t, admin)
 			for object, allowed := range map[string]bool{"ProjectSite": enabled[0], "Task": enabled[1]} {
 				if !slices.EqualFunc(current.Policies[object].Grants, grants, func(a, b metadata.RoleGrant) bool {
 					return a.RoleID == b.RoleID && a.Action == b.Action && a.Scope == b.Scope
@@ -877,7 +877,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		// A malformed grant, a different role, or a stale revision must
 		// reject the entire edit, including a valid module change.
-		before := read()
+		before := read(t, admin)
 		before.Definition.Admin["tasks"]["read"] = true
 		for _, invalid := range []any{
 			[]metadata.RoleGrant{{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"}},
@@ -889,63 +889,67 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			change := map[string]any{"revision": before.Revision, "definition": before.Definition,
 				"policies": map[string]any{"Task": []metadata.RoleGrant{}, "ProjectSite": invalid}}
 			admin.call("PUT", endpoint, operator.CSRFToken, marshal(change), 400, nil)
-			if read().Revision != before.Revision {
+			if read(t, admin).Revision != before.Revision {
 				t.Fatal("invalid role change committed partially")
 			}
 		}
-		massEdit := read()
+		massEdit := read(t, admin)
 		massEdit.Definition.Objects.Actions["read"] = "own"
 		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{
 			"revision": massEdit.Revision, "definition": massEdit.Definition,
 		}), 400, nil)
-		if read().Revision != before.Revision {
+		if read(t, admin).Revision != before.Revision {
 			t.Fatal("a role edit changed object defaults")
 		}
 		// Another editor grants module access. The stale edit must not undo it.
-		other := read()
+		other := read(t, admin)
 		other.Definition.Admin["crm"]["read"] = true
 		admin.call("PUT", endpoint, operator.CSRFToken, marshal(other.RoleView), 204, nil)
 		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{"revision": before.Revision, "definition": before.Definition,
 			"policies": map[string]any{"Task": []metadata.RoleGrant{}}}), 409, nil)
-		base := read()
-		if base.Definition.Admin["tasks"]["read"] || len(base.Policies["Task"].Grants) != 1 {
-			t.Fatal("stale role change committed partially")
-		}
-		if !base.Definition.Admin["crm"]["read"] {
-			t.Fatal("editor did not show effective module grant")
-		}
-		admin.call("POST", endpoint+"/copy", operator.CSRFToken, marshal(map[string]string{
-			"revision": base.Revision, "key": "overrideReader", "name": "Override reader",
-		}), 201, nil)
-		base = read()
-		base.Definition.Admin["crm"]["read"] = false
-		command := map[string]any{"revision": base.Revision, "definition": base.Definition}
-		admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
-		member.call("GET", "/api/web/records/ProjectSite/schema", "", nil, 403, nil)
-		var inherited metadata.RoleInspection
-		admin.call("GET", "/api/web/admin/acl/roles/overrideReader", "", nil, 200, &inherited)
-		if !inherited.Definition.Admin["crm"]["read"] {
-			t.Fatal("role copy lost an effective module override")
-		}
-		denied := read()
-		for name := range denied.Definition.Settings {
-			denied.Definition.Settings[name] = metadata.SectionAccess{}
-		}
-		for _, resource := range []string{"crm", "tasks", "sharedFilters"} {
-			actions := denied.Definition.Admin[resource]
-			for action := range actions {
-				actions[action] = false
+		// Exercise revocation under its own request budget after the
+		// independent publication and field-access scenarios.
+		runBrowserScenario(t, "revoke delegated access", admin, member, func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
+			base := read(t, admin)
+			if base.Definition.Admin["tasks"]["read"] || len(base.Policies["Task"].Grants) != 1 {
+				t.Fatal("stale role change committed partially")
 			}
-		}
-		admin.call("PUT", endpoint, operator.CSRFToken, marshal(denied.RoleView), 204, nil)
-		var workspace struct{ AdminActions map[string][]string }
-		member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
-		if workspace.AdminActions == nil || len(workspace.AdminActions) != 0 {
-			t.Fatal("explicitly disabled modules must be distinct from a missing workspace snapshot")
-		}
-		link := fmt.Sprintf("/api/web/records/Role/%s/relations/users/User/%s?version=%d", role.ID, who.SubjectID, role.Version)
-		admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
-		admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
+			if !base.Definition.Admin["crm"]["read"] {
+				t.Fatal("editor did not show effective module grant")
+			}
+			admin.call("POST", endpoint+"/copy", operator.CSRFToken, marshal(map[string]string{
+				"revision": base.Revision, "key": "overrideReader", "name": "Override reader",
+			}), 201, nil)
+			base = read(t, admin)
+			base.Definition.Admin["crm"]["read"] = false
+			command := map[string]any{"revision": base.Revision, "definition": base.Definition}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+			member.call("GET", "/api/web/records/ProjectSite/schema", "", nil, 403, nil)
+			var inherited metadata.RoleInspection
+			admin.call("GET", "/api/web/admin/acl/roles/overrideReader", "", nil, 200, &inherited)
+			if !inherited.Definition.Admin["crm"]["read"] {
+				t.Fatal("role copy lost an effective module override")
+			}
+			denied := read(t, admin)
+			for name := range denied.Definition.Settings {
+				denied.Definition.Settings[name] = metadata.SectionAccess{}
+			}
+			for _, resource := range []string{"crm", "tasks", "sharedFilters"} {
+				actions := denied.Definition.Admin[resource]
+				for action := range actions {
+					actions[action] = false
+				}
+			}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(denied.RoleView), 204, nil)
+			var workspace struct{ AdminActions map[string][]string }
+			member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
+			if workspace.AdminActions == nil || len(workspace.AdminActions) != 0 {
+				t.Fatal("explicitly disabled modules must be distinct from a missing workspace snapshot")
+			}
+			link := fmt.Sprintf("/api/web/records/Role/%s/relations/users/User/%s?version=%d", role.ID, who.SubjectID, role.Version)
+			admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
+			admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
+		})
 	})
 	run("calendar retains records in trash and restores interval separately from deadline", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }

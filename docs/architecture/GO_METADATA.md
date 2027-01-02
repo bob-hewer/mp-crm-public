@@ -36,7 +36,7 @@ Every object receives the four server-owned audit field types `createdAt`, `crea
 
 ### Manual creation
 
-**In lists** (`allowCreateManual`) controls standalone creation in generic CRM views. **In relations** (`allowCreateRelation`) controls creation of that object from any relation or related table. Each defaults to enabled and can change without a record migration. Task ships with its standalone button disabled. Quick input and placement on a calendar grid still check the task creation grant.
+The legacy setting `allowCreateManual` controls standalone creation in generic CRM views. The legacy setting `allowCreateRelation` controls creation of that object from any relation or related table. Each defaults to enabled. The editor preserves both settings without exposing switches. Task ships with its standalone button disabled. Quick input and placement on a calendar grid still check the task creation grant.
 
 The browser object catalog reports disabled overrides without changing `actions` or `navigation`. The [workspace](../../mp-frontend/src/workspace/schema.ts) applies the list setting to ordinary views. [Related creation](QUERY_API_GO.md#record-schema-for-editors) requires an enabled target, an enabled direction on the source field, target grants and inverse permissions. Turning off the target preserves each field's value and keeps selection of existing records available. These switches do not grant write access. API v1 omits the object overrides and retains the original field setting name.
 
@@ -227,7 +227,7 @@ If `indexes` is absent, the first eight eligible email and phone fields in key o
 
 ### Object types
 
-The [metadata catalog](../../mp-backend/internal/core/metadata/object_type.go) resolves the type from the definition’s origin and the validated `settings.objectType`. Existing installation objects default to `basic` without a write. A shipped `Contact` identity resolves to `contact`. An installation-owned key or a localized caption cannot establish factory origin. Other factory objects resolve to the read-only `system` type. Reloading the same catalog preserves the revision.
+The [metadata catalog](../../mp-backend/internal/core/metadata/object_type.go) resolves the type from the definition’s origin and the validated `settings.objectType`. Clean installations get one editable `Contact` directory. The initial publication seeds it only when there are no installation sources. Earlier installations retained the directory as a custom object. Without an explicit type, the legacy keys `Contact` and `Contacts` resolve to `contact` without rewriting the source. An explicit type takes precedence. Other installation objects default to `basic` regardless of the translated caption. Other factory objects resolve to the read-only `system` type. Reloading the same catalog preserves the revision.
 
 The [object editor](../../mp-frontend/src/workspace/BuilderSettings.tsx) offers Basic, Contact and Catalog. A contact can represent a person or an organization. Selecting Contact adds no fields. Each integration owns the communication fields it provides. Switching between Basic and Contact keeps record identities, relations, layouts, tasks and scheduling intact.
 

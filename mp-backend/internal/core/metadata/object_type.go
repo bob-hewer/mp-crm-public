@@ -11,17 +11,19 @@ const (
 	SystemObject  ObjectType = "system"
 )
 
-// ObjectType uses the factory layer for identity. An installation may have
-// created its own Contact, including before the type setting was introduced.
+// V1 installations stored the standard contact directory in the instance
+// layer. An explicit type wins over the legacy key, including Basic.
 func (c *Catalog) ObjectType(key string) ObjectType {
 	o, ok := c.definitions.Objects[key]
 	if !ok {
 		return ""
 	}
-	if !c.InstanceObject(key) {
-		if key == "Contact" {
-			return ContactObject
-		}
+	if (key == "Contact" || key == "Contacts") && o.Settings["objectType"] == nil {
+		return ContactObject
+	}
+	// A standalone compiler has no source-layer map. Never infer factory
+	// ownership just because a definition was recompiled from storage.
+	if c.installationObjects != nil && !c.InstanceObject(key) {
 		return SystemObject
 	}
 	return o.objectType()

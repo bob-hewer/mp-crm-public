@@ -139,6 +139,7 @@
   "booking": "New booking",
   "bookingName": "Booking name",
   "all": "No linked task",
+  "calendarBacklog": "Backlog",
   "bookingBacklog": "Booking backlog",
   "queueEmpty": "No tasks awaiting booking",
   "backlogSaved": "Requested time saved in the backlog. No resources were booked.",

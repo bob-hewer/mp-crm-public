@@ -2089,18 +2089,14 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   fireEvent.click(screen.getByRole('button', { name: 'Choose color' }))
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
   await user.click(screen.getByRole('switch', { name: 'Show in navigation' }))
-  const relations = screen.getByRole('switch', { name: 'In relations' })
-  expect(relations).toBeChecked()
-  fireEvent.click(relations)
-  const manual = screen.getByRole('switch', { name: 'In lists' })
-  expect(manual).toBeChecked()
-  await user.click(manual)
+  expect(screen.queryByRole('switch', { name: 'In relations' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'In lists' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
   await click('Save')
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [path, 'POST']])
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
-    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowCreateManual: false, allowCreateRelation: false,
+    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false,
     calendarEnabled: false, titleField: 'name',
   })
 })
@@ -3292,7 +3288,7 @@ it('publishes the inventoried object permissions and task feature switches', asy
     fireEvent.click(control)
   }
   expect((await latestObject(calls)).settings).toMatchObject({
-    allowCreateManual: false, allowCreateRelation: false, historyEnabled: false,
+    historyEnabled: false,
     assigneeEnabled: true, teamEnabled: true, groupEnabled: true, calendarEnabled: true, tasksEnabled: true, bookingEnabled: true,
   })
 })

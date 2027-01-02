@@ -3342,7 +3342,7 @@ test('layout moves a multi-relation as tags and adds a main field without replac
   const tags = main.locator('[data-placement=people] .tag-frame')
   await expect(tags).toHaveText(['Anna', 'Restricted'])
   await expect(tags.first()).toHaveCSS('--color-control-accent', '#16a34a')
-  await expect(tags.first().getByRole('link')).toHaveCSS('color', 'rgb(147, 197, 253)')
+  await expect(tags.first().getByRole('link')).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await expect(source).toHaveCount(0)
   await expect(main.locator('[data-placement=people] [data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await main.locator('[data-placement=people]').hover()

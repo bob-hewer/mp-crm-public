@@ -1204,3 +1204,41 @@ test('calendar settings keep the record filter across a reload and a temporary s
   await expect.poll(() => selection).toMatchObject({ filter })
   expect(selection).not.toHaveProperty('search')
 })
+
+test('drags an unscheduled meeting from the side backlog to the calendar and back', async ({ page }) => {
+  await useMeetingCalendar(page)
+  const meeting = { id, version: 3, values: { name: 'Unscheduled meeting', start: null as string | null, end: null as string | null } }
+  await page.route('**/api/web/records/Meeting/query', route => {
+    expect(route.request().postDataJSON().filter).toEqual({ field: 'start', op: 'isNull' })
+    return route.fulfill({ json: { items: meeting.values.start ? [] : [meeting] } })
+  })
+  await page.route('**/api/web/records/Meeting/capabilities', route =>
+    route.fulfill({ json: { revision: 'r', items: [{ id, version: meeting.version, actions }] } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
+    scope, items: meeting.values.start ? [{ source: 0, allDay: false, row: meeting }] : [], sources: [{}],
+  } }))
+  await page.route('**/api/web/records/Meeting/' + id, route => {
+    const req = route.request()
+    expect(req.method()).toBe('PATCH')
+    expect(req.headers()['idempotency-key']).toBeTruthy()
+    const { version, values } = req.postDataJSON()
+    expect(version).toBe(meeting.version++)
+    Object.assign(meeting.values, values)
+    return route.fulfill({ json: meeting })
+  })
+  await page.goto('/crm/calendar')
+  const backlog = page.getByRole('complementary', { name: 'Backlog' })
+  await backlog.getByRole('button', { name: 'Backlog' }).click()
+  const item = backlog.locator('[data-calendar-record]')
+  await expect(item).toContainText(meeting.values.name)
+  const date = page.locator('.crm-calendar [data-date]').nth(12)
+  await item.dragTo(date, { steps: 16 })
+  const event = page.locator('.calendar-event').filter({ hasText: meeting.values.name })
+  await expect(event).toBeVisible()
+  expect(Date.parse(meeting.values.end!) - Date.parse(meeting.values.start!)).toBe(1800000)
+  await expect(item).toHaveCount(0)
+  await event.dragTo(backlog, { steps: 16 })
+  await expect(item).toContainText(meeting.values.name)
+  await expect(event).toHaveCount(0)
+  expect(meeting.values).toMatchObject({ start: null, end: null })
+})

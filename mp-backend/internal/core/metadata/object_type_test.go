@@ -8,15 +8,16 @@ import (
 
 func TestObjectTypeOrigin(t *testing.T) {
 	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
-		"definition/objects/Contact.json": `{}`,
-		"definition/objects/Lead.json":    `{"settings":{"label":"Контакт","tasksEnabled":true,"calendarEnabled":true}}`,
+		"definition/objects/Contact.json":  `{}`,
+		"definition/objects/Contacts.json": `{"settings":{"objectType":"basic"}}`,
+		"definition/objects/Lead.json":     `{"settings":{"label":"Контакт","tasksEnabled":true,"calendarEnabled":true}}`,
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]ObjectType{
 		"Task": SystemObject, "PlanningResource": SystemObject, "User": SystemObject,
-		"Contact": BasicObject, "Lead": BasicObject, "Unknown": "",
+		"Contact": ContactObject, "Contacts": BasicObject, "Lead": BasicObject, "Unknown": "",
 	} {
 		if got := c.ObjectType(key); got != want {
 			t.Errorf("%s type = %q, want %q", key, got, want)
@@ -92,7 +93,7 @@ func TestObjectTypeFactoryContact(t *testing.T) {
 
 func TestStandardLinkImports(t *testing.T) {
 	for _, doc := range []string{
-		`{"settings":{"contactTargets":["Contact"]}}`,
+		`{"settings":{"contactTargets":["User"]}}`,
 		`{"settings":{"contactEnabled":true,"contactTargets":["Person"]},"fields":{"contact":{"type":"parent"}},"relations":{"contact":{"targets":["Contact"]}}}`,
 		`{"settings":{"teamEnabled":true},"fields":{"team":{"type":"relation_many"}},"relations":{"team":{"targets":["Group"]}}}`,
 		`{"settings":{"teamEnabled":false},"fields":{"team":{"type":"relation_many"}},"relations":{"team":{"targets":["User"]}}}`,

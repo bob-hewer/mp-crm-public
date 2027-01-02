@@ -17,7 +17,8 @@ import { cardColumns, cardDefaults, cardMode } from './schema'
 const contactSwitches = ['contactEnabled', 'contactsEnabled'] as const
 const cardRows = ['openRecord', 'createRecordCard'] as const
 
-const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-2 @min-[52rem]:grid-cols-3'
+const pairs = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-2'
+const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-3'
 
 type Props = {
   dark: boolean
@@ -156,14 +157,23 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
   return <section className="@container grid min-w-0 gap-4">
     {item?.instance === false && <FactoryReset dark={dark} item={item} overrides={draft.settings}
       settings={draft.settings ?? {}} update={settings => update({ ...draft, settings })} />}
+    <h3 className="font-semibold">{b('basicSettings')}</h3>
     <div className={columns}>
+      {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} /> :
+        <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}
+          issue={checked && keyIssue ? b(keyIssue) : undefined} />}
       {can('objectType')
         ? <Choice dark={dark} label={b('objectType')} items={typeSetting?.declaration?.choices ?? ['basic', 'contact', 'catalog']}
           value={currentType} display={typeLabel} change={objectType => set({ objectType })} />
         : typeSetting && <CrmValue fieldType="text" widthUnits="full" label={b('objectType')} value={typeLabel(currentType)} />}
-      {item ? <CrmValue fieldType="text" widthUnits="full" label={b('key')} value={object} /> :
-        <TextEntry dark={dark} label={b('key')} value={object} change={setKey} description={b('invalidObject')}
-          issue={checked && keyIssue ? b(keyIssue) : undefined} />}
+      {(can('color') || can('icon')) && <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('colorIcon')}>
+        {control => <div className="flex w-fit">
+          <ColorIconField label={control.label} dark={dark} icon={text('icon') || undefined} color={text('color') || undefined}
+            onChange={({ color, icon }) => set({ ...(can('color') && { color }), ...(can('icon') && { icon }) })} />
+        </div>}
+      </CrmField>}
+    </div>
+    <div className={columns}>
       <TextEntry dark={dark} label={b('singularLabel')} value={name} change={setName}
         disabled={!can('label') || captionTarget(item, locale, 'label') === 'readonly'}
         issue={checked && !name.trim() ? b('missingName') : undefined} />
@@ -174,28 +184,9 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
             update({ ...draft, settings: withTranslation(draft.settings ?? {}, locale, 'pluralLabel', pluralLabel) })
           } else set({ pluralLabel })
         }} />
-    </div>
-    <div className={`grid min-w-0 gap-2.5 ${item ? '@min-[34rem]:grid-cols-[3fr_1fr_2fr]' : '@min-[34rem]:grid-cols-[3fr_1fr]'}`}>
-      {can('description') && <Description dark={dark} label={b('objectDescription')} value={text('description')}
-        change={description => set({ description })} />}
-      {(can('color') || can('icon')) && <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={b('colorIcon')}>
-        {control => <div className="flex w-fit">
-          <ColorIconField label={control.label} dark={dark} icon={text('icon') || undefined} color={text('color') || undefined}
-            onChange={({ color, icon }) => set({ ...(can('color') && { color }), ...(can('icon') && { icon }) })} />
-        </div>}
-      </CrmField>}
       {item && can('titleField') && <Choice dark={dark} label={b('titleField')} items={titles} value={titles.includes(title) ? title : ''}
         display={fieldLabel} change={titleField => set({ titleField })} />}
     </div>
-    {item && csrfToken && can('preventDeleteWhen') && <Predicate dark={dark} csrfToken={csrfToken} object={item.key}
-      label={b('preventDeleteWhen')} value={settings.preventDeleteWhen} change={preventDeleteWhen => set({ preventDeleteWhen })} />}
-    {searchSetting?.editable && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
-      label={b('searchFields')} description={b('searchFieldsInfo')} disabled={!searchChoices.length}>
-      {control => <MultiChoiceControl {...control} items={searchChoices} width="full"
-        itemLabels={Object.fromEntries(searchChoices.map(key => [key, fieldLabel(key)]))}
-        value={Array.isArray(selected) ? selected.filter((key): key is string => typeof key === 'string' && searchChoices.includes(key)) : []}
-        onValueChange={searchFields => set({ searchFields })} emptyLabel={b('searchFields')} removeLabel={b('removeValue')} />}
-    </CrmField>}
     {!item && <div className="grid min-w-0 gap-2.5 @min-[34rem]:grid-cols-2">
       <TextEntry dark={dark} label={b('titleKey')} value={firstTitle.key} description={b('invalidField')}
         issue={checked && titleIssue && titleIssue !== 'missingName' ? b(titleIssue) : undefined}
@@ -204,31 +195,59 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
         issue={checked && titleIssue === 'missingName' ? b(titleIssue) : undefined}
         change={label => setTitle({ ...firstTitle, label })} />
     </div>}
-    <div className={columns}>
+    <div className={pairs}>
+      {searchSetting?.editable && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
+        label={b('searchFields')} description={b('searchFieldsInfo')} disabled={!searchChoices.length}>
+        {control => <MultiChoiceControl {...control} items={searchChoices} width="full"
+          itemLabels={Object.fromEntries(searchChoices.map(key => [key, fieldLabel(key)]))}
+          value={Array.isArray(selected) ? selected.filter((key): key is string => typeof key === 'string' && searchChoices.includes(key)) : []}
+          onValueChange={searchFields => set({ searchFields })} emptyLabel={b('searchFields')} removeLabel={b('removeValue')} />}
+      </CrmField>}
+      {item && csrfToken && can('preventDeleteWhen') && <Predicate dark={dark} csrfToken={csrfToken} object={item.key}
+        tagEditingOnly label={b('preventDeleteWhen')} value={settings.preventDeleteWhen} change={preventDeleteWhen => set({ preventDeleteWhen })} />}
+    </div>
+    {can('description') && <Description dark={dark} label={b('objectDescription')} value={text('description')}
+      change={description => set({ description })} />}
+    <div className={pairs}>
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
-      {can('allowCreateManual') && <Toggle dark={dark} label={b('allowCreateManual')} checked={settings.allowCreateManual !== false}
-        change={allowCreateManual => set({ allowCreateManual })} />}
-      {can('allowCreateRelation') && <Toggle dark={dark} label={b('allowCreateRelation')} checked={settings.allowCreateRelation !== false}
-        change={allowCreateRelation => set({ allowCreateRelation })} />}
+    </div>
+    <h3 className="font-semibold">{b('sections')}</h3>
+    <div className={columns}>
       {primaryCardFields.map(cardToggle)}
-      {admin && ['assigneeEnabled', 'teamEnabled', 'groupEnabled'].map(key => can(key) &&
-        <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
-          disabled={key === 'teamEnabled' && conflict(key)} change={value => set({ [key]: value })} />)}
-      {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks}
-        change={tasksEnabled => set({ tasksEnabled, calendarEnabled: true })} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={calendarEnabled => set({ calendarEnabled })} />}
+    </div>
+    <div className={columns}>
       {can('priorityEnabled') && can('priorityField') && <Toggle dark={dark} label={b('priorityEnabled')}
         checked={settings.priorityEnabled === true}
         disabled={!settings.priorityEnabled && !priority && (!priorityId || !canCreate || !allowed.has('enum'))}
         change={togglePriority} />}
       {can('historyEnabled') && <Toggle dark={dark} label={b('historyEnabled')} checked={settings.historyEnabled !== false}
         change={historyEnabled => set({ historyEnabled })} />}
+      {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks}
+        change={tasksEnabled => set({ tasksEnabled, calendarEnabled: true })} />}
+    </div>
+    <div className={pairs}>
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
-    {admin && (can('contactTargets') || contactSwitches.some(can)) && <div className={columns}>
+    {admin && ['groupEnabled', 'assigneeEnabled', 'teamEnabled', ...contactSwitches, 'contactTargets'].some(can) && <>
+      <h3 className="font-semibold">{b('specialLinks')}</h3>
+      <div className={pairs}>
+        {can('groupEnabled') && <Toggle dark={dark} label={b('groupEnabled')} checked={enabled('groupEnabled')}
+          change={groupEnabled => set({ groupEnabled })} />}
+      </div>
+      <div className={pairs}>
+        {['assigneeEnabled', 'teamEnabled'].map(key => can(key) &&
+          <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
+            disabled={key === 'teamEnabled' && conflict(key)} change={value => set({ [key]: value })} />)}
+      </div>
+      <div className={pairs}>
+        {contactSwitches.map(key => can(key) &&
+          <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
+            disabled={conflict(key) || !contactTargets.length && !enabled(key)} change={value => set({ [key]: value })} />)}
+      </div>
       {can('contactTargets') && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
         label={b('contactTargets')} disabled={!contacts.length}>
         {control => <MultiChoiceControl {...control} items={contacts.map(target => target.key)} width="full"
@@ -236,10 +255,7 @@ export function BuilderSettings({ dark, csrfToken, admin, contactObjects = [], i
           value={contactTargets} fixedValues={fixedTargets} onValueChange={contactTargets => set({ contactTargets })}
           emptyLabel={b('contactTargets')} removeLabel={b('removeValue')} />}
       </CrmField>}
-      {contactSwitches.map(key => can(key) &&
-        <Toggle key={key} dark={dark} label={b(key)} checked={enabled(key)}
-          disabled={conflict(key) || !contactTargets.length && !enabled(key)} change={value => set({ [key]: value })} />)}
-    </div>}
+    </>}
     {Object.keys(cardDefaults).some(can) && <div className="max-w-full overflow-x-auto">
       <Table className="choice-matrix w-full min-w-[44rem] table-fixed caption-top text-start">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>

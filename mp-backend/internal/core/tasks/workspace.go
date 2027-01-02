@@ -44,8 +44,17 @@ func (q Query) Valid() bool {
 	if q.TreeSections && (q.GroupBy != "" || !slices.Contains(q.Fields, "status") || !slices.Contains(q.Fields, "parentTask")) {
 		return false
 	}
-	if q.ExcludeRoots && (q.Scope != "crm" || q.From == "") {
-		return false
+	if q.ExcludeRoots {
+		if q.Scope != "crm" {
+			return false
+		}
+		if q.From == "" {
+			// The side backlog is the untimed counterpart of a CRM calendar window.
+			var filter map[string]string
+			if json.Unmarshal(q.Filter, &filter) != nil || len(filter) != 2 || filter["field"] != "start" || filter["op"] != "isNull" {
+				return false
+			}
+		}
 	}
 	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
 		len(q.Fields) > 1000 || !records.ValidRelatedFields(q.RelatedFields) {

@@ -1,7 +1,7 @@
 import { addHours, parseISO } from 'date-fns'
 import { Temporal } from 'temporal-polyfill'
 import { z } from 'zod'
-import { page, recordRow, RecordRequestError, request, taskPage, type RecordValues } from '../records'
+import { page, queryRecords, recordRow, RecordRequestError, request, taskPage, type RecordValues } from '../records'
 import { systemZone } from './preferences'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import { fieldVisible, objectKey, options, type RelationTable, type Schema } from './schema'
@@ -261,20 +261,51 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
   return result
 }
 
-async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, range: Interval, csrfToken: string,
+async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, range: Interval | undefined, csrfToken: string,
   signal?: AbortSignal) {
   const value = taskScopeKey.parse(source.taskScope)
   const selection = value === 'inbox' ? { scope: 'inbox' }
     : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4), excludeRoots: source.excludeRoots } : { scope: 'list', id: value }
   const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
     .filter(field => field !== undefined)
-  const body = { ...selection, ...source.criteria, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
+  const body = { ...selection, ...source.criteria, fields, limit, offset, from: range?.start.toISOString(), to: range?.end.toISOString() }
   const result = taskPage.parse(await request('tasks/query', { method: 'POST', body, csrfToken }, signal))
   if (result.nextOffset !== undefined && result.nextOffset <= offset) throw new RecordRequestError(409)
   const key = source.allDayField
   const items = result.items.map(row => ({ source: index, row,
     allDay: !!key && row.ruleStates?.[key]?.visible !== false && row.values[key] === true }))
   return { items, next: result.nextOffset === undefined ? undefined : { index, limit, offset: result.nextOffset } }
+}
+
+// Backlog streams keep the same indices as the grid, but only the main
+// schedule participates. An empty deadline is not an unscheduled record.
+export function backlogStreams(sources: Source[], schemas: Schema[]) {
+  return calendarStreams(sources).filter(({ index }) => {
+    const source = sources[index]
+    const schema = schemas.find(item => item.object === source.object)
+    if (!schema || !schema.fields[source.startField]?.attributes[0]?.operators?.includes('isNull')) return false
+    return source.taskScope || source.startField === (schema.schedule?.start ?? schema.views?.scheduleStartField)
+  })
+}
+
+export async function loadBacklog(sources: Source[], streams: Stream[], csrfToken: string, signal: AbortSignal) {
+  const results = await Promise.all(streams.slice(0, batchSize).map(async stream => {
+    const { index, limit, cursor } = stream
+    const source = sources[index]
+    const filter = { field: source.startField, op: 'isNull' }
+    if (source.taskScope) {
+      // Keep the owning record in the queue and omit its mirrored root.
+      const excludeRoots = source.excludeRoots || sources.some(owner => owner.preferRoot && source.taskScope === 'crm-' + owner.object)
+      return taskWindow({ ...source, excludeRoots, criteria: { filter } }, stream, undefined, csrfToken, signal)
+    }
+    const fields = [source.titleField, source.startField, source.endField, source.durationField, source.allDayField]
+      .filter(field => field !== undefined)
+    const result = await queryRecords(source.object, { filter, fields, limit, cursor, includeAvatar: false, includeCover: false }, csrfToken, signal)
+    return { items: result.items.map(row => ({ source: index, row, allDay: false })),
+      next: result.nextCursor ? { index, limit, cursor: result.nextCursor } : undefined }
+  }))
+  return { scope: undefined, items: results.flatMap(result => result.items),
+    next: [...streams.slice(batchSize), ...results.flatMap(result => result.next ? [result.next] : [])] }
 }
 
 export async function loadCalendar(source: Source, range: Interval, csrfToken: string, cursor?: string | number, signal?: AbortSignal) {
@@ -403,15 +434,16 @@ export function calendarClick(date: Date, allDay: boolean, minutes: number, zone
   return { date, end, allDay }
 }
 
-export function calendarPreset(schema: Schema, source: Source, zone: string) {
+export function calendarPreset(schema: Schema, source: Source, zone: string, mode: 'create' | 'update' = 'create') {
   const { startField, endField, durationField, allDayField } = source
-  const writable = (key: string) => schema.fields[key].create && fieldVisible(schema.fields[key], 'create')
-  if (!endField && !durationField || !writable(startField) || endField && !writable(endField) ||
+  const writable = (key: string) => schema.fields[key]?.[mode] && (mode === 'update' || fieldVisible(schema.fields[key], 'create'))
+  if (mode === 'create' && !endField && !durationField || !writable(startField) || endField && !writable(endField) ||
       durationField && !writable(durationField)) return
   const civil = schema.fields[startField].attributes[0].kind === 'date'
   return ({ date, end, allDay }: CalendarRange): RecordValues | undefined => {
     if (civil) {
-      if (!allDay || !endField) return
+      if (!allDay) return
+      if (!endField) return { [startField]: localDay(date, zone) }
       const last = Temporal.PlainDate.from(localDay(end, zone))
       return { [startField]: localDay(date, zone), [endField]: source.inclusiveDateEnd ? last.subtract({ days: 1 }).toString() : last.toString() }
     }

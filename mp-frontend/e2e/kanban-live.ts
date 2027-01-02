@@ -14,6 +14,7 @@ export async function checkRecordBoard(page: Page, marker: string) {
   const metadata = '/api/web/admin/metadata'
   const { revision } = await (await page.request.get(metadata)).json()
   const published = await page.request.post(metadata, { headers, data: { revision, objects: { Estimate: {
+    settings: { allowCreateManual: false },
     fields: {
       name: { type: 'short_text', settings: { label: 'Estimate name' } },
       phase: { type: 'enum', settings: { label: 'Phase', options: ['draft', 'ready'] } },
@@ -22,13 +23,8 @@ export async function checkRecordBoard(page: Page, marker: string) {
   } } } })
   expect(published.status()).toBe(200)
   await page.goto('/crm/settings/Estimate')
-  const manual = page.getByRole('switch', { name: /^(In lists|В списках)$/ })
-  await expect(manual).toBeChecked()
-  const changed = page.waitForResponse(r => r.url().endsWith(metadata) && r.request().method() === 'POST')
-  await manual.click()
-  expect((await changed).status()).toBe(200)
-  await page.reload()
-  await expect(manual).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: /^(Show in navigation|Показывать в меню)$/ })).toBeVisible()
+  await expect(page.getByRole('switch', { name: /^(In lists|В списках)$/ })).toHaveCount(0)
 
   // Manual creation is a presentation setting. The same user can still write through the API.
   const path = '/api/web/records/Estimate'

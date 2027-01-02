@@ -205,11 +205,8 @@ export function shellVariables(settings: ShellSettingsValue, colorScheme: Mode) 
   const theme = { ...initialThemes[colorScheme], page, surface, text, muted, divider, border: divider }
   const tokens: Record<string, string> = {}
   const link = settings.linkColor ?? 'blue'
-  // Blue retains the original pair. Neutral follows the actual text tone.
-  if (link !== 'blue') {
-    tokens['--record-link'] = link === 'neutral' ? color(text) : color({ palette: link, shade: dark ? '300' : '800' })
-    tokens['--record-link-hover'] = link === 'neutral' ? color(text) : color({ palette: link, shade: dark ? '200' : '900' })
-  }
+  tokens['--record-link'] = link === 'neutral' ? color(text) : color({ palette: link, shade: '500' })
+  if (link === 'neutral') tokens['--record-link-hover'] = color(text)
   for (const role of colorRoles) {
     tokens['--color-role-' + role] = color({ palette: settings.roles[colorScheme][role], shade: '500' })
   }

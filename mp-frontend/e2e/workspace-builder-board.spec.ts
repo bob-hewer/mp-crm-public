@@ -1231,7 +1231,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   const won = page.getByRole('region', { name: 'Won', exact: true })
   const title = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
   const body = page.locator('body')
-  await expect(title).toHaveCSS('color', 'rgb(29, 78, 216)')
+  await expect(title).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await title.hover()
   await page.mouse.down()
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
@@ -1282,7 +1282,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   } finally { resolveRead() }
   await expect(page.getByRole('alert')).toHaveText('The transition conditions are not met.')
   const reason = page.getByRole('alert').getByRole('button', { name: 'The transition conditions are not met.' })
-  await expect(reason).toHaveCSS('color', 'rgb(29, 78, 216)')
+  await expect(reason).toHaveCSS('color', 'oklch(0.623 0.214 259.815)')
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(row.version).toBe(1)
   blocked = false

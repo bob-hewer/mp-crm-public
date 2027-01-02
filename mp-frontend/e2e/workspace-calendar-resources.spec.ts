@@ -614,7 +614,9 @@ test('global calendar opens the independent booking backlog and returns to the s
     }
   }
   await expect(queue).toContainText('No tasks awaiting booking')
-  await page.getByRole('dialog', { name: 'Booking backlog' }).getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(calendar).toBeVisible()
+  await command.click()
+  await expect(queue).toHaveCount(0)
   await expect(search).toHaveValue('Inb')
   await expect(inbox).not.toBeChecked()
   await expect(heading).toHaveText(week)
