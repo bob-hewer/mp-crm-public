@@ -132,5 +132,5 @@ func (c *Catalog) CanPurge(p PurgeTarget) bool {
 	if p.Field == "" {
 		return o.Archived()
 	}
-	return string(o.Fields[p.Field].Settings["archived"]) == "true"
+	return !o.typeField(p.Field) && string(o.Fields[p.Field].Settings["archived"]) == "true"
 }

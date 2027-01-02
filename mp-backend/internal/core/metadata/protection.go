@@ -201,9 +201,9 @@ func defaultCustomField(ft FieldType) ManagerProtection {
 func defaultCustomObject(o Object, d Definitions) ManagerProtection {
 	p := ManagerProtection{Visible: true, Open: true, AddFields: true, AddRelations: true, ObjectUse: &ObjectUseAccess{Visible: true, Navigation: true, Relatable: true, ManualRelationTarget: true, Filterable: true, Calculable: true}, Settings: map[string]SettingAccess{}, Fields: map[string]ManagerProtection{}}
 	for k := range baseObjectSettings {
-		// Keep grants and digests stable. Deletion and ownership switches
+		// Keep grants and digests stable. Object type, deletion and ownership switches
 		// inherit archive access. Only explicit sources carry implicitName.
-		if k == "deleted" || k == "implicitName" || k == "assigneeEnabled" || k == "groupEnabled" {
+		if k == "objectType" || k == "deleted" || k == "implicitName" || k == "assigneeEnabled" || k == "groupEnabled" {
 			continue
 		}
 		p.Settings["/settings/"+k] = SettingAccess{true, true}

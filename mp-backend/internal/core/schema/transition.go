@@ -69,6 +69,11 @@ func CheckTransition(previous, next []byte) error {
 		if old.Deleted() && !updated.Deleted() {
 			return metadata.AtObjectSource(key, metadata.InvalidSetting("reserved_name", nil, metadata.ErrInvalidChange))
 		}
+		if old.Settings["catalogCategoryField"] == nil && updated.Settings["catalogCategoryField"] != nil {
+			if _, exists := old.Fields["category"]; exists {
+				return metadata.AtObjectSource(key, metadata.AtSourcePath("/fields/category", metadata.InvalidSetting("reserved_name", nil, metadata.ErrInvalidChange)))
+			}
+		}
 		if err := stableSettings(key, "", old.Settings, updated.Settings, nil); err != nil {
 			return fmt.Errorf("object %s: %w", key, err)
 		}
@@ -224,7 +229,11 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				"openCalendarCard", "createCalendarCard", "openBoardCard", "createBoardCard",
 				"pluralLabel", "translations", "color", "icon", "showNavigation", "allowCreateManual", "allowCreateRelation", "preventDeleteWhen", "titleField", "searchFields", "historyEnabled":
 				continue
-			case "kanbanEnabled", "kanbanField", "kanbanColumns", "kanbanColorColumns", "kanbanCreateInOptions",
+			case "catalogCategoryField":
+				if old == nil {
+					continue
+				}
+			case "objectType", "kanbanEnabled", "kanbanField", "kanbanColumns", "kanbanColorColumns", "kanbanCreateInOptions",
 				"kanbanTotalField", "kanbanTotalOperation", "priorityEnabled", "priorityField",
 				"assigneeEnabled", "groupEnabled", "calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
 				"scheduleEndField", "scheduleDurationField", "scheduleAllDayField", "taskDeadlineField":

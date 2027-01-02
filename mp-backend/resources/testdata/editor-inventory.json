@@ -1,4 +1,5 @@
 [
+  {"scope": "object", "properties": ["objectType"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "core/metadata/object_type.go"},
   {"scope": "object", "properties": ["archived", "deleted"], "editor": "Builder.Builder", "save": "builder-publication.usePublication", "consumer": "core/metadata/archive.go"},
   {"scope": "object", "properties": ["label", "pluralLabel", "translations", "icon", "color", "showNavigation", "description"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "postgres/record_schema.go"},
   {"scope": "object", "properties": ["openCard", "createCard", "openBoardCard", "createBoardCard", "openCalendarCard", "createCalendarCard", "openRelatedCard", "createRelatedCard"], "editor": "BuilderSettings.BuilderSettings", "save": "builder-publication.usePublication", "consumer": "postgres/object_views.go"},

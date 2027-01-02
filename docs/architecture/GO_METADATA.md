@@ -225,6 +225,16 @@ Each `dedup: true` entry provides an independent reason to show a matching recor
 
 If `indexes` is absent, the first eight eligible email and phone fields in key order supply default suggestions. An explicit `indexes` object replaces the defaults. Supply at least one array. An omitted array means no entries of that kind, so a group-only definition also turns off contact suggestions. Send both arrays when editing the complete configuration. Sending `{"fields":[],"groups":[]}` removes all configurable indexes, including unique keys. To disable suggestions while retaining uniqueness, keep the keys and set `dedup` to false. Protected identity keys remain mandatory.
 
+### Object types
+
+The [metadata catalog](../../mp-backend/internal/core/metadata/object_type.go) resolves the type from the definition’s origin and the validated `settings.objectType`. Existing installation objects default to `basic` without a write. A shipped `Contact` identity resolves to `contact`. An installation-owned key or a localized caption cannot establish factory origin. Other factory objects resolve to the read-only `system` type. Reloading the same catalog preserves the revision.
+
+The [object editor](../../mp-frontend/src/workspace/BuilderSettings.tsx) offers Basic, Contact and Catalog. A contact can represent a person or an organization. Selecting Contact adds no fields. Each integration owns the communication fields it provides. Switching between Basic and Contact keeps record identities, relations, layouts, tasks and scheduling intact.
+
+Selecting Catalog creates the single-choice `category` field through the existing publication and choice catalog mechanisms. The protected `catalogCategoryField` binding identifies that field even when archived. A pre-existing unbound key causes a conflict. Leaving Catalog archives the field and keeps its values and option source. Returning restores the same field. Ordinary archive checks reject incompatible dependencies such as a saved filter using that category. A rejected publication retains the previous revision. The compiler validates the binding on package load too.
+
+[Saved views](QUERY_API_GO.md#saved-views) distinguish system objects from ordinary CRM sources. The type does not grant any action or permission.
+
 ## Factory protection
 
 Trusted policies use `protection/objects/<Object>.json` and `protection/field-types/<type>.json`. Only the factory layer supplies them. The object manager must check separately whether it may list an item, open its settings, show a particular setting and edit it. The field type declares which settings exist, including settings with no assigned value. Policies can further restrict a field of an individual object.

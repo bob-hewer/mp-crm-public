@@ -6,6 +6,8 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Choose Basic, Contact or Catalog in object settings. Catalog records can be categorized. Switching away and back restores their categories.
+
 - Open the booking backlog from the global calendar and return to the same date, view, search and filters.
 
 ### Changed
