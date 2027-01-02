@@ -70,7 +70,7 @@ function MessagePanel({ tone, dark, title, description, onClick, close, floating
     className={floating ? 'min-w-0 max-w-2xl wrap-anywhere' : 'wrap-anywhere'}>
     <MessageIcon tone={tone} dark={dark} />
     <AlertTitle className="min-w-0">
-      {onClick ? <button type="button" className="cursor-pointer text-start hover:underline underline-offset-2"
+      {onClick ? <button type="button" className="cursor-pointer text-start crm-link"
         onClick={onClick}>{title}</button> : title}
     </AlertTitle>
     {(description || children) && <AlertDescription className="min-w-0">

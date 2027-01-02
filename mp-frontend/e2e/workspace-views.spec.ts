@@ -613,7 +613,8 @@ test('a currency excluded from manual choices stays visible in the table and car
   await expect(unit).toHaveText('€')
 })
 
-test('docking a card keeps covered phone and URL cells in the live projection', async ({ page }) => {
+test('docking a card keeps covered phone and URL cells in the live projection', async ({ page, iam }) => {
+  iam.preferences = { mode: 'light' }
   await page.setViewportSize({ width: 1460, height: 900 })
   const values = { name: 'First', email: 'mail@example.org', integer: 123, phone: '+12025550129', url: 'https://example.org' }
   const columns = Object.keys(values).map(field => ({ field, width: 255 }))
@@ -664,6 +665,7 @@ test('docking a card keeps covered phone and URL cells in the live projection', 
   expect(views).toEqual([])
   release!()
   await expect(panel.locator('[data-field-type=phone] input').first()).toBeVisible()
+  await expect(panel.locator('a[href^="https://example.org"]').first()).toHaveCSS('color', 'rgb(29, 78, 216)')
   await expect(panel).toHaveCSS('transform', 'none')
   await expect(loader).toBeHidden()
   await expect(url).toHaveText(/https:/)
@@ -2613,7 +2615,8 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
 })
 
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page, iam }) => {
-  iam.preferences = { mode: 'light', 'light.roles.primary': 'teal', 'light.colors.accent': { palette: 'orange', shade: '500' } }
+  iam.preferences = { mode: 'light', 'light.roles.primary': 'teal',
+    'light.colors.recordLink': { palette: 'red', shade: '700' }, 'light.colors.accent': { palette: 'orange', shade: '500' } }
   await page.setViewportSize({ width: 1650, height: 900 })
   await savedRowViews(page)
   await page.goto('/crm/Order')
@@ -2627,13 +2630,11 @@ test('one live row can be selected in a table and opened from the line or galler
   const fullWidth = (await panel.boundingBox())!.width
   const inset = await panel.evaluate(node => getComputedStyle(node).paddingBottom)
   expect(inset).toBe('5px')
-  // Give the selected palette a predictable RGB serialization independent of Tailwind's OKLCH values.
-  await page.addStyleTag({ content: ':root { --color-teal-500: #108060 }' })
   const link = page.getByRole('link', { name: 'First', exact: true })
-  await expect(link).toHaveCSS('color', 'rgb(16, 128, 96)')
+  await expect(link).toHaveCSS('color', 'rgb(29, 78, 216)')
   await expect(link).toHaveCSS('font-weight', '500')
   await link.hover()
-  await expect(link).not.toHaveCSS('color', 'rgb(16, 128, 96)')
+  await expect(link).toHaveCSS('color', 'rgb(30, 64, 175)')
   await expect(link).toHaveCSS('text-decoration-line', 'none')
   // Return as soon as the URL changes. The card session can have started
   // even when the router has yet to commit the record page.
@@ -2643,6 +2644,8 @@ test('one live row can be selected in a table and opened from the line or galler
   await expect(page).toHaveURL('/crm/Order')
   await page.getByRole('row', { name: /First/ }).getByRole('checkbox').check()
   await expect(table).toHaveText('Table')
+  await link.focus()
+  await expect(link).toHaveCSS('color', 'rgb(29, 78, 216)')
   const list = tabs.getByRole('tab', { name: 'List' })
   await list.click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
@@ -2662,7 +2665,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await page.keyboard.press('Escape')
   const title = row.getByRole('button', { name: 'First' })
   await title.hover()
-  await expect(title).toHaveCSS('color', 'rgb(16, 128, 96)')
+  await expect(title).toHaveCSS('color', 'rgb(29, 78, 216)')
   await expect(title).toHaveCSS('font-weight', '500')
   await expect(title).toHaveCSS('text-decoration-line', 'none')
   await row.click({ position: { x: 4, y: 4 } })
@@ -2672,6 +2675,7 @@ test('one live row can be selected in a table and opened from the line or galler
   await tabs.getByRole('tab', { name: 'Gallery' }).click()
   const card = page.getByRole('article').filter({ hasText: 'First' })
   await expect(card).toBeVisible()
+  await expect(card.getByRole('button', { name: 'First', exact: true })).toHaveCSS('color', 'rgb(29, 78, 216)')
   const idleBackground = await card.evaluate(tile => getComputedStyle(tile).backgroundColor)
   const idleOutline = await card.evaluate(tile => getComputedStyle(tile).outline)
   await expect(panel).toHaveCSS('padding-top', inset)

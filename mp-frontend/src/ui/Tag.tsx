@@ -85,7 +85,7 @@ export function Tag({
       {href && !disabled ? (
         <Hint onlyOverflow content={label} trigger={
           <a href={href} data-field-view=""
-            className={(selected ? 'text-inherit no-underline' : 'crm-link') + ' truncate cursor-pointer before:absolute before:inset-0'}
+            className="crm-link truncate cursor-pointer before:absolute before:inset-0"
             onKeyDown={event => {
               // Combobox.Chip redirects Enter to its input and traps Tab on the link.
               if (event.key === 'Enter' || event.key === 'Tab') event.stopPropagation()

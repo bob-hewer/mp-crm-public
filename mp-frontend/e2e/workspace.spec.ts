@@ -3295,7 +3295,8 @@ test('layout fields travel through tiles, a linear widget and an empty main bloc
   expect(errors).toEqual([])
 })
 
-test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page }) => {
+test('layout moves a multi-relation as tags and adds a main field without replacing or duplicating rows', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark' }
   const model = await useHeadline(page)
   const owner = { ...model, fields: { ...model.fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -3341,8 +3342,7 @@ test('layout moves a multi-relation as tags and adds a main field without replac
   const tags = main.locator('[data-placement=people] .tag-frame')
   await expect(tags).toHaveText(['Anna', 'Restricted'])
   await expect(tags.first()).toHaveCSS('--color-control-accent', '#16a34a')
-  const ink = await tags.first().evaluate(tag => getComputedStyle(tag).color)
-  await expect(tags.first().getByRole('link')).toHaveCSS('color', ink)
+  await expect(tags.first().getByRole('link')).toHaveCSS('color', 'rgb(147, 197, 253)')
   await expect(source).toHaveCount(0)
   await expect(main.locator('[data-placement=people] [data-field-layout]')).toHaveAttribute('data-field-layout', 'linear')
   await main.locator('[data-placement=people]').hover()
