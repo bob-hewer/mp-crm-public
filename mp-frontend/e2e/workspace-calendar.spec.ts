@@ -533,14 +533,15 @@ test('the weekly calendar follows the user locale and time zone independently of
 test('a calendar restored with a duration and an all-day flag shows the event in the all-day row', async ({ page }) => {
   await useMeetingCalendar(page)
   const mapping = { startField: 'start', durationField: 'duration', allDayField: 'allDay', titleField: 'name' }
-  const calendar = { objects: { Meeting: mapping }, display: { period: 'week', startHour: 8, endHour: 18 } }
+  const calendar = { objects: { Meeting: { startField: 'end' } }, display: { period: 'week', startHour: 8, endHour: 18 } }
   const extra = Object.fromEntries(['duration', 'allDay'].map(key => {
     const type = key === 'duration' ? 'integer' : 'boolean'
     return [key, { ...schema.fields.start, type, attributes: [{ ...schema.fields.start.attributes[0], kind: type, key }] }]
   }))
-  await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting', fields: { ...schema.fields, ...extra } } }))
+  await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting',
+    schedule: { start: 'start', duration: 'duration', allDay: 'allDay' }, fields: { ...schema.fields, ...extra } } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 0, values: { calendar } }, personal: { revision: 0, values: {} }, canManage: false,
+    workspace: { formatVersion: 1, revision: 0, values: {} }, personal: { revision: 0, values: { calendar } }, canManage: false,
   } }))
   await page.route('**/api/web/presentation/calendar', route => {
     const { from, sources } = route.request().postDataJSON()
@@ -555,11 +556,14 @@ test('a calendar restored with a duration and an all-day flag shows the event in
   await expect(page.locator('.calendar-all-day-row').getByText('Conference', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Calendar settings' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
-  await expect(form.getByRole('combobox', { name: 'Duration in seconds' })).toBeVisible()
-  await expect(form.getByRole('combobox', { name: 'All-day flag' })).toBeVisible()
+  await expect(form.getByRole('combobox', { name: /Duration in seconds|All-day flag/ })).toHaveCount(0)
+  await form.getByText('Use object colors').click()
+  const saved = page.waitForRequest('**/api/web/workspace/preferences')
+  await form.getByRole('button', { name: 'Apply' }).click()
+  expect((await saved).postDataJSON().values.calendar).toMatchObject({ objects: calendar.objects, colorByObject: false })
 })
 
-test('global source visibility, field choices, layout and selected week survive a reload', async ({ page }) => {
+test('global source visibility, schedule, layout and selected week survive a reload', async ({ page }) => {
   await useMeetingCalendar(page)
   const calls: object[] = []
   await page.route('**/api/web/presentation/calendar', route => {
@@ -569,12 +573,13 @@ test('global source visibility, field choices, layout and selected week survive 
   await page.goto('/crm/calendar')
   await page.getByRole('button', { name: 'Calendar settings' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
-  await form.getByRole('combobox', { name: 'Start field' }).click()
-  await page.getByRole('option', { name: 'end', exact: true }).click()
+  await expect(form.getByRole('combobox', { name: /Source|Start field|End field|Title field|Event color field/ })).toHaveCount(0)
+  await expect(form.getByRole('button', { name: 'Reset source fields' })).toHaveCount(0)
+  await form.getByText('Show root tasks').click()
   const applied = page.waitForResponse('**/api/web/workspace/preferences')
   await form.getByRole('button', { name: 'Apply' }).click()
   await applied
-  await expect.poll(() => calls.at(-1)).toMatchObject({ object: 'Meeting', startField: 'end' })
+  await expect.poll(() => calls.at(-1)).toMatchObject({ object: 'Meeting', startField: 'start', endField: 'end' })
   const toggle = page.locator('[data-shell=menu]').getByRole('checkbox', { name: 'Meetings' })
   const hidden = page.waitForResponse('**/api/web/workspace/preferences')
   await toggle.click()
@@ -600,8 +605,7 @@ test('global source visibility, field choices, layout and selected week survive 
   const before = calls.length
   await toggle.click()
   await expect.poll(() => calls.length).toBeGreaterThan(before)
-  expect(calls.at(-1)).toMatchObject({ object: 'Meeting', startField: 'end' })
-  expect(calls.at(-1)).not.toHaveProperty('endField')
+  expect(calls.at(-1)).toMatchObject({ object: 'Meeting', startField: 'start', endField: 'end' })
 })
 
 test('a global calendar failure keeps settings and date navigation active', async ({ page }) => {

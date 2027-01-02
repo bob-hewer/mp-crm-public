@@ -29,7 +29,7 @@ import { changeSize } from '../ui/shell/shell-theme'
 import { AutosaveNavigation, useAfterAutosave } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { resolveShell } from './appearance-model'
-import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type CalendarSource } from './calendar-model'
+import { calendarSourceKey, workspaceSources, taskCalendarSource, type CalendarSource } from './calendar-model'
 import { calendarTargets, discardAlternatives, type CalendarCreation, type CalendarPicker } from './calendar-creation'
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
@@ -296,10 +296,10 @@ function WorkspaceContent({ session, appearance }: Props) {
           taskCalendarSource(data, id) ? [{ schema: data, label, color, icon, taskScope: id }] : []),
       ]
     }
-    if (!defaultCalendarSource(data)) return []
-    return [{ schema: data, label: pluralName(item), color: item.color, icon: item.icon }]
+    const source = { schema: data, label: pluralName(item), color: item.color, icon: item.icon }
+    return workspaceSources([source], {}).length ? [source] : []
   })
-  const targets = calendarTargets(calendars, items, preferences.values.timeZone, calendarPreferences.current)
+  const targets = calendarTargets(calendars, items, preferences.values.timeZone)
   const [creation, setCreation] = useState<CalendarCreation>()
   const calendarDraft = calendar && cards[0]?.section === 'draft' ? cards[0] : undefined
   useEffect(() => {
@@ -752,7 +752,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               {!!sourceErrors.length && <Alert dark={dark} tone="error" title={problem(sourceErrors[0].error) + ' · ' + t('retry')}
                 onClick={() => sourceErrors.forEach(item => void item.refetch())} />}
               {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
-                <WorkspaceCalendar {...screen} preferences={preferences} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
+                <WorkspaceCalendar {...screen} catalog={items} preferences={preferences} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
                   createAt={!opening && !cards.length && targets.length ? range => {
                     for (const target of targets) {
                       const values = target.preset(range)
